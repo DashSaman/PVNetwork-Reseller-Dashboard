@@ -145,6 +145,8 @@ async function findResumableJournal(
   return rows[0] ?? null;
 }
 
+export const INBOUND_REVOCATION_PENDING_MESSAGE = 'جداسازی لوکیشن‌های لغوشده در جریان است. مصرف و سهمیه محفوظ است. پس از تأیید جداسازی، دوباره تلاش کنید.';
+
 /** آیا عملیات فعالی برای کاربر در جریان است؟ (مانع تداخل ویرایش/حذف/ریست هم‌زمان) */
 export async function hasActiveOperation(
   resellerId: string,
@@ -303,7 +305,7 @@ async function assertNoConflictingOperation(resellerId: string, email: string, s
   });
   const conflict = rows.find((r) => r.type !== self && !superseded.includes(r.id));
   if (conflict) {
-    if (conflict.type === 'REVOKE') return { ok: false, status: 409, msg: 'لوکیشن‌های لغوشده در حال جداسازی هستند؛ مصرف و سهمیه محفوظ است و پس از تأیید اتصال‌ها، تمدید باز می‌شود' };
+    if (conflict.type === 'REVOKE') return { ok: false, status: 409, msg: INBOUND_REVOCATION_PENDING_MESSAGE };
     if (['DELETE', 'RESET'].includes(conflict.type)) {
       const name = conflict.type === 'DELETE' ? 'حذف' : 'ریست';
       return { ok: false, status: 409, msg: canCancelUnstartedOperation(conflict, operationInstallation())

@@ -116,7 +116,8 @@ export async function reconcileInboundRevocations(resellerId: string, options: {
   const schedule = async () => { const observed = await getAllPanelInboundsFresh();return withResellerLock(resellerId, () => db.$transaction(tx => scheduleInboundRevocations(tx, resellerId, primary, observed.panels))); };
   if (options.schedule) await schedule();
   const queue = await db.setting.findUnique({ where: { key: QUEUE + resellerId } });
-  const rows = await db.operationJournal.findMany({ where: { resellerId, type: 'REVOKE', status: { in: ACTIVE } }, orderBy: { createdAt: 'asc' }, take: options.maxUsers ?? 100 });
+  // Give untouched customers a turn even if earlier rows exhaust the time budget.
+  const rows = await db.operationJournal.findMany({ where: { resellerId, type: 'REVOKE', status: { in: ACTIVE } }, orderBy: [{ updatedAt: 'asc' }, { createdAt: 'asc' }], take: options.maxUsers ?? 100 });
   const deadline = Date.now() + (options.budgetMs ?? 20000);let completed = 0;
   for (const row of rows) {
     if (Date.now() >= deadline) break;

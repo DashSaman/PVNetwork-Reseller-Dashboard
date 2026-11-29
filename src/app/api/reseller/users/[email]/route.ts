@@ -24,7 +24,7 @@ import {
   type PanelAuth,
 } from "@/lib/panel";
 import { randomUuid } from "@/lib/crypto";
-import { deleteUserByJournal, updateUserByJournal, getQuotaState, pendingUpdateQuota } from "@/lib/accounting-ops";
+import { deleteUserByJournal, updateUserByJournal, getQuotaState, pendingUpdateQuota, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
 import { logActivity } from "@/lib/logger";
 import { readBridgeClient } from '@/lib/bridge-client';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
@@ -68,6 +68,10 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       where: { resellerId_email: { resellerId: reseller.id, email } },
     });
     if (!tracked) return NextResponse.json({ error: "کاربر پیدا نشد" }, { status: 404 });
+
+    if (await hasActiveOperation(reseller.id, email, ['REVOKE'])) {
+      return NextResponse.json({ error: INBOUND_REVOCATION_PENDING_MESSAGE }, { status: 409 });
+    }
 
     const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
     const primaryPanelId = primaryPanel?.id || "";

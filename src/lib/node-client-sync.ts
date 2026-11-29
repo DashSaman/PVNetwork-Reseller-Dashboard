@@ -88,8 +88,8 @@ function nodePayload(current: RecordData, patch: RecordData): RecordData {
   return payload;
 }
 
-async function readUsage(request: NativeRequest, auth: PanelAuth, email: string): Promise<number> {
-  const current = await detail(request, auth, email);
+async function readUsage(request: NativeRequest, auth: PanelAuth, email: string, observed?: ClientDetail): Promise<number> {
+  const current = observed ?? await detail(request, auth, email);
   if (typeof current?.usedTraffic === "number" && Number.isFinite(current.usedTraffic) && current.usedTraffic >= 0) return current.usedTraffic;
   const r = await request<{ clientStats?: { email: string; up: number; down: number }[] }[]>(auth, "/panel/api/inbounds/list");
   if (!r.ok || !Array.isArray(r.data)) throw new Error("Usage unavailable");
@@ -140,7 +140,7 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
       for (const [key, target] of targets) {
         const current = key === 'master' ? master : await detail(request, target.auth, email);
         if (current && (identity(current.client) !== identity(master.client) || current.client.subId !== subId)) throw Error('Foreign native identity');
-        steps.push({ key, ids: [...new Set(target.ids)], identity: identity(master.client), endpoint: endpoint(target.auth), before: current?.client, usageBefore: current ? await readUsage(request, target.auth, email) : undefined });
+        steps.push({ key, ids: [...new Set(target.ids)], identity: identity(master.client), endpoint: endpoint(target.auth), before: current?.client, usageBefore: current ? await readUsage(request, target.auth, email, current) : undefined });
       }
       state = { version: 1, email, subId, removed: [...removed], steps };await progress.save(state);
     }
@@ -149,6 +149,8 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
     // 3x-ui derives the record's effective flow from its remaining inbound
     // overrides on detach. We never send a flow/configuration change ourselves.
     const protectedProfile = (value: RecordData) => JSON.stringify(Object.entries(value).filter(([k]) => !['updatedAt', 'updated_at', 'createdAt', 'created_at', 'flow'].includes(k)).sort(([a], [b]) => a.localeCompare(b)));
+    const masterBefore = state.steps[0].usageBefore ?? -1;
+    let masterUsed = -1;
     const read = async (step: RevokeStep) => {
       const target = step.key === 'master' ? auth : auth.nodePeers?.find(p => p.key === step.key);
       if (!target) throw Error('Revocation target removed');
@@ -156,9 +158,20 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
       const current = await detail(request, target, email);
       if (!current) { if (step.before || step.key === 'master') throw Error('Revocation erased a retained account');return { target, current }; }
       if (identity(current.client) !== step.identity || current.client.subId !== subId) throw Error('Revocation identity changed');
-      if (step.before && protectedProfile(current.client) !== protectedProfile(step.before)) throw Error('Revocation profile changed');
-      const used = await readUsage(request, target, email);
-      if (used < (step.usageBefore || 0)) throw Error('Revocation lost traffic counters');
+      let expected = step.before;
+      if (expected && step.key !== 'master' && Number.isSafeInteger(master.client.expiryTime) && current.client.expiryTime === master.client.expiryTime) {
+        // Native replication can bring an old peer expiry into line mid-retry.
+        expected = { ...expected, expiryTime: master.client.expiryTime };
+      }
+      if (expected && protectedProfile(current.client) !== protectedProfile(expected)) throw Error('Revocation profile changed');
+      const used = await readUsage(request, target, email, current);
+      const usageBefore = step.usageBefore ?? 0;
+      // The billing panel counts the maximum verified mirror for this account.
+      // A peer regression can settle only if the master covered that recorded
+      // usage before the detach and still covers it on the current readback.
+      const coveredByMaster = step.key !== 'master' && masterBefore >= usageBefore && masterUsed >= usageBefore;
+      if (used < usageBefore && !coveredByMaster) throw Error('Revocation lost traffic counters');
+      if (step.key === 'master') masterUsed = used;
       if (!step.before) { step.before = current.client;step.usageBefore = used;await progress.save(state!); }
       return { target, current };
     };

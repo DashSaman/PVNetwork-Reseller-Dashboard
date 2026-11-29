@@ -42,3 +42,39 @@ test('native effective flow may follow remaining inbound overrides without chang
 test('a journal cannot switch its provisioned endpoint during recovery',async()=>{
  const f=fixture({failPeerAfterMaster:true});assert.equal((await f.run()).ok,false);f.options.unavailable=null;f.options.failPeerAfterMaster=false;f.master.nodePeers[0].baseUrl='https://different.example';const writes=f.writes.length;assert.equal((await f.run()).ok,false);assert.equal(f.writes.length,writes);
 });
+
+test('a peer can report a lower local counter only while the authoritative usage covers the recorded peer usage', async () => {
+ const f=fixture({failPeerAfterMaster:true});
+ assert.equal((await f.run()).ok,false);
+ f.options.unavailable=null;
+ f.options.failPeerAfterMaster=false;
+ f.records.peer.usedTraffic=1024**3;
+ assert.equal((await f.run()).ok,true);
+ assert.equal((await f.run(true)).ok,true);
+ assert.equal(f.records.master.usedTraffic,7*1024**3);
+ assert.deepEqual(f.records.peer.inboundIds,[23]);
+
+ const uncovered=fixture({failPeerAfterMaster:true});
+ uncovered.records.peer.usedTraffic=9*1024**3;
+ assert.equal((await uncovered.run()).ok,false);
+ uncovered.options.unavailable=null;
+ uncovered.options.failPeerAfterMaster=false;
+ uncovered.records.peer.usedTraffic=1024**3;
+ assert.equal((await uncovered.run()).ok,false);
+ assert.deepEqual(uncovered.records.peer.inboundIds,[22,23]);
+});
+
+test('peer expiry may converge to the current authoritative expiry during a revocation retry', async () => {
+ const f=fixture({failPeerAfterMaster:true});
+ const authoritativeExpiry=f.records.master.client.expiryTime;
+ f.records.peer.client.expiryTime=authoritativeExpiry-86400000;
+ assert.equal((await f.run()).ok,false);
+ f.options.unavailable=null;
+ f.options.failPeerAfterMaster=false;
+ f.records.peer.client.expiryTime=authoritativeExpiry+86400000;
+ assert.equal((await f.run()).ok,false);
+ f.records.peer.client.expiryTime=authoritativeExpiry;
+ assert.equal((await f.run()).ok,true);
+ assert.equal((await f.run(true)).ok,true);
+ assert.equal(f.records.master.client.expiryTime,authoritativeExpiry);
+});
