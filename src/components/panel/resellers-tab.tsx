@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ResellerHandoverDialog } from "./reseller-handover-dialog";
+import { DEACTIVATE_ACCOUNTS_LABEL, ResellerAccountDeactivationDialog } from "./reseller-account-deactivation-dialog";
 import { toast } from "@/hooks/use-toast";
 import { api, StatusBadge, Spinner, gbLabel, faNum, PasswordInput, NumberInput, parseNumberInput } from "./shared";
 import type { InboundInfo, ResellerInfo, InboundRefForm } from "./types";
@@ -77,6 +78,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
   const [disabling2fa, setDisabling2fa] = useState(false);
   const [deleting, setDeleting] = useState<ResellerInfo | null>(null);
   const [extending, setExtending] = useState<ResellerInfo | null>(null);
+  const [deactivatingAccounts, setDeactivatingAccounts] = useState<ResellerInfo | null>(null);
   const [trafficLedger, setTrafficLedger] = useState<AdminTrafficLedger | null>(null);
   const [trafficPending, setTrafficPending] = useState(true);
 
@@ -397,6 +399,10 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                               <Trash2 className="h-4 w-4 text-red-400" />
                             </Button>
                           </div>
+                          <Button size="sm" variant="ghost" className="mt-1 h-auto whitespace-normal px-2 py-1 text-destructive"
+                            onClick={() => setDeactivatingAccounts(r)}>
+                            <ShieldOff className="h-4 w-4" /> {DEACTIVATE_ACCOUNTS_LABEL}
+                          </Button>
                         </TableCell>
                       </TableRow>
                     );
@@ -576,6 +582,8 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
         </DialogContent>
       </Dialog>
 
+      {deactivatingAccounts && <ResellerAccountDeactivationDialog reseller={deactivatingAccounts}
+        onClose={() => setDeactivatingAccounts(null)} onChanged={() => { void load(); }} />}
       {/* تایید حذف */}
       {deleting && <ResellerHandoverDialog reseller={deleting} onClose={() => setDeleting(null)} onChanged={() => { void load(); }} />}
     </div>

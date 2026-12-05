@@ -272,9 +272,8 @@ export async function getInbounds(auth: PanelAuth, options?: { timeoutMs?: numbe
   // Large panel snapshots can finish after 20s; write requests keep their own
   // 20s deadline. Authoritative reads still bypass every display cache.
   const r = await panelRequest<RawInbound[]>(auth, "/panel/api/inbounds/list", { timeoutMs: 60000, ...options });
-  if (!r.ok || !r.data) return { ok: false, msg: r.msg };
-  const list = Array.isArray(r.data) ? r.data.map(parseInbound) : [];
-  return { ok: true, data: list };
+  if (!r.ok || !Array.isArray(r.data)) return { ok: false, msg: r.msg };
+  return { ok: true, data: r.data.map(parseInbound) };
 }
 
 /** رکوردهای یکپارچه کلاینت‌ها (3.7+) — برای یافتن subId/uuid/رمز هر ایمیل */
@@ -449,8 +448,13 @@ export async function revokeClientInbounds(auth: PanelAuth, email: string, subId
   return revokeClientMemberships(auth, email, subId, ids, panelRequest, progress, verifyOnly);
 }
 
-export async function getClientProfile(auth: PanelAuth, email: string) {
-  return panelRequest<{ client: PanelClient & { uuid?: string }; inboundIds: number[]; usedTraffic: number }>(auth, `/panel/api/clients/get/${encodeURIComponent(email)}`);
+export async function getClientProfile(auth: PanelAuth, email: string, options?: { timeoutMs?: number; signal?: AbortSignal }) {
+  return panelRequest<{ client: PanelClient & { uuid?: string }; inboundIds: number[]; usedTraffic: number }>(auth, `/panel/api/clients/get/${encodeURIComponent(email)}`, options);
+}
+
+/** Changes native status without sending quota, expiry, identity or connection settings. */
+export async function disableNativeClients(auth: PanelAuth, emails: string[], signal: AbortSignal) {
+  return panelRequest(auth, '/panel/api/clients/bulkDisable', { method: 'POST', json: { emails }, timeoutMs: 20000, signal });
 }
 
 /** حذف کلاینت از همه اینباندها (رکورد یکتا) */

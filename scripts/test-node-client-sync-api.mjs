@@ -6,7 +6,7 @@ import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(root, '.local-dev', `node-sync-${Date.now()}`);
 mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, 'test.db'), '');
@@ -34,7 +34,7 @@ execFileSync('python', ['-c', certPy, dir], { windowsHide: true });
 async function mock(isNode) {
   const clients = new Map(['u1', 'u2'].map(e => [e, client(e)]));
   if (isNode) for (const c of clients.values()) { c.totalGB = 5 * GB; c.limitIp = 3; }
-  const m = { clients, fail: false, writes: 0, resets: 0, used: 3 * GB };
+  const m = { clients, fail: false, writes: 0, resets: 0, used: 3 * GB, disableWrites: [], held: new Set(), withoutMembership: new Set() };
   const handler = async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     let body = {}; try { body = JSON.parse(raw || '{}'); } catch {}
@@ -42,13 +42,20 @@ async function mock(isNode) {
     if (m.fail) { success = false; msg = 'offline'; }
     else if (req.url === '/panel/api/server/status') obj = {panelGuid:'fixture-controller',xray:{state:'running'}};
     else if (req.url === '/panel/api/nodes/list') obj = [];
-    else if (req.url === '/panel/api/inbounds/list') obj = [{ id: 1, enable:true,nodeId:null,tag: 'mock', port: 443, protocol: 'vless', settings: JSON.stringify({ clients: [...clients.values()] }), clientStats: [...clients.values()].map(c => ({ email: c.email, up: m.used, down: 0, total: c.totalGB, expiryTime: c.expiryTime, enable: c.enable })) }];
+    else if (req.url === '/panel/api/inbounds/list') obj = [{ id: 1, enable:true,nodeId:null,tag: 'mock', port: 443, protocol: 'vless', settings: JSON.stringify({ clients: [...clients.values()].filter(c => !m.withoutMembership.has(c.email)) }), clientStats: [...clients.values()].map(c => ({ email: c.email, up: m.used, down: 0, total: c.totalGB, expiryTime: c.expiryTime, enable: c.enable })) }];
     else if (req.url.startsWith('/panel/api/clients/get/')) {
       const c = clients.get(decodeURIComponent(req.url.split('/').at(-1)));
-      if (c) obj = { client: c, inboundIds: [1], usedTraffic: m.used }; else { success = false; msg = 'Obtain (record not found)'; }
+      if (c) obj = { client: c, inboundIds: m.withoutMembership.has(c.email) ? [] : [1], usedTraffic: m.used }; else { success = false; msg = 'Obtain (record not found)'; }
     } else if (req.url.startsWith('/panel/api/clients/update/')) { const e = decodeURIComponent(req.url.split('/').at(-1)); clients.set(e, { ...clients.get(e), ...body }); m.writes++; }
     else if (req.url.startsWith('/panel/api/clients/resetTraffic/')) { m.resets++; m.used = 0; }
     else if (req.url.startsWith('/panel/api/clients/del/')) { clients.delete(decodeURIComponent(req.url.split('/').at(-1))); }
+    else if (req.url === '/panel/api/clients/bulkDisable') {
+      assert.deepEqual(Object.keys(body), ['emails']);
+      m.disableWrites.push(...body.emails);
+      const recipients = body.emails.filter(e => clients.has(e) && !m.held.has(e));
+      for (const e of recipients) clients.get(e).enable = false;
+      obj = { changed: recipients.length };
+    }
     else if (req.url === '/panel/api/clients/list') obj = [...clients.values()];
     else if (req.url === '/panel/api/clients/onlines') obj = [];
     else { success = false; msg = 'unimplemented'; }
@@ -105,6 +112,127 @@ try {
   await db.setting.update({ where: { key: `nodeSyncPeers:${p.id}` }, data: { value: encryptSecret(JSON.stringify(peers)) } });
   r = await api('/api/reseller/users/u1', { trafficGB: 23 }, 'PUT');
   check('private routing still verifies TLS hostname', () => assert.equal(r.status, 502));
+  peers[0].baseUrl = node.base;
+  await db.setting.update({ where: { key: 'nodeSyncPeers:' + p.id }, data: { value: encryptSecret(JSON.stringify(peers)) } });
+  const selected = await db.reseller.create({ data: { username: 'admin_disable_fixture', password: owner.password, active: false, trafficPoolGB: 920, consumedGB: 24 } });
+  const addTarget = async (reseller, email) => {
+    master.clients.set(email, { ...client(email), enable: true });
+    node.clients.set(email, { ...client(email), enable: true, limitIp: 5 });
+    return db.resellerUser.create({ data: { resellerId: reseller.id, email, subId: 'sub-' + email, trafficGB: 10, panelId: p.id, inboundIds: JSON.stringify(refs) } });
+  };
+  const tracked = await Promise.all(Array.from({ length: 10 }, (_, i) => addTarget(selected, 'disable_user_' + i)));
+  const other = await addTarget(owner, 'different_reseller');
+  const historic = { ...client('historical_client'), enable: true };
+  master.clients.set(historic.email, { ...historic }); node.clients.set(historic.email, { ...historic });
+  for (const email of [historic.email, 'historical_missing']) await db.operationJournal.create({ data: {
+    resellerId: selected.id, email, type: 'CREATE', status: 'NEEDS_REPAIR', idempotencyKey: 'fixture-' + email,
+    targetPanels: JSON.stringify([p.id]), metadata: JSON.stringify({ subId: 'sub-' + email }),
+  } });
+  await db.operationJournal.create({ data: {
+    resellerId: selected.id, userId: tracked[1].id, email: tracked[1].email, type: 'UPDATE', status: 'PARTIAL',
+    idempotencyKey: 'customer-status:fixture:' + tracked[1].email, targetPanels: JSON.stringify([p.id]),
+    metadata: JSON.stringify({ kind: 'CUSTOMER_STATUS', enable: false, identities: { [p.id]: 'uuid-' + tracked[1].email } }),
+  } });
+  const busy = await db.operationJournal.create({ data: {
+    resellerId: selected.id, userId: tracked[2].id, email: tracked[2].email, type: 'RESET', status: 'NEEDS_REPAIR', idempotencyKey: 'unrelated-reset-fixture',
+  } });
+  const route = '/api/admin/resellers/' + selected.id + '/deactivate-accounts';
+  r = await api(route, { username: selected.username });
+  check('resellers cannot call the administrator account-deactivation route', () => assert.equal(r.status, 401));
+  r = await api(route, { username: owner.username }, 'POST', ac);
+  check('wrong typed confirmation performs no native write', () => { assert.equal(r.status, 404); assert.equal(master.state.disableWrites.length, 0); });
+  r = await api(route, { username: selected.username, emails: [other.email] }, 'POST', ac);
+  check('admin request cannot supply a different account target', () => assert.equal(r.status, 400));
+
+  async function disableAll(id, username) {
+    let after, requests = 0;
+    const results = [];
+    do {
+      const response = await api('/api/admin/resellers/' + id + '/deactivate-accounts', { username, after }, 'POST', ac);
+      assert.equal(response.status, 200, JSON.stringify(response.data));
+      results.push(...response.data.results);
+      after = response.data.next || undefined;
+      assert.ok(++requests < 5, 'pagination must advance');
+    } while (after);
+    return { results, requests };
+  }
+
+  const deferred = tracked[0].email, conflicting = tracked[2].email;
+  const before = structuredClone([master.clients, node.clients]);
+  node.state.withoutMembership.add(tracked[1].email);
+  const mismatch = tracked[3].email;
+  node.clients.get(mismatch).uuid = 'unexpected-copy';
+  node.state.held.add(deferred);
+  const firstDisable = await disableAll(selected.id, selected.username);
+  check('all scoped records paginate, including a confirmed legacy account and a verified absence', () => {
+    assert.equal(firstDisable.requests, 2);
+    assert.equal(firstDisable.results.length, 12);
+    assert.equal(firstDisable.results.find(x => x.email === historic.email).status, 'disabled');
+    assert.equal(firstDisable.results.find(x => x.email === 'historical_missing').status, 'absent');
+  });
+  check('a missing node acknowledgement and conflicting reset are not reported as disabled', () => {
+    assert.deepEqual(firstDisable.results.filter(x => x.status === 'pending').map(x => x.email).sort(), [deferred, conflicting, mismatch].sort());
+    assert.equal(master.clients.get(deferred).enable, false);
+    assert.equal(node.clients.get(deferred).enable, true);
+    assert.equal(master.clients.get(conflicting).enable, true);
+    assert.equal(master.clients.get(mismatch).enable, true);
+    assert.ok(!master.state.disableWrites.includes(mismatch));
+  });
+  const pendingStatus = await db.operationJournal.findFirst({ where: { email: deferred, type: 'UPDATE', status: 'PARTIAL' } });
+  assert.ok(pendingStatus);
+  node.state.held.clear();
+  node.clients.get(mismatch).uuid = before[1].get(mismatch).uuid;
+  await db.operationJournal.delete({ where: { id: busy.id } });
+  const secondDisable = await disableAll(selected.id, selected.username);
+  check('retry verifies both copies and only rewrites accounts that need it', () => {
+    assert.equal(secondDisable.results.filter(x => x.status === 'disabled').length, 11);
+    assert.equal(master.state.disableWrites.filter(e => e === deferred).length, 1);
+    assert.equal(node.state.disableWrites.filter(e => e === deferred).length, 2);
+    assert.deepEqual(master.clients.get(other.email), before[0].get(other.email));
+    assert.deepEqual(node.clients.get(other.email), before[1].get(other.email));
+    for (const [i, panel] of [master, node].entries()) for (const e of [...tracked.map(u => u.email), historic.email]) {
+      assert.deepEqual(panel.clients.get(e), { ...before[i].get(e), enable: false });
+    }
+  });
+  const manual = await db.setting.count({ where: { key: { in: tracked.map(u => 'customerManualStatus:' + u.id) }, value: 'disabled' } });
+  const jobsFinished = await db.operationJournal.count({ where: { resellerId: selected.id, type: 'UPDATE', status: 'SUCCESS' } });
+  const selectedAfter = await db.reseller.findUnique({ where: { id: selected.id } });
+  check('confirmed operations preserve reseller and billing records while pausing auto renewal', () => {
+    assert.equal(manual, 10); assert.equal(jobsFinished, 10); assert.deepEqual(selectedAfter, selected);
+  });
+
+  if (process.env.PLAYWRIGHT_MODULE) {
+    const uiOwner = await db.reseller.create({ data: { username: 'browser_disable_owner', password: owner.password } });
+    const uiRecord = await addTarget(uiOwner, 'browser_disable_customer');
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const context = await browser.newContext({ viewport: { width: 320, height: 760 } });
+      await context.addCookies([{ name: 'rp_session', value: ac.slice('rp_session='.length), url: base }]);
+      const page = await context.newPage();
+      await page.goto(base);
+      await page.getByRole('button', { name: 'نماینده‌ها', exact: true }).click({ timeout: 60000 });
+      const row = page.getByRole('row').filter({ hasText: uiOwner.username });
+      const action = row.getByRole('button', { name: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', exact: true });
+      await action.click();
+      const dialog = page.getByRole('dialog');
+      const confirm = dialog.getByRole('button', { name: 'تأیید غیرفعال‌سازی' });
+      const geometry = await dialog.evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }));
+      check('mobile dialog fits 320 px and requires the exact username', () => assert.ok(geometry.scroll <= geometry.width + 1));
+      assert.equal(await confirm.isDisabled(), true);
+      await dialog.getByRole('button', { name: 'انصراف' }).click();
+      assert.equal(master.clients.get(uiRecord.email).enable, true);
+      await action.click();
+      await dialog.getByLabel('نام کاربری نماینده برای تأیید').fill(uiOwner.username);
+      await confirm.click();
+      await dialog.getByText('۱ حساب غیرفعال تأیید شد.', { exact: true }).waitFor({ timeout: 30000 });
+      check('mobile admin action disables only the chosen reseller account', () => {
+        assert.equal(master.clients.get(uiRecord.email).enable, false);
+        assert.equal(node.clients.get(uiRecord.email).enable, false);
+        assert.equal(master.clients.get(other.email).enable, true);
+      });
+    } finally { await browser.close(); }
+  }
   console.log(`NODE SYNC API PASS ${checks}`);
 } catch (e) { console.error(e); console.error('Fixture logs:', dir); process.exitCode = 1; }
 finally {
