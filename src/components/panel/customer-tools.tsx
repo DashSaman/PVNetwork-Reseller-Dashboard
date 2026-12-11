@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -45,9 +45,9 @@ export function CustomerRowTools({ user, meta, checked, onCheck, online, onResum
   </div>;
 }
 
-export function CustomerToolsBar({ users, visible, metadata, selected, setSelected, labelFilter, setLabelFilter, activityFilter, setActivityFilter, reload }: {
+export function CustomerToolsBar({ users, visible, metadata, selected, setSelected, labelFilter, setLabelFilter, activityFilter, setActivityFilter, reload, children }: {
   users: Customer[]; visible: Customer[]; metadata: Map<string, Metadata>; selected: Set<string>; setSelected: (value: Set<string>) => void;
-  labelFilter: string; setLabelFilter: (value: string) => void; activityFilter: string; setActivityFilter: (value: string) => void; reload: () => void;
+  labelFilter: string; setLabelFilter: (value: string) => void; activityFilter: string; setActivityFilter: (value: string) => void; reload: () => void; children?: ReactNode;
 }) {
   const [action, setAction] = useState<'labels' | 'status' | 'alerts' | null>(null);
   const [labels, setLabels] = useState('');const [busy, setBusy] = useState(false);
@@ -84,7 +84,8 @@ export function CustomerToolsBar({ users, visible, metadata, selected, setSelect
   }
   return <div className="rounded-xl border bg-card/60 p-3 space-y-3">
     <div className="flex flex-wrap gap-2 items-center">
-      <select aria-label="فیلتر گروه کاربران" className="h-9 rounded-lg border bg-background px-2 text-xs max-w-44" value={labelFilter} onChange={e => setLabelFilter(e.target.value)}><option value="">همهٔ گروه‌ها</option><option value="__none">بدون برچسب</option>{allLabels.map(v => <option key={v} value={v}>{v}</option>)}</select>
+      {children}
+      <select aria-label="فیلتر برچسب کاربران" className="h-9 rounded-lg border bg-background px-2 text-xs max-w-44" value={labelFilter} onChange={e => setLabelFilter(e.target.value)}><option value="">همهٔ برچسب‌ها</option><option value="__none">بدون برچسب</option>{allLabels.map(v => <option key={v} value={v}>{v}</option>)}</select>
       <select aria-label="فیلتر آخرین اتصال" className="h-9 rounded-lg border bg-background px-2 text-xs" value={activityFilter} onChange={e => setActivityFilter(e.target.value)}><option value="">همهٔ اتصال‌ها</option><option value="never">بدون اتصال ثبت‌شده</option><option value="7">بدون اتصال در ۷ روز</option><option value="30">بدون اتصال در ۳۰ روز</option></select>
       <Button size="sm" variant="outline" disabled={!visible.length || !!pending} onClick={() => setSelected(new Set(visible.slice(0, 50).map(u => u.email)))}>انتخاب نتایج (تا ۵۰)</Button>
       <span className="text-xs text-muted-foreground">{faNum(chosen.length)} انتخاب‌شده</span>

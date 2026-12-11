@@ -22,6 +22,7 @@ import { api, StatCard, TrafficBar, ExpiryBadge, StatusBadge, Spinner, faDate, f
 import { ThemeToggle } from "./theme";
 import { BulkExtensionDialog } from "./bulk-extension-dialog";
 import { CustomerToolsBar, CustomerRowTools, useCustomerMetadata } from "./customer-tools";
+import { groupsEndpoint, SubscriptionGroupTools, type SubscriptionGroup } from "./subscription-groups";
 import { OperationsTab } from "./operations-tab";
 import { ResellerSupport } from "./reseller-support";
 import { SavedPlanPicker } from "./saved-plan-picker";
@@ -826,6 +827,26 @@ function UsersTab({
   const tools = useCustomerMetadata('reseller', users, reload);
   const [selectedCustomers, setSelectedCustomers] = useState<Set<string>>(new Set());
   const [labelFilter, setLabelFilter] = useState('');
+  const [groupFilter, setGroupFilter] = useState('');
+  const [groups, setGroups] = useState<SubscriptionGroup[]>([]);
+  const [groupsError, setGroupsError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<{ groups: SubscriptionGroup[] }>(groupsEndpoint, { signal: controller.signal }).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && result.data) setGroups(result.data.groups);
+      else setGroupsError('گروه‌های اشتراک دریافت نشدند. صفحه را بازخوانی کنید.');
+    });
+    return () => controller.abort();
+  }, []);
+  const currentEmails = new Set(users.map(user => user.email));
+  const visibleGroups = groups.map(group => ({ ...group, emails: group.emails.filter(email => currentEmails.has(email)) }));
+  const groupsByEmail = new Map<string, SubscriptionGroup[]>();
+  for (const group of visibleGroups) for (const email of group.emails) {
+    const membership = groupsByEmail.get(email) ?? [];
+    membership.push(group);
+    groupsByEmail.set(email, membership);
+  }
   const [activityFilter, setActivityFilter] = useState('');
 
   // ---- مرتب‌سازی، صفحه‌بندی و خروجی CSV ----
@@ -1198,9 +1219,11 @@ function UsersTab({
     const labels = meta?.labels || [];
     const stamp = meta?.lastOnline;
     const labelMatch = !labelFilter || (labelFilter === '__none' ? labels.length === 0 : labels.includes(labelFilter));
+    const membership = groupsByEmail.get(u.email) || [];
+    const groupMatch = !groupFilter || (groupFilter === 'ungrouped' ? membership.length === 0 : membership.some(g => g.id === groupFilter));
     const activityMatch = !activityFilter || (activityFilter === 'never' ? stamp === 0 : stamp != null && stamp > 0 && stamp < Date.now() - Number(activityFilter) * 86400000 && !onlineSet.has(u.email));
     const query = search.trim().toLowerCase();
-    return labelMatch && activityMatch && (!query || `${u.email} ${u.name || ''} ${labels.join(' ')}`.toLowerCase().includes(query));
+    return groupMatch && labelMatch && activityMatch && (!query || `${u.email} ${u.name || ''} ${labels.join(' ')} ${membership.map(g => g.name).join(' ')}`.toLowerCase().includes(query));
   });
 
   // مرتب‌سازی
@@ -1270,7 +1293,12 @@ function UsersTab({
         </div>
       </div>
 
-      <CustomerToolsBar users={users} visible={filtered} metadata={tools.data} selected={selectedCustomers} setSelected={setSelectedCustomers} labelFilter={labelFilter} setLabelFilter={setLabelFilter} activityFilter={activityFilter} setActivityFilter={setActivityFilter} reload={() => { void tools.reload();reload(); }} />
+      <CustomerToolsBar users={users} visible={filtered} metadata={tools.data} selected={selectedCustomers} setSelected={setSelectedCustomers} labelFilter={labelFilter} setLabelFilter={setLabelFilter} activityFilter={activityFilter} setActivityFilter={setActivityFilter} reload={() => { void tools.reload();reload(); }}>
+        <SubscriptionGroupTools groups={visibleGroups} filter={groupFilter}
+          onFilter={id => { setGroupFilter(id); setPage(1); }} onChanged={next => { setGroups(next);setGroupsError(''); }}
+          selected={users.filter(user => selectedCustomers.has(user.email)).map(user => user.email)} />
+      </CustomerToolsBar>
+      {groupsError && <p role="status" className="text-xs text-muted-foreground">{groupsError}</p>}
       {tools.error && <p role="status" className="text-xs text-muted-foreground">{tools.error}</p>}
       {panelError && (
         <p role="status" className={`text-sm border rounded-md px-3 py-2 ${livePending ? 'text-muted-foreground' : 'tone-danger'}`}>{panelError}</p>
@@ -1348,6 +1376,10 @@ function UsersTab({
                               )}
                             </div>
                             <div className="truncate text-xs text-muted-foreground" dir="ltr" title={u.email}>{u.email}</div>
+                            {!!groupsByEmail.get(u.email)?.length && <div className="mt-1 flex flex-wrap gap-1" aria-label="گروه‌های این اشتراک">
+                              {groupsByEmail.get(u.email)?.map(group => <Badge key={group.id} variant="outline" title={group.name}
+                                className="max-w-36 truncate text-[10px] text-teal-700 dark:text-teal-300">{group.name}</Badge>)}
+                            </div>}
                           </div>
                         </div>
                       </TableCell>
