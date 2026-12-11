@@ -710,7 +710,13 @@ export async function renewUserByJournal(
       const now = Date.now();
       if (autoPlan && renewalCap(autoPlan, 0, now)) return { ok: true, debitedGB: 0 };
       if (!(tracked.trafficGB > 0 && usage >= tracked.trafficGB) && !targets.every(t => t.expiry > 0 && t.expiry <= now)) {
-        return request.automatic ? { ok: true, debitedGB: 0 } : { ok: false, status: 409, msg: 'دورهٔ فعلی هنوز حجم و اعتبار دارد' };
+        if (request.automatic) return { ok: true, debitedGB: 0 };
+        const left = Math.max(1, Math.round((tracked.trafficGB - usage) * BYTES_PER_GIB));
+        const remaining = tracked.trafficGB === 0 ? 'حجم دورهٔ فعلی نامحدود است'
+          : left >= BYTES_PER_GIB ? `${(left / BYTES_PER_GIB).toLocaleString('fa-IR', { maximumFractionDigits: 2 })} گیگابایت از دورهٔ فعلی باقی مانده`
+          : left >= 1024 ** 2 ? `${Math.ceil(left / 1024 ** 2).toLocaleString('fa-IR')} مگابایت از دورهٔ فعلی باقی مانده`
+          : `${Math.ceil(left / 1024).toLocaleString('fa-IR')} کیلوبایت از دورهٔ فعلی باقی مانده`;
+        return { ok: false, status: 409, msg: `${remaining}. بستهٔ جدید پس از اتمام حجم یا انقضا قابل شروع است.` };
       }
       const quota = await getQuotaState(resellerId);
       const additional = usage + plan.trafficGB - tracked.trafficGB;
@@ -833,7 +839,7 @@ export async function cancelUnstartedOperation(resellerId: string, email: string
 export async function updateUserByJournal(
   resellerId: string,
   email: string,
-  desired: { trafficGB: number; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string },
+  desired: { trafficGB: number; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; statusOnly?: { userId: string; subId: string } },
   applyRemote: () => Promise<string[] | { errors: string[]; pending: boolean }>,
   commitLocal: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>
 ): Promise<{ ok: true; pending?: boolean; refundedGB: number } | OpFailure> {
@@ -841,6 +847,9 @@ export async function updateUserByJournal(
     const loaded = await loadWithinLock(resellerId, email);
     if ("err" in loaded) return loaded.err;
 
+    if (desired.statusOnly && (desired.statusOnly.userId !== loaded.tracked.id || desired.statusOnly.subId !== loaded.tracked.subId || desired.trafficGB !== loaded.tracked.trafficGB)) {
+      return { ok: false, status: 409, msg: 'مشخصات دوره هنگام تغییر وضعیت عوض شد. صفحه را بازخوانی کنید.' };
+    }
     if (desired.expectedInboundIds !== undefined && desired.expectedInboundIds !== loaded.tracked.inboundIds) return { ok: false, status: 409, msg: 'لوکیشن‌های حساب هنگام آماده‌سازی تغییر کرده‌اند؛ صفحه را بازخوانی کنید' };
     if (desired.inboundRefs) {
       const selection = desired.inboundRefs.length ? await validateInboundSelection(loaded.reseller, desired.inboundRefs) : { ok: !!await readMembershipState(loaded.tracked), msg: 'حداقل یک لوکیشن مجاز انتخاب کنید' };
@@ -855,6 +864,7 @@ export async function updateUserByJournal(
     const meta = updateMetadata(existingRow?.metadata || null);
     const savedQueue = !!existingRow && isSavedQueuedUpdate({ ...loaded.tracked, resellerId }, existingRow);
     if (existingJournal) {
+      if (desired.statusOnly) return { ok: false, status: 409, msg: 'تغییر دیگری در حال تکمیل است. دوباره تلاش کنید.' };
       if ((meta.intent || undefined) !== desired.intent) return { ok: false, status: 409, msg: 'عملیات قبلی این حساب باید از همان مسیر و با همان لوکیشن‌ها ادامه پیدا کند' };
       if (meta.localCommitted && desired.snapshotStartedAt !== undefined && existingRow!.updatedAt.getTime() >= desired.snapshotStartedAt) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
       if (meta.kind === "SUBSCRIPTION_ROTATION") return { ok: false, status: 409, msg: "تغییر لینک اشتراک در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
@@ -867,7 +877,7 @@ export async function updateUserByJournal(
     // C1: نمایندهٔ محدود هرگز کاربر نامحدود نمی‌سازد
     if (desired.snapshotStartedAt !== undefined) {
       const newer = await db.operationJournal.findFirst({ where: {
-        resellerId, email, type: { in: ['UPDATE', 'REVOKE'] }, status: "SUCCESS", updatedAt: { gte: new Date(desired.snapshotStartedAt) },
+        resellerId, email, type: { in: desired.statusOnly ? ['UPDATE', 'REVOKE', 'RESET'] : ['UPDATE', 'REVOKE'] }, status: "SUCCESS", updatedAt: { gte: new Date(desired.snapshotStartedAt) },
       } });
       if (newer) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
     }
@@ -877,14 +887,17 @@ export async function updateUserByJournal(
 
     const required = await getRequiredUserPanelIds(loaded.tracked);
     if (!required.ok) return { ok: false, status: 409, msg: required.msg };
-    const live = await getAllPanelInboundsFresh();
-    const readable = assertRequiredPanelsReadable(live, required.panelIds);
-    if (!readable.ok) return { ok: false, status: 502, msg: readable.msg };
     const previousGB = loaded.tracked.trafficGB;
+    const disablingOnly = desired.statusOnly && desired.enable === false && desired.trafficGB === previousGB && !existingJournal;
+    const live = disablingOnly ? null : await getAllPanelInboundsFresh();
+    if (live) {
+      const readable = assertRequiredPanelsReadable(live, required.panelIds);
+      if (!readable.ok) return { ok: false, status: 502, msg: readable.msg };
+    }
     const reductionGB = desired.trafficGB > 0 ? Math.max(0, previousGB - desired.trafficGB) : 0;
     const targetBytes = desired.trafficGB * 1073741824;
     let usedBytes = 0;
-    for (const panelId of required.panelIds) {
+    if (live) for (const panelId of required.panelIds) {
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) return { ok: false, status: 502, msg: conn.msg };
       const usage = await getVerifiedClientUsage(conn.conn, email);

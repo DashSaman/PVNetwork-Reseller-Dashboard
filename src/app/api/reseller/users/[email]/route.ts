@@ -17,6 +17,7 @@ import {
 } from "@/lib/reseller-helpers";
 import {
   updateClient,
+  getClientProfile,
   attachClient,
   detachClient,
   deleteClient,
@@ -24,7 +25,7 @@ import {
   type PanelAuth,
 } from "@/lib/panel";
 import { randomUuid } from "@/lib/crypto";
-import { deleteUserByJournal, updateUserByJournal, getQuotaState, pendingUpdateQuota, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
+import { deleteUserByJournal, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
 import { logActivity } from "@/lib/logger";
 import { readBridgeClient } from '@/lib/bridge-client';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
@@ -90,6 +91,36 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     };
     if (!body || typeof body !== "object" || Array.isArray(body) || body.enable !== undefined && typeof body.enable !== "boolean") {
       return NextResponse.json({ error: "درخواست نامعتبر است؛ وضعیت کاربر باید مقدار درست/نادرست باشد" }, { status: 400 });
+    }
+
+    // A status-only request has no location, quota or subscription edits.
+    if (typeof body.enable === 'boolean' && Object.keys(body).length === 1 && tracked.subId &&
+        !await hasActiveOperation(reseller.id, email, ['UPDATE'])) {
+      const enable = body.enable;
+      const required = await getRequiredUserPanelIds(tracked);
+      if (!required.ok) return NextResponse.json({ error: required.msg }, { status: 409 });
+      const targets = await Promise.all(required.panelIds.map(async id => {
+        const panel = await getPanelConnection(id);
+        if (!panel.ok) return null;
+        const observed = await getClientProfile(panel.conn, email);
+        const client = observed.data?.client;
+        const identity = client?.uuid || client?.id;
+        return observed.ok && client?.subId === tracked.subId && client?.email === email && identity
+          ? { conn: panel.conn, identity } : null;
+      }));
+      if (targets.some(t => !t)) return NextResponse.json({ error: 'هویت حساب روی همهٔ لوکیشن‌ها تأیید نشد' }, { status: 502 });
+      const result = await updateUserByJournal(reseller.id, email, {
+        trafficGB: tracked.trafficGB, enable, snapshotStartedAt, inboundRefs: enable ? currentRefs : undefined,
+        expectedInboundIds: tracked.inboundIds, statusOnly: { userId: tracked.id, subId: tracked.subId },
+      }, async () => {
+        const updates = await Promise.all(targets.map(t => updateClient(t!.conn, email, '', { id: t!.identity, enable })));
+        return { errors: updates.flatMap(r => !r.ok && !r.pending ? [r.msg || 'تغییر وضعیت تأیید نشد'] : []),
+          pending: updates.some(r => r.pending) };
+      }, async () => {});
+      if (!result.ok) return NextResponse.json({ error: result.msg, partial: result.partial === true }, { status: result.status });
+      await logActivity({ actorType: 'RESELLER', actorName: reseller.username, action: enable ? 'فعال‌سازی کاربر' : 'غیرفعال‌سازی کاربر', detail: email, resellerId: reseller.id });
+      const subLink = await buildSubLink(tracked.subId, reseller, tracked.panelId || primaryPanelId);
+      return NextResponse.json({ ok: true, subLink, pending: result.pending === true, refundedGB: result.refundedGB }, { status: result.pending ? 202 : 200 });
     }
 
     // ---- اینباندهای زنده همه پنل‌ها ----

@@ -17,6 +17,7 @@ export function parseRenewalPlan(value: unknown): RenewalPlan | null {
 
 export type ManualRenewalDraft = RenewalPlan & { requestId: string };
 export type PreviousRenewalPeriod = { id: string; trafficGB: number; usedGB: number | null };
+export type AutomaticRenewalEntry = RenewalPlan & { id: string; startedAt: number };
 
 export function manualRenewalDraftKey(resellerId: string, userId: string) {
   return `customerManualRenewalDraft:${resellerId}:${userId}`;

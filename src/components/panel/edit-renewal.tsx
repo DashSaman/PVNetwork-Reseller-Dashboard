@@ -3,17 +3,18 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
-import { parseRenewalPlan, type ManualRenewalDraft, type PreviousRenewalPeriod } from '@/lib/renewal-plan';
+import { parseRenewalPlan, type AutomaticRenewalEntry, type ManualRenewalDraft, type PreviousRenewalPeriod } from '@/lib/renewal-plan';
 import { isTrafficQuotaGB } from '@/lib/traffic-quota';
 import { api, faNum, NumberInput, parseNumberInput } from './shared';
 
 type SavedPackage = { draft: ManualRenewalDraft | null; inProgress: boolean };
-type EditRenewalState = SavedPackage & { previousPeriod: PreviousRenewalPeriod | null };
+type EditRenewalState = SavedPackage & { previousPeriod: PreviousRenewalPeriod | null; automaticRenewals: AutomaticRenewalEntry[] };
+const dateTime = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
 
-export function EditRenewal({ email, onRenewed }: { email: string; onRenewed: () => void }) {
+export function EditRenewal({ email, quota, onRenewed }: { email: string; quota: number; onRenewed: () => void }) {
   const endpoint = `/api/reseller/users/${encodeURIComponent(email)}/renew/edit`;
   const [state, setState] = useState<EditRenewalState | null>(null);
-  const [traffic, setTraffic] = useState('');
+  const [traffic, setTraffic] = useState(quota > 0 ? String(quota) : '');
   const [days, setDays] = useState('30');
   const [previousQuota, setPreviousQuota] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,11 +70,15 @@ export function EditRenewal({ email, onRenewed }: { email: string; onRenewed: ()
     });
     setBusy(false);
     if (!response.ok) {
-      setError(response.error || 'شروع بستهٔ جدید ناموفق بود');
+      setError(response.error && response.error !== 'خطای نامشخص' ? response.error : 'پاسخ تأیید از پنل نرسید. برای بررسی نتیجه دوباره «شروع بستهٔ جدید» را بزنید.');
       return;
     }
-    toast({ title: response.data?.pending ? 'شروع بسته در انتظار تکمیل' : 'بستهٔ جدید شروع شد',
-      description: response.data?.message });
+    if (response.data?.pending) {
+      setState(current => current ? { ...current, inProgress: true } : current);
+      setStatus(response.data.message || 'شروع بسته در انتظار تأیید لوکیشن‌هاست. می‌توانید همین درخواست را ادامه دهید.');
+      return;
+    }
+    toast({ title: 'بستهٔ جدید شروع شد' });
     onRenewed();
   }
 
@@ -98,6 +103,16 @@ export function EditRenewal({ email, onRenewed }: { email: string; onRenewed: ()
     <div className="mt-3 grid min-w-0 gap-4">
       {state && (
         <>
+          <details className="min-w-0 rounded-lg border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">تاریخچهٔ تمدید خودکار</summary>
+            {(state.automaticRenewals || []).length === 0 ? <p className="mt-2 text-sm text-muted-foreground">تمدید خودکار تکمیل‌شده‌ای برای این حساب ثبت نشده است.</p>
+              : <ul className="mt-2 max-h-52 divide-y overflow-auto text-sm">
+                {state.automaticRenewals.map(entry => <li key={entry.id} className="grid gap-1 py-2 sm:flex sm:flex-wrap sm:justify-between">
+                  <time dateTime={new Date(entry.startedAt).toISOString()}>{dateTime.format(entry.startedAt)}</time>
+                  <span className="text-muted-foreground">{faNum(entry.trafficGB)} گیگ · {faNum(entry.days)} روز</span>
+                </li>)}
+              </ul>}
+          </details>
           {previous ? (
             <div className="grid gap-2">
               <label className="grid gap-1 text-sm">

@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { updateMetadata } from '@/lib/queued-update';
 import {
   isManualRenewalDraftId, manualRenewalDraftKey, parseRenewalPlan,
-  readManualRenewalDraft, readRenewalJournal, type PreviousRenewalPeriod,
+  readManualRenewalDraft, readRenewalJournal, type AutomaticRenewalEntry, type PreviousRenewalPeriod,
 } from '@/lib/renewal-plan';
 import { withResellerLock } from '@/lib/reseller-helpers';
 import { requireReseller } from '@/lib/session';
@@ -40,13 +40,15 @@ async function savedDraft(key: string, userId: string) {
   };
 }
 
-async function previousPeriod(resellerId: string, userId: string, email: string) {
+async function renewalHistory(resellerId: string, userId: string, email: string) {
   const rows = await db.operationJournal.findMany({
     where: { resellerId, userId, email, type: 'RESET', status: 'SUCCESS', accountingCommitted: true,
       metadata: { contains: '"renewal":' } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, metadata: true, usageSnapshotGB: true },
   });
+  let previous: { period: PreviousRenewalPeriod; metadata: Record<string, unknown> } | null = null;
+  const automatic: AutomaticRenewalEntry[] = [];
   for (const row of rows) {
     const metadata = updateMetadata(row.metadata);
     const renewal = readRenewalJournal(metadata.renewal);
@@ -55,9 +57,12 @@ async function previousPeriod(resellerId: string, userId: string, email: string)
       id: row.id, usedGB: row.usageSnapshotGB,
       trafficGB: isTrafficQuotaGB(metadata.displayPreviousGB) ? metadata.displayPreviousGB : renewal.previousGB,
     };
-    return { period, metadata };
+    if (!previous) previous = { period, metadata };
+    if (renewal.automatic && renewal.expiryTime > renewal.days * 86400000) {
+      automatic.push({ id: row.id, trafficGB: renewal.trafficGB, days: renewal.days, startedAt: renewal.expiryTime - renewal.days * 86400000 });
+    }
   }
-  return null;
+  return { previous, automatic: automatic.sort((a, b) => b.startedAt - a.startedAt) };
 }
 
 export async function GET(_request: NextRequest, { params }: Context) {
@@ -66,11 +71,11 @@ export async function GET(_request: NextRequest, { params }: Context) {
   const { email } = await params;
   const customer = await ownedCustomer(session.uid, email);
   if (!customer) return notFound();
-  const [saved, previous] = await Promise.all([
+  const [saved, history] = await Promise.all([
     savedDraft(manualRenewalDraftKey(session.uid, customer.id), customer.id),
-    previousPeriod(session.uid, customer.id, email),
+    renewalHistory(session.uid, customer.id, email),
   ]);
-  return NextResponse.json({ ...saved, previousPeriod: previous?.period ?? null }, { headers });
+  return NextResponse.json({ ...saved, previousPeriod: history.previous?.period ?? null, automaticRenewals: history.automatic }, { headers });
 }
 
 export async function PUT(request: NextRequest, { params }: Context) {
@@ -105,9 +110,14 @@ export async function POST(request: NextRequest, { params }: Context) {
   if (!isManualRenewalDraftId(body?.requestId)) {
     return NextResponse.json({ error: 'شناسهٔ بستهٔ ثبت‌شده نامعتبر است' }, { status: 400 });
   }
-  const result = await renewUserByJournal(session.uid, email, { requestId: body.requestId, useSavedDraft: true });
-  if (!result.ok) return NextResponse.json({ error: result.msg }, { status: result.status });
-  return NextResponse.json(result, { status: result.pending ? 202 : 200 });
+  try {
+    const result = await renewUserByJournal(session.uid, email, { requestId: body.requestId, useSavedDraft: true });
+    if (!result.ok) return NextResponse.json({ error: result.msg }, { status: result.status });
+    return NextResponse.json(result, { status: result.pending ? 202 : 200 });
+  } catch (error) {
+    console.error('saved renewal start failed', error);
+    return NextResponse.json({ error: 'نتیجهٔ شروع بسته قابل تأیید نیست. همین بستهٔ ثبت‌شده را دوباره بررسی کنید.' }, { status: 502 });
+  }
 }
 
 export async function PATCH(request: NextRequest, { params }: Context) {
@@ -122,7 +132,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   return withResellerLock(session.uid, async () => {
     const customer = await ownedCustomer(session.uid, email);
     if (!customer) return notFound();
-    const previous = await previousPeriod(session.uid, customer.id, email);
+    const { previous } = await renewalHistory(session.uid, customer.id, email);
     if (!previous || previous.period.id !== body.periodId) {
       return NextResponse.json({ error: 'سابقهٔ این دوره در دسترس نیست. پنجره را دوباره باز کنید.' }, { status: 409 });
     }

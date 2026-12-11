@@ -137,6 +137,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const [livePending, setLivePending] = useState(true);
   const [lastLiveAt, setLastLiveAt] = useState(0);
   const liveInFlight = useRef(false);
+  const statusVersion = useRef(0);
   const LIVE_STALE_MS = 20000; // داده زنده آیکار می‌کند
   const [panelError, setPanelError] = useState("");
   const [stats, setStats] = useState<Record<string, number | boolean> | null>(null);
@@ -185,6 +186,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const refreshLiveUsers = useCallback(async () => {
     if (liveInFlight.current) return;
     liveInFlight.current = true;
+    const version = statusVersion.current;
     try {
       const r = await api<{
         users: { email: string; usedGB: number | null; totalGB: number | null; expiryTime: number | null; enable: boolean | null; lastSubFetch?: number | null }[];
@@ -203,7 +205,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
             usedGB: live.usedGB !== null ? live.usedGB : u.usedGB,
             totalGB: live.totalGB ?? u.totalGB,
             expiryTime: live.expiryTime ?? u.expiryTime,
-            enable: live.enable ?? u.enable,
+            enable: version === statusVersion.current && !r.data!.stale && !r.data!.pending ? live.enable ?? u.enable : u.enable,
             lastSubFetch: live.lastSubFetch ?? u.lastSubFetch,
             liveFresh: r.data!.dataComplete && !r.data!.pending && !r.data!.stale,
           };
@@ -261,6 +263,11 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   }, [lastLiveAt, livePending, refreshLiveUsers]);
 
 
+
+  function updateConfirmedStatus(email: string, enable: boolean) {
+    statusVersion.current++;
+    setUsers(current => current.map(user => user.email === email ? { ...user, enable } : user));
+  }
 
   function updateRenewalPreference(email: string, enabled: boolean) {
     setUsers(current => current.map(user => user.email === email ? { ...user, autoRenewalEnabled: enabled } : user));
@@ -365,7 +372,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       </nav>
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
-        {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} />}
+        {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
         {tab === "stats" && permissions && <StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} />}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
@@ -783,6 +790,7 @@ function UsersTab({
   reload,
   alerts,
   onRenewalPreferenceSaved,
+  onStatusSaved,
 }: {
   session: Session;
   livePending: boolean;
@@ -796,12 +804,14 @@ function UsersTab({
   reload: () => void;
   alerts: UserAlert[];
   onRenewalPreferenceSaved: (email: string, enabled: boolean) => void;
+  onStatusSaved: (email: string, enabled: boolean) => void;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [extensionOpen, setExtensionOpen] = useState(false);
   const [editing, setEditing] = useState<ResellerUserRow | null>(null);
   const [renewing, setRenewing] = useState<ResellerUserRow | null>(null);
   const [editRenewalOpen, setEditRenewalOpen] = useState(false);
+  const [changingUserStatus, setChangingUserStatus] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ResellerUserRow | null>(null);
   const [cancellingReset, setCancellingReset] = useState<string | null>(null);
   const [linksUser, setLinksUser] = useState<{ email: string; name: string | null } | null>(null);
@@ -1021,17 +1031,19 @@ function UsersTab({
     if (!editing || !editForm) return;
     const originalQuota = tools.data.get(editing.email)?.pendingUpdate?.trafficGB ?? editing.trafficGB ?? editing.totalGB ?? 0;
     const enteredQuota = parseNumberInput(editForm.trafficGB);
+    const changes = {
+      name: editForm.name === (editing.name || editing.email.split("-")[0]) ? undefined : editForm.name,
+      inbounds: JSON.stringify(editForm.inbounds) === JSON.stringify(editing.inboundRefs) ? undefined : editForm.inbounds,
+      expiryDate: editForm.expiryDate === (editing.expiryTime && editing.expiryTime > 0 ? new Date(editing.expiryTime).toISOString().slice(0, 10) : "") ? undefined : editForm.expiryDate,
+      enable: editForm.enable === editing.enable ? undefined : editForm.enable,
+      trafficGB: enteredQuota === originalQuota ? undefined : Math.max(0, Math.floor(enteredQuota)),
+      ipLimit: permissions.allowIpLimit && editForm.ipLimit.trim() !== "" ? Math.max(0, Math.floor(parseNumberInput(editForm.ipLimit) || 0)) : undefined,
+    };
+    const statusOnly = typeof changes.enable === "boolean" && Object.values(changes).filter(value => value !== undefined).length === 1;
     setBusy(true);
     const r = await api<{ ok: boolean; pending?: boolean; refundedGB?: number }>(`/api/reseller/users/${encodeURIComponent(editing.email)}`, {
       method: "PUT",
-      body: JSON.stringify({
-        ...editForm,
-        inbounds: JSON.stringify(editForm.inbounds) === JSON.stringify(editing.inboundRefs) ? undefined : editForm.inbounds,
-        expiryDate: editForm.expiryDate === (editing.expiryTime && editing.expiryTime > 0 ? new Date(editing.expiryTime).toISOString().slice(0, 10) : "") ? undefined : editForm.expiryDate,
-        enable: editForm.enable === editing.enable ? undefined : editForm.enable,
-        trafficGB: enteredQuota === originalQuota ? undefined : Math.max(0, Math.floor(enteredQuota)),
-        ipLimit: permissions.allowIpLimit && editForm.ipLimit.trim() !== "" ? Math.max(0, Math.floor(parseNumberInput(editForm.ipLimit) || 0)) : undefined,
-      }),
+      body: JSON.stringify(changes),
     });
     setBusy(false);
     if (r.ok) {
@@ -1042,8 +1054,10 @@ function UsersTab({
       toast({ title: "کاربر ویرایش شد", description });
       setEditing(null);
       setEditForm(null);
+      if (statusOnly && typeof changes.enable === "boolean") {
+        if (!r.data?.pending) onStatusSaved(editing.email, changes.enable);
+      } else reload();
       void tools.reload();
-      reload();
     } else {
       toast({ title: "خطا", description: r.error, variant: "destructive" });
     }
@@ -1090,18 +1104,20 @@ function UsersTab({
   }
 
   async function toggleEnable(u: ResellerUserRow) {
-    if (u.liveFresh === false || u.enable === null) return;
+    if (u.liveFresh === false || u.enable === null || changingUserStatus) return;
+    setChangingUserStatus(u.email);
     const r = await api<{ pending?: boolean }>(`/api/reseller/users/${encodeURIComponent(u.email)}`, {
       method: "PUT",
       body: JSON.stringify({ enable: !u.enable }),
     });
     if (r.ok) {
       toast({ title: r.data?.pending ? "تغییر ثبت شد" : "موفق", description: r.data?.pending ? "وضعیت در مرجع ثبت شد؛ برخی لوکیشن‌ها هنوز در انتظار همگام‌سازی هستند." : !u.enable ? "کاربر فعال شد" : "کاربر غیرفعال شد" });
+      if (!r.data?.pending) onStatusSaved(u.email, !u.enable);
       void tools.reload();
-      reload();
     } else {
       toast({ title: "خطا", description: r.error, variant: "destructive" });
     }
+    setChangingUserStatus(null);
   }
 
   function copyLink(link: string) {
@@ -1378,7 +1394,7 @@ function UsersTab({
                           <Button size="icon" variant="ghost" title={tools.data.get(u.email)?.pendingOperation === 'RESET' ? 'ادامهٔ ریست ثبت‌شده' : 'ریست ترافیک'} disabled={tools.data.get(u.email)?.pendingOperation === 'DELETE'} onClick={() => resetTraffic(u)}>
                             <RotateCcw className="h-4 w-4" />
                           </Button>
-                          <Button size="icon" variant="ghost" disabled={u.liveFresh === false || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} title={u.enable === null ? "در انتظار وضعیت زنده" : u.enable ? "غیرفعال‌سازی" : "فعال‌سازی"} onClick={() => toggleEnable(u)}>
+                          <Button size="icon" variant="ghost" disabled={!!changingUserStatus || u.liveFresh === false || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} aria-busy={changingUserStatus === u.email} title={changingUserStatus === u.email ? "در حال تغییر وضعیت" : u.enable === null ? "در انتظار وضعیت زنده" : u.enable ? "غیرفعال‌سازی" : "فعال‌سازی"} onClick={() => toggleEnable(u)}>
                             <UserX className={`h-4 w-4 ${u.enable ? "" : "text-[var(--brand)]"}`} />
                           </Button>
                           <Button size="icon" variant="ghost" disabled={u.liveFresh === false || u.expiryTime === null || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} title="ویرایش" aria-label={`ویرایش ${u.email}`} onClick={() => openEdit(u)}>
@@ -1689,7 +1705,7 @@ function UsersTab({
             <details className="min-w-0 rounded-xl border px-3 py-2" open={editRenewalOpen}
               onToggle={event => setEditRenewalOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer text-sm font-medium">بستهٔ جدید و سهمیهٔ دورهٔ قبلی</summary>
-              {editRenewalOpen && <EditRenewal key={editing.email} email={editing.email} onRenewed={() => {
+              {editRenewalOpen && <EditRenewal key={editing.email} email={editing.email} quota={editing.trafficGB ?? editing.totalGB ?? 0} onRenewed={() => {
                 setEditing(current => current?.email === editing.email ? null : current);
                 reload();
                 void tools.reload();

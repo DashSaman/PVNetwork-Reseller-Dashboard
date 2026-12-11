@@ -440,6 +440,12 @@ try{
   });
   const startRequest={requestId:saved.data.draft.requestId};
   const wrongId=await api(stagedOwner,editRenew,'POST',{requestId:ignoredId});
+  staged.used=40*GB-65519;
+  const near=await api(stagedOwner,editRenew,'POST',startRequest);
+  check('a rounded-full display still reports the exact remaining KiB before starting',()=>{
+   assert.equal(near.status,409);assert.match(near.data.error,/۶۴ کیلوبایت/);assert.equal(staged.used,40*GB-65519);
+  });
+  staged.used=40*GB;
   const start=await api(stagedOwner,editRenew,'POST',{...startRequest,trafficGB:1,days:1});
   staged.used=2*GB;
   const again=await api(stagedOwner,editRenew,'POST',startRequest);
@@ -466,6 +472,66 @@ try{
    assert.deepEqual(JSON.parse(journal.metadata).renewal,JSON.parse(beforeJournal.metadata).renewal);
    assert.equal(staged.used,2*GB);assert.equal(staged.totalGB,10*GB);assert.equal(readyFunds.data.permissions.remainingGB,50);
   });
+  const historyOwner=await owner('status-history-owner',200), historyClient=await seed(historyOwner,'history-customer',2);
+  const historyUser=await db.resellerUser.findFirstOrThrow({where:{resellerId:historyOwner.id,email:historyClient.email}});
+  const pathHistory='/api/reseller/users/'+historyClient.email;
+  const recent=Date.now()-3*86400000;
+  for(const [i,status] of ['SUCCESS','SUCCESS','PARTIAL'].entries()) await db.operationJournal.create({data:{
+   resellerId:historyOwner.id,userId:historyUser.id,email:historyClient.email,type:'RESET',status,accountingCommitted:status==='SUCCESS',
+   idempotencyKey:'fixture-history-'+i,createdAt:new Date(recent-i*1000),
+   metadata:JSON.stringify({renewal:{automatic:true,trafficGB:3+i,days:30,previousGB:4,expiryTime:recent+30*86400000-i*1000}}),
+  }});
+  const readHistory=await api(historyOwner,pathHistory+'/renew/edit');
+  const denyHistory=await api(outsider,pathHistory+'/renew/edit');
+  check('history contains every confirmed automatic cycle in order with its stable start time and is owner scoped',()=>{
+   assert.deepEqual(readHistory.data.automaticRenewals.map(x=>[x.startedAt,x.trafficGB]),[[recent,3],[recent-1000,4]]);
+   assert.equal(denyHistory.status,404);
+  });
+  await db.operationJournal.deleteMany({where:{resellerId:historyOwner.id,status:'PARTIAL'}});
+  if(process.env.PLAYWRIGHT_MODULE){
+   const {pathToFileURL}=await import('node:url');
+   const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+   const browser=await chromium.launch({channel:'chrome',headless:true});
+   try{
+    for(const width of [320,1440]){
+     const context=await browser.newContext({viewport:{width,height:800}});
+     await context.addCookies([{name:'rp_session',value:signAccountSession('RESELLER',historyOwner,'dashboard',Date.now()+3600000),url:base}]);
+     const page=await context.newPage();
+     await page.goto(base);
+     const row=page.getByRole('row').filter({hasText:historyClient.email});
+     const off=row.locator('button[title="غیرفعال‌سازی"]');
+     await off.waitFor({timeout:30000});
+     await page.waitForFunction(()=>[...document.querySelectorAll('button[title="غیرفعال‌سازی"]')].some(b=>!b.disabled));
+     let bootstraps=0;
+     page.on('request',req=>{if(req.url().endsWith('/api/reseller/bootstrap'))bootstraps++});
+     mode.set('catalog-delay',2700);
+     try{
+      const changed=page.waitForResponse(r=>r.url().endsWith(pathHistory)&&r.request().method()==='PUT');
+      await off.click();
+      assert.equal((await changed).status(),200);
+      const on=row.locator('button[title="فعال‌سازی"]');
+      await on.waitFor({timeout:12000});
+      assert.equal(historyClient.enable,false);
+      const activated=page.waitForResponse(r=>r.url().endsWith(pathHistory)&&r.request().method()==='PUT');
+      await on.click();
+      assert.equal((await activated).status(),200);
+      await off.waitFor();
+      assert.equal(bootstraps,0);
+     } finally{ mode.delete('catalog-delay'); }
+     const edit=row.locator('button[title="ویرایش"]');
+     await edit.click();
+     const dialog=page.getByRole('dialog');
+     await dialog.getByText('بستهٔ جدید و سهمیهٔ دورهٔ قبلی',{exact:true}).click();
+     await dialog.getByText('تاریخچهٔ تمدید خودکار',{exact:true}).click();
+     await dialog.locator('time').first().waitFor();
+     assert.equal(await dialog.locator('time').count(),2);
+     assert.equal(await dialog.getByLabel('حجم کل بستهٔ جدید (گیگابایت)').inputValue(),'10');
+     assert.ok(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+     check('fast status and renewal history work in viewport '+width,()=>{});
+     await context.close();
+    }
+   } finally {await browser.close();}
+  }
   const lateOwner=await owner('late-renewal-owner',100),late=await seed(lateOwner,'late-renewal',20);
   const lateBytes=13*1024**2;
   late.totalGB=20*GB;late.used=20*GB+14*1024**2;late.enable=false;
