@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
-  ArrowDownUp, BarChart3, BookOpen, CalendarClock, Copy, Headphones, History,
+  ArrowDownUp, BarChart3, BookOpen, CalendarClock, Copy, Folder, Headphones, History,
   Link2, Maximize2, Package, Palette, Pencil, RotateCcw, ShieldCheck, Tags,
   Trash2, UserPlus, Users, UserX, Webhook, type LucideIcon,
 } from 'lucide-react';
@@ -26,6 +26,7 @@ const sectionNav: Record<string, { icon: LucideIcon; label: string }> = {
   'منوهای پنل نماینده': { icon: BookOpen, label: 'منوهای پنل' },
   'کاربران من و ساخت حساب': { icon: UserPlus, label: 'ساخت کاربر' },
   'آیکون‌های ردیف کاربر': { icon: Users, label: 'آیکون‌های کاربر' },
+  'گروه‌های اشتراک': { icon: Folder, label: 'گروه‌های اشتراک' },
   'گروه‌بندی، هشدار و افزایش گروهی': { icon: Tags, label: 'کارهای گروهی' },
   'بسته‌های آماده برای ساخت کاربر': { icon: Package, label: 'بسته‌های آماده' },
   'پیگیری ساخت، ویرایش، تمدید و حذف': { icon: History, label: 'پیگیری عملیات' },

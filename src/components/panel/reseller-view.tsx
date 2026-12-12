@@ -740,6 +740,7 @@ type EditForm = {
   name: string;
   trafficGB: string; // رشته‌ای برای تایپ روان در موبایل — هنگام ذخیره به عدد تبدیل می‌شود
   expiryDate: string;
+  extraDays: string;
   ipLimit: string;
   enable: boolean;
   inbounds: InboundRefForm[];
@@ -949,6 +950,7 @@ function UsersTab({
       name: u.name || u.email.split("-")[0],
       trafficGB: String(tools.data.get(u.email)?.pendingUpdate?.trafficGB ?? u.trafficGB ?? u.totalGB ?? 0),
       expiryDate: u.expiryTime > 0 ? new Date(u.expiryTime).toISOString().slice(0, 10) : "",
+      extraDays: "",
       ipLimit: "",
       enable: u.enable,
       inbounds: currentRefs,
@@ -1048,14 +1050,20 @@ function UsersTab({
     }
   }
 
+  const originalExpiryDate = editing?.expiryTime && editing.expiryTime > 0 ? new Date(editing.expiryTime).toISOString().slice(0, 10) : "";
+  const extraDays = parseNumberInput(editForm?.extraDays ?? "");
+  const invalidExtraDays = !!editForm?.extraDays.trim() && (!Number.isSafeInteger(extraDays) || extraDays < 1 || extraDays > 36500);
+
   async function saveEdit() {
-    if (!editing || !editForm) return;
+    if (!editing || !editForm || invalidExtraDays) return;
+    const extendExpiry = extraDays && editing.expiryTime ? { from: editing.expiryTime, days: extraDays } : undefined;
     const originalQuota = tools.data.get(editing.email)?.pendingUpdate?.trafficGB ?? editing.trafficGB ?? editing.totalGB ?? 0;
     const enteredQuota = parseNumberInput(editForm.trafficGB);
     const changes = {
       name: editForm.name === (editing.name || editing.email.split("-")[0]) ? undefined : editForm.name,
       inbounds: JSON.stringify(editForm.inbounds) === JSON.stringify(editing.inboundRefs) ? undefined : editForm.inbounds,
-      expiryDate: editForm.expiryDate === (editing.expiryTime && editing.expiryTime > 0 ? new Date(editing.expiryTime).toISOString().slice(0, 10) : "") ? undefined : editForm.expiryDate,
+      expiryDate: extendExpiry || editForm.expiryDate === originalExpiryDate ? undefined : editForm.expiryDate,
+      extendExpiry,
       enable: editForm.enable === editing.enable ? undefined : editForm.enable,
       trafficGB: enteredQuota === originalQuota ? undefined : Math.max(0, Math.floor(enteredQuota)),
       ipLimit: permissions.allowIpLimit && editForm.ipLimit.trim() !== "" ? Math.max(0, Math.floor(parseNumberInput(editForm.ipLimit) || 0)) : undefined,
@@ -1784,19 +1792,31 @@ function UsersTab({
                 )}
               </div>
               <div className="space-y-2">
-                <Label>تاریخ انقضا</Label>
-                <Input dir="ltr" className="latin-input" type="date" value={editForm.expiryDate} onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value })} />
+                <Label htmlFor="edit-expiry-date">تاریخ انقضا</Label>
+                <Input id="edit-expiry-date" dir="ltr" className="latin-input" type="date" value={editForm.expiryDate} onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value, extraDays: "" })} />
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     { d: 30, l: "۱ ماه" },
                     { d: 60, l: "۲ ماه" },
                     { d: 90, l: "۳ ماه" },
                   ].map((p) => (
-                    <Button key={p.d} type="button" size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, expiryDate: new Date(Date.now() + p.d * 86400000).toISOString().slice(0, 10) })}>
+                    <Button key={p.d} type="button" size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, expiryDate: new Date(Date.now() + p.d * 86400000).toISOString().slice(0, 10), extraDays: "" })}>
                       {p.l}
                     </Button>
                   ))}
                 </div>
+                {!!editing?.expiryTime && <div className="space-y-2 rounded-lg border p-3">
+                  <Label htmlFor="edit-extra-days">روز اضافه به همین اشتراک</Label>
+                  <NumberInput id="edit-extra-days" value={editForm.extraDays} onValueChange={v => setEditForm({
+                    ...editForm, extraDays: v,
+                    expiryDate: originalExpiryDate,
+                  })} placeholder="مثلاً ۵" allowDecimal aria-invalid={invalidExtraDays} aria-describedby="edit-extra-days-help" />
+                  <p id="edit-extra-days-help" className="text-xs leading-5 text-muted-foreground">
+                    {invalidExtraDays ? "تعداد روز باید عدد صحیح بین ۱ تا ۳۶۵۰۰ باشد." : editing.expiryTime > 0
+                      ? "به تاریخ انقضای فعلی اضافه می‌شود. سهمیه و مصرف این دوره حفظ می‌شود."
+                      : "به مدت اعتبار از اولین اتصال اضافه می‌شود."}
+                  </p>
+                </div>}
               </div>
               <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-3">
                 <Label>فعال بودن کاربر</Label>
@@ -1849,7 +1869,7 @@ function UsersTab({
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>انصراف</Button>
-            <Button onClick={saveEdit} disabled={busy} className="brand-gradient text-white hover:opacity-90 font-bold">
+            <Button onClick={saveEdit} disabled={busy || invalidExtraDays} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} ذخیره
             </Button>
           </DialogFooter>

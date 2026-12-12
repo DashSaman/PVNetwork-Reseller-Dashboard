@@ -263,10 +263,36 @@ try{
  result=await api(visibilityOwner,'/api/reseller/users','POST',{...hiddenPayload,name:'RetryOffline',inbounds:retryRefs,requestId:'offline-retry'});const failedAfterRetry=await db.operationJournal.findUnique({where:{id:failedRetry.id}});check('failed create retry does not reserve new quota while its inbound is offline',()=>{assert.equal(result.status,409);assert.equal(failedAfterRetry.reservedGB,0);assert.equal(failedAfterRetry.status,'FAILED');assert.equal(nativeWrites.length,beforeRetry)});mode.delete('eligibility-mode');mode.delete('nodes-offline');
  mode.set('sync-targets',true);const deferred=await owner('deferred_delete',100),deferredClient=await seed(deferred,'deferred_customer',1);mode.set('nodes-offline',true);const beforeDeferred=nativeWrites.length;result=await api(deferred,'/api/reseller/users/deferred_customer','DELETE');const deferredMeta=await api(deferred,'/api/reseller/customer-tools');check('explicit pending deletion is visible and cannot credit quota or write to an offline target',()=>{assert.equal(result.status,202);assert.equal(deferredMeta.data.users[0].pendingOperation,'DELETE');assert.equal(nativeWrites.length,beforeDeferred);assert.equal(clients.has(key('a','deferred_customer')),true)});writeFileSync(path.join(dir,'.operation-installation'),'ab'.repeat(24));mode.delete('nodes-offline');await adminApi('/api/admin/customer-observations','POST');check('a restored queue cannot automatically mutate the original panel before renewed owner intent',()=>{assert.equal(clients.has(key('a','deferred_customer')),true);assert.equal(nativeWrites.length,beforeDeferred)});mode.set('nodes-offline',true);await api(deferred,'/api/reseller/users/deferred_customer','DELETE');mode.delete('nodes-offline');await adminApi('/api/admin/customer-observations','POST');let deferredPool=await db.reseller.findUnique({where:{id:deferred.id}});check('existing observation job finishes only the explicit deletion after connectivity returns',()=>{assert.equal(clients.has(key('a','deferred_customer')),false);assert.equal(deferredPool.consumedGB,1)});
  const deferredReset=await owner('deferred_reset',100),resetTarget=await seed(deferredReset,'deferred_reset',10.2);resetTarget.enable=false;mode.set('nodes-offline',true);result=await api(deferredReset,'/api/reseller/users/deferred_reset/reset-traffic','POST',{});check('offline reset reserves funding without resetting any live counter',()=>{assert.equal(result.status,202);assert.equal(resetTarget.used,10.2*GB);assert.equal(resetTarget.enable,false)});mode.delete('nodes-offline');await adminApi('/api/admin/customer-observations','POST');resetTarget.used=GB/2;await adminApi('/api/admin/customer-observations','POST');deferredPool=await db.reseller.findUnique({where:{id:deferredReset.id}});check('recovered overshoot reset runs once and preserves fresh traffic on subsequent jobs',()=>{assert.equal(resetTarget.used,GB/2);assert.equal(resetTarget.enable,true);assert.equal(deferredPool.consumedGB,10.2)});mode.delete('sync-targets');
+ const extensionOwner=await owner('manual_extension'), timed=await seed(extensionOwner,'timed_customer',2);
+ const timeRoute='/api/reseller/users/'+timed.email, day=86400000;
+ const originalExpiry=timed.expiryTime;
+ const balanceBefore=await db.reseller.findUnique({where:{id:extensionOwner.id}});
+ const extension={extendExpiry:{from:originalExpiry,days:5}};
+ const invalid=await api(extensionOwner,timeRoute,'PUT',{extendExpiry:{from:originalExpiry,days:0}});
+ check('manual time extension rejects zero days',()=>assert.equal(invalid.status,400));
+ const changed=await api(extensionOwner,timeRoute,'PUT',extension);
+ check('manual time extension adds exactly five days and preserves subscription and consumption',()=>{
+   assert.equal(changed.status,200);assert.equal(timed.expiryTime,originalExpiry+5*day);
+   assert.equal(timed.used,2*GB);assert.equal(timed.totalGB,10*GB);assert.equal(timed.subId,'sub-timed_customer');
+ });
+ const retry=await api(extensionOwner,timeRoute,'PUT',extension);
+ const balanceAfter=await db.reseller.findUnique({where:{id:extensionOwner.id}});
+ check('replaying the same time extension adds no days and costs no traffic',()=>{
+   assert.equal(retry.status,200);assert.equal(timed.expiryTime,originalExpiry+5*day);
+   assert.deepEqual(balanceAfter,balanceBefore);
+ });
+ const staleExtension=await api(extensionOwner,timeRoute,'PUT',{extendExpiry:{from:originalExpiry,days:4}});
+ check('outdated expiration cannot overwrite a newer value',()=>assert.equal(staleExtension.status,409));
+ const deferredValidity=await seed(extensionOwner,'first_use_timed');
+ deferredValidity.expiryTime=-10*day;
+ const firstUse=await api(extensionOwner,'/api/reseller/users/'+deferredValidity.email,'PUT',{extendExpiry:{from:-10*day,days:5}});
+ check('first-use subscription gains days and still waits for first connection',()=>{
+   assert.equal(firstUse.status,200);assert.equal(deferredValidity.expiryTime,-15*day);
+ });
  if(process.env.PLAYWRIGHT_MODULE){
   const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));const browser=await chromium.launch({headless:true,channel:'chrome'});
   try{
-   const context=await browser.newContext({viewport:{width:1280,height:950}});
+   const context=await browser.newContext({viewport:{width:1280,height:950},deviceScaleFactor:2,reducedMotion:'reduce'});
    await context.addCookies([{name:'rp_session',value:signAccountSession('RESELLER',source,'dashboard',Date.now()+3600000),url:base}]);
    await context.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__copiedConfig=value}}}));
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -277,17 +303,29 @@ try{
     await page.getByLabel('انتخاب first_customer',{exact:true}).check();
     await page.getByRole('button',{name:'گروه‌های اشتراک',exact:true}).click();
     const modal=page.getByRole('dialog',{name:'گروه‌های اشتراک'});
-    await modal.getByLabel('نام گروه جدید').fill('گروه تست '+width);
+    const groupName = width === 320 ? 'مشتری‌های ماهانه' : 'گروه تست '+width;
+    await modal.getByLabel('نام گروه جدید').fill(groupName);
+    if(width===320) await modal.screenshot({path:path.join(dir,'group-create.png'),animations:'disabled'});
     await modal.getByRole('button',{name:'ساخت گروه',exact:true}).click();
     await modal.getByText('گروه ساخته شد.').waitFor();
+    if(width===320) await modal.screenshot({path:path.join(dir,'group-add.png'),animations:'disabled'});
     await modal.getByRole('button',{name:'افزودن انتخاب‌شده‌ها'}).click();
     await modal.getByText('تغییر گروه ذخیره شد.').waitFor();
     assert.ok(await modal.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-    await modal.getByRole('button',{name:'نمایش اعضا'}).click();
+    await modal.getByRole('button',{name:'بستن'}).click();
+    await modal.waitFor({state:'detached'});
+    const groupFilter=page.getByLabel('فیلتر گروه اشتراک');
+    await groupFilter.selectOption({label:groupName+' (۱)'});
     await page.getByLabel('انتخاب first_customer',{exact:true}).waitFor();
     assert.equal(await page.getByLabel('انتخاب second_customer',{exact:true}).count(),0);
-    const assigned=page.getByLabel('گروه‌های این اشتراک').getByText('گروه تست '+width,{exact:true});
+    const assigned=page.getByLabel('گروه‌های این اشتراک').getByText(groupName,{exact:true});
     await assigned.waitFor();
+    if(width===320) {
+     await page.setViewportSize({width:616,height:950});
+     const filterBox=await groupFilter.boundingBox(), memberBox=await assigned.boundingBox();
+     await page.screenshot({path:path.join(dir,'group-filter.png'),clip:{x:12,y:Math.max(0,filterBox.y-10),width:592,height:memberBox.y+memberBox.height-filterBox.y+32},animations:'disabled'});
+     await page.setViewportSize({width,height:950});
+    }
     await page.getByRole('button',{name:'گروه‌های اشتراک',exact:true}).click();
     await modal.getByRole('button',{name:'حذف گروه',exact:true}).click();
     await modal.getByRole('button',{name:'تأیید حذف گروه',exact:true}).click();
@@ -296,6 +334,23 @@ try{
     await page.getByLabel('انتخاب second_customer',{exact:true}).waitFor();
     check('subscription group workflow fits and filters at '+width+'px',()=>assert.equal(nativeWrites.length,groupWritesBefore));
    }
+   const timeContext=await browser.newContext();
+   await timeContext.addCookies([{name:'rp_session',value:signAccountSession('RESELLER',extensionOwner,'dashboard',Date.now()+3600000),url:base}]);
+   const timePage=await timeContext.newPage();
+   for(const width of [320,1280]){
+    const before=timed.expiryTime;
+    await timePage.setViewportSize({width,height:950});
+    await timePage.goto(base,{waitUntil:'networkidle'});
+    await timePage.getByRole('button',{name:'ویرایش timed_customer',exact:true}).click();
+    const form=timePage.getByRole('dialog',{name:/ویرایش کاربر/});
+    const daysInput=form.getByLabel('روز اضافه به همین اشتراک');
+    await daysInput.fill('۵');
+    const save=form.getByRole('button',{name:'ذخیره',exact:true});
+    await save.click();
+    await form.waitFor({state:'hidden'});
+    check('browser adds five Persian-digit days at '+width+'px',()=>assert.equal(timed.expiryTime,before+5*day));
+   }
+   await timeContext.close();
    await page.getByLabel('فیلتر برچسب کاربران').selectOption('فروشگاه');
    await page.getByLabel('انتخاب first_customer',{exact:true}).check();
    await page.getByRole('button',{name:'فعال / غیرفعال گروهی',exact:true}).click();

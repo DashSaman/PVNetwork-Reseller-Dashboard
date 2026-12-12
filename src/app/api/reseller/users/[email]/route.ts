@@ -83,6 +83,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       trafficGB?: number;
       expiryDate?: string;
       expiryDays?: number;
+      extendExpiry?: { from: number; days: number };
       ipLimit?: number;
       enable?: boolean;
       inbounds?: InboundRef[];
@@ -91,6 +92,13 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     };
     if (!body || typeof body !== "object" || Array.isArray(body) || body.enable !== undefined && typeof body.enable !== "boolean") {
       return NextResponse.json({ error: "درخواست نامعتبر است؛ وضعیت کاربر باید مقدار درست/نادرست باشد" }, { status: 400 });
+    }
+
+    const extension = body.extendExpiry;
+    if (extension !== undefined && (!extension || !Number.isSafeInteger(extension.from) || extension.from === 0 ||
+        !Number.isSafeInteger(extension.days) || extension.days < 1 || extension.days > 36500 ||
+        body.expiryDate !== undefined || body.expiryDays !== undefined)) {
+      return NextResponse.json({ error: "تعداد روز اضافه باید عدد صحیح بین ۱ تا ۳۶۵۰۰ باشد" }, { status: 400 });
     }
 
     // A status-only request has no location, quota or subscription edits.
@@ -180,7 +188,17 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     // اعتبارسنجی سهمیه در سرویس مشترک updateUserByJournal انجام می‌شود (شامل رزرو دلتا و رزرو خودِ عملیات resume)
 
     let expiryTime = current.expiryTime || 0;
-    if (body.expiryDate) expiryTime = new Date(body.expiryDate + "T23:59:59").getTime();
+    if (extension) {
+      // The form sends its original expiry so a repeated save targets the same timestamp.
+      const target = extension.from + Math.sign(extension.from) * extension.days * 86400000;
+      if (!Number.isSafeInteger(target) || Math.abs(target) > 8640000000000000) {
+        return NextResponse.json({ error: "تاریخ انقضای جدید خارج از محدوده است" }, { status: 400 });
+      }
+      if (expiryTime !== extension.from && expiryTime !== target) {
+        return NextResponse.json({ error: "تاریخ انقضا تغییر کرده است. صفحه را بازخوانی کنید و دوباره روز اضافه را وارد کنید." }, { status: 409 });
+      }
+      expiryTime = target;
+    } else if (body.expiryDate) expiryTime = new Date(body.expiryDate + "T23:59:59").getTime();
     else if (body.expiryDays && body.expiryDays > 0) expiryTime = Date.now() + body.expiryDays * 86400000;
     const expiryDays = expiryTime ? Math.ceil((expiryTime - Date.now()) / 86400000) : 0;
     if (body.ipLimit !== undefined && !reseller.allowIpLimit) return NextResponse.json({ error: "تغییر محدودیت دستگاه برای حساب شما مجاز نیست" }, { status: 403 });
@@ -275,8 +293,8 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         email,
         id: undefined,
         limitIp: ipLimit,
-        totalGB: trafficGB ? trafficGB * 1024 * 1024 * 1024 : 0,
-        expiryTime: body.expiryDate || body.expiryDays ? expiryTime : undefined,
+        totalGB: extension && body.trafficGB === undefined && savedTrafficGB === tracked.trafficGB ? undefined : trafficGB * 1073741824,
+        expiryTime: extension || body.expiryDate || body.expiryDays ? expiryTime : undefined,
         enable: body.enable === undefined ? undefined : enable,
         subId: body.subId !== undefined ? body.subId : current.subId,
       });

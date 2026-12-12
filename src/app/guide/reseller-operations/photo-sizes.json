@@ -114,5 +114,17 @@
   "webhook": {
     "width": 976,
     "height": 494
+  },
+  "group-create": {
+    "width": 576,
+    "height": 484
+  },
+  "group-add": {
+    "width": 576,
+    "height": 1168
+  },
+  "group-filter": {
+    "width": 1184,
+    "height": 620
   }
 }
