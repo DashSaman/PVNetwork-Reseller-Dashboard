@@ -24,7 +24,7 @@ async function fixture(fn) {
         if (name === 'node') assert.equal(body.limitIp, 3);
         if (!p.ignorePatch) p.client = { ...p.client, ...body, id: 123 };
         if (p.pending) obj = { nodePending: true };
-      } else if (req.url.includes('/resetTraffic/')) { p.resets++; p.used=0; }
+      } else if (req.url.includes('/resetTraffic/')) { p.resets++; p.used=0; if(p.loseReset){p.loseReset=false;success=false;msg='response lost after reset';} }
       else if (req.url === '/panel/api/inbounds/list') obj=p.catalogIds
         ? p.catalogIds.map(id=>({id, nodeId:p.catalogNodeId??null, settings:JSON.stringify({clients:p.catalogClients||[]})}))
         : p.ids.map(id=>p.catalogOmitLocalNode?{id}:{id,nodeId:p.catalogNodeId??null});
@@ -111,6 +111,33 @@ test('journal progress survives partial reset; completed node is not reset again
   assert.equal(node.resets, 1); assert.equal(master.resets, 0);
 }));
 
+for(const variant of ['zero verified', 'still used', 'enabled', 'changed expiry', 'unknown remote', 'linked remote verified', 'linked remote still used']) {
+  test('uncertain funded reset waits for positive readback proof: '+variant, () => fixture(async ({master,node,auth,calls}) => {
+    master.client.enable=false;master.used=10*GB;master.loseReset=true;
+    auth.nodePeers=[];
+    if(variant.includes('remote')) {
+      master.catalogNodeId=1;
+      if(variant.startsWith('linked')) {
+        auth.nodePeers=[{key:'linked',baseUrl:node.baseUrl,token:'test',nativeNodeId:1,masterInboundIds:[21]}];
+        node.client.enable=false;node.used=variant.endsWith('used')?GB:0;
+      }
+    }
+    let state, checkpoint=0;
+    const progress={expectedSubId:'same-sub',keepDisabled:true,checkpointUsage:async bytes=>{checkpoint=bytes},
+      load:async()=>structuredClone(state),save:async v=>{state=structuredClone(v)}};
+    assert.equal((await resetClientTraffic(auth,'user',progress)).ok,false);
+    assert.equal(master.resets,1);assert.equal(checkpoint,10*GB);
+    if(variant==='still used') master.used=2*GB;
+    if(variant==='enabled') master.client.enable=true;
+    if(variant==='changed expiry') master.client.expiryTime++;
+    const acknowledged=await resetClientTraffic(auth,'user',progress);
+    const proven=['zero verified','linked remote verified'].includes(variant);
+    assert.equal(acknowledged.ok,proven,acknowledged.msg);
+    assert.equal(master.resets,1);assert.equal(node.resets,0);
+    assert.equal(calls.filter(call=>call.includes(':POST:')).length,1);
+    assert.equal(state.steps[0].status,proven?'DONE':'STARTED');
+  }));
+}
 for(const variant of ['detached', 'legacy membership', 'uncovered usage', 'remote master', 'different subscription']) {
   test('pending renewal reconciles only accounted detached copies: '+variant, () => fixture(async ({ master, node, auth, calls }) => {
     master.client.enable=false; master.used=30*GB; master.catalogIds=[21];

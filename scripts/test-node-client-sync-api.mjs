@@ -47,7 +47,10 @@ async function mock(isNode) {
       const c = clients.get(decodeURIComponent(req.url.split('/').at(-1)));
       if (c) obj = { client: c, inboundIds: m.withoutMembership.has(c.email) ? [] : [1], usedTraffic: m.used }; else { success = false; msg = 'Obtain (record not found)'; }
     } else if (req.url.startsWith('/panel/api/clients/update/')) { const e = decodeURIComponent(req.url.split('/').at(-1)); clients.set(e, { ...clients.get(e), ...body }); m.writes++; }
-    else if (req.url.startsWith('/panel/api/clients/resetTraffic/')) { m.resets++; m.used = 0; }
+    else if (req.url.startsWith('/panel/api/clients/resetTraffic/')) {
+      m.resets++; m.used = 0;
+      if (m.loseReset) { m.loseReset = false; success = false; msg = 'response lost after reset'; }
+    }
     else if (req.url.startsWith('/panel/api/clients/del/')) { clients.delete(decodeURIComponent(req.url.split('/').at(-1))); }
     else if (req.url === '/panel/api/clients/bulkDisable') {
       assert.deepEqual(Object.keys(body), ['emails']);
@@ -237,6 +240,28 @@ try {
     assert.equal(master.state.used,0);assert.equal(node.state.used,8*GB);
     assert.equal(master.clients.get('u1').totalGB,5*GB);assert.equal(master.clients.get('u1').enable,true);
     assert.equal(master.clients.get('u1').subId,renewalUser.subId);
+  });
+
+  const lostEmail = 'lost_renewal_reply';
+  const lostOwner=await db.reseller.create({data:{username:'lost_renewal_owner',password:owner.password,trafficPoolGB:100}});
+  await db.resellerInbound.create({data:{resellerId:lostOwner.id,panelId:p.id,inboundId:1,inboundTag:'mock',protocol:'vless',port:443}});
+  const lostUser=await db.resellerUser.create({data:{resellerId:lostOwner.id,email:lostEmail,subId:'sub-'+lostEmail,trafficGB:10,panelId:p.id,inboundIds:JSON.stringify(refs)}});
+  master.clients.set(lostEmail,client(lostEmail));master.state.used=10*GB;master.state.loseReset=true;
+  const resetsBeforeLost=master.state.resets;
+  const lostCookie='rp_session='+signAccountSession('RESELLER',lostOwner,'dashboard',Date.now()+3600000);
+  const lostPath='/api/reseller/users/'+lostEmail+'/renew', lostPlan={trafficGB:5,days:5,requestId:'lost-renewal-response-fixture'};
+  const initialLost=await api(lostPath,lostPlan,'POST',lostCookie);
+  const completedLost=await api(lostPath,lostPlan,'POST',lostCookie);
+  const repeatedLost=await api(lostPath,lostPlan,'POST',lostCookie);
+  const lostRows=await db.operationJournal.findMany({where:{userId:lostUser.id,type:'RESET'}});
+  const lostOwnerAfter=await db.reseller.findUniqueOrThrow({where:{id:lostOwner.id}});
+  check('lost native acknowledgement recovers by reads and settles the existing renewal exactly once',()=>{
+    assert.equal(initialLost.status,202,JSON.stringify(initialLost.data));
+    assert.equal(completedLost.status,200,JSON.stringify(completedLost.data));
+    assert.equal(repeatedLost.status,200,JSON.stringify(repeatedLost.data));
+    assert.equal(lostRows.length,1);assert.equal(lostRows[0].status,'SUCCESS');assert.equal(lostRows[0].reservedGB,0);
+    assert.equal(lostOwnerAfter.consumedGB,10);assert.equal(master.state.resets,resetsBeforeLost+1);
+    assert.equal(master.clients.get(lostEmail).enable,true);assert.equal(master.clients.get(lostEmail).totalGB,5*GB);
   });
 
   if (process.env.PLAYWRIGHT_MODULE) {

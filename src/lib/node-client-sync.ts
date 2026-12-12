@@ -16,7 +16,7 @@ type ClientDetail = { client: RecordData; inboundIds: number[]; usedTraffic?: un
 export type NativeRequest = <T>(auth: PanelAuth, path: string, init?: { method?: string; json?: unknown }) => Promise<PanelApiResult<T>>;
 type RevokeStep = { key: string; ids: number[]; identity: string; endpoint: string; before?: RecordData; usageBefore?: number };
 export type MembershipRevokeProgress = { version: 1; email: string; subId: string; removed: number[]; steps: RevokeStep[] };
-type Step = { key: string; identity: string; status: "PENDING" | "STARTED" | "DONE"; wasEnabled?: boolean; reactivateExhausted?: boolean; usageBytes?: number; retainedDetachedUsage?: number };
+type Step = { key: string; identity: string; status: "PENDING" | "STARTED" | "DONE"; wasEnabled?: boolean; reactivateExhausted?: boolean; usageBytes?: number; retainedDetachedUsage?: number; resetScope?: string };
 export type NodeMutationState = { version: 1; email: string; op: "delete" | "reset"; steps: Step[]; deleteTargets?: string[]; deleteVerified?: boolean };
 export type NodeMutationProgress = {
   load(): Promise<NodeMutationState | undefined>;
@@ -312,8 +312,50 @@ async function hasNoLegacyMembership(target: PanelAuth, email: string, request: 
   });
 }
 
-/** Durable reset/delete progress. STARTED resets are ambiguous after a crash or
- * lost response and must never be replayed automatically against live counters. */
+/** Pin the old package and its hosting panels before the reset is sent. */
+async function renewalResetScope(target: PanelAuth, current: ClientDetail, request: NativeRequest) {
+  if (current.client.enable !== false || !current.inboundIds.length ||
+      !Number.isSafeInteger(current.client.totalGB) || !Number.isSafeInteger(current.client.expiryTime)) return null;
+  let catalog = await request<ResetInbound[]>(target, '/panel/api/inbounds/options');
+  if (!catalog.ok || !Array.isArray(catalog.data)) catalog = await request<ResetInbound[]>(target, '/panel/api/inbounds/list');
+  if (!catalog.ok || !Array.isArray(catalog.data)) return null;
+  const inbounds = catalog.data;
+  const peers = new Map<number, NodePeer>();
+  const locations: [number, number | null][] = [];
+  for (const id of [...new Set(current.inboundIds)].sort((a, b) => a - b)) {
+    const matches = inbounds.filter(inbound => inbound.id === id);
+    if (matches.length !== 1) return null;
+    const nodeId = matches[0].nodeId ?? null;
+    locations.push([id, nodeId]);
+    if (nodeId === null) continue;
+    if (!Number.isSafeInteger(nodeId) || nodeId <= 0) return null;
+    const bound = (target.nodePeers || []).filter(peer => peer.nativeNodeId === nodeId && peer.masterInboundIds.includes(id));
+    if (bound.length !== 1 || peers.has(nodeId) && peers.get(nodeId) !== bound[0]) return null;
+    peers.set(nodeId, bound[0]);
+  }
+  const bindings = [...peers].map(([id, peer]) => [id, peer.baseUrl, peer.tls ?? null]);
+  const key = createHash('sha256').update(JSON.stringify([
+    target.baseUrl, target.tls ?? null, current.client.totalGB, current.client.expiryTime, locations, bindings,
+  ])).digest('hex');
+  return { key, peers: [...peers.values()] };
+}
+
+async function confirmPreviousRenewalReset(target: PanelAuth, email: string, current: ClientDetail, step: Step, request: NativeRequest) {
+  if (!step.resetScope || !step.usageBytes || !Number.isSafeInteger(step.usageBytes) || step.usageBytes < 0 ||
+      await readUsage(request, target, email, current) !== 0) return false;
+  const scope = await renewalResetScope(target, current, request);
+  if (!scope || scope.key !== step.resetScope) return false;
+  for (const peer of scope.peers) {
+    const child = await detail(request, peer, email);
+    if (!child?.inboundIds.length || identity(child.client) !== step.identity || child.client.subId !== current.client.subId ||
+        child.client.enable !== false || child.client.totalGB !== current.client.totalGB ||
+        child.client.expiryTime !== current.client.expiryTime || await readUsage(request, peer, email, child) !== 0) return false;
+  }
+  return true;
+}
+
+/** Durable reset/delete progress. An uncertain reset may be confirmed by reads,
+ * but the adapter never resends it after marking it STARTED. */
 export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "delete" | "reset", request: NativeRequest, progress?: NodeMutationProgress, reconcilePass = 0): Promise<PanelApiResult> {
   try {
     if (op === "reset" && !progress) return failure("ریست روی نود به ژورنال ماندگار نیاز دارد");
@@ -406,7 +448,15 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
           continue;
         }
       }
-      if (step.status === "STARTED" && op === "reset") return failure("پاسخ ریست قبلی قطعی نیست؛ برای جلوگیری از صفر شدن دوبارهٔ مصرف، بررسی مدیر لازم است");
+      if (step.status === "STARTED" && op === "reset") {
+        if (!progress?.keepDisabled || !progress.expectedSubId || !current ||
+            !await confirmPreviousRenewalReset(target, email, current, step, request)) {
+          return failure("پاسخ ریست قبلی قطعی نیست؛ برای جلوگیری از صفر شدن دوبارهٔ مصرف، بررسی مدیر لازم است");
+        }
+        step.status = "DONE";
+        await progress.save(state);
+        continue;
+      }
       if (current) {
         if (progress?.checkpointUsage) {
           // Persist the original enable state before freezing, so retries preserve it.
@@ -414,7 +464,13 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
           await progress.save(state);
           if (current.client.enable) await setEnabled(request, target, email, current, false);
           try {
-            step.usageBytes = Math.max(step.usageBytes || 0, await readUsage(request, target, email));
+            const frozen = op === 'reset' && progress.keepDisabled && progress.expectedSubId
+              ? await detail(request, target, email) : undefined;
+            if (frozen && (identity(frozen.client) !== step.identity || frozen.client.subId !== progress.expectedSubId)) {
+              throw new Error('Reset account changed after freeze');
+            }
+            step.usageBytes = Math.max(step.usageBytes || 0, await readUsage(request, target, email, frozen ?? undefined));
+            if (frozen && step.usageBytes > 0) step.resetScope = (await renewalResetScope(target, frozen, request))?.key;
             // Reset explicitly renews the usage allowance. An account stopped by
             // quota exhaustion can run again; an ordinary manual disable or an
             // expired account keeps its disabled state.
