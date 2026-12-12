@@ -751,11 +751,12 @@ export async function renewUserByJournal(
       }
       const totalBytes = renewal.trafficGB * BYTES_PER_GIB;
       const priorUsage = resetMetadata.usageByPanel as Record<string, number> | undefined;
+      const resetStates = resetMetadata.nodeSync as Record<string, NodeMutationState> | undefined;
       let usedAfterReset = 0;
       for (const target of targets) {
         const update = await updateClient(target.conn, email, '', { id: target.identity, subId: tracked.subId, enable: false, totalGB: totalBytes, expiryTime: renewal.expiryTime });
         if (!update.ok) return pending('بستهٔ جدید روی همهٔ لوکیشن‌ها تأیید نشده است');
-        const used = await getVerifiedClientUsage(target.conn, email, totalBytes);
+        const used = await getVerifiedClientUsage(target.conn, email, totalBytes, resetStates?.[target.id]);
         if (!used.ok || used.data === undefined || !Number.isSafeInteger(used.data) || used.data < 0) {
           return pending('تأیید مصرف دورهٔ جدید در انتظار همگام‌سازی است');
         }

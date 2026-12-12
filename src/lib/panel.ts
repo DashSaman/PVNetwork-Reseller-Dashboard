@@ -10,7 +10,7 @@ import { privateNodeRequest, type NodeTls } from './private-node-http';
 import { nodesSynchronized } from './queued-update';
 import { inboundAvailable } from './inbound-availability';
 import type { InboundRuntimeHealth } from './inbound-availability';
-import { syncNodeClientUpdate, updateMasterClient, mutateWithNodePeers, ensureClientMembership, verifyClientCreationRecord, verifiedClientUsage, verifyClientDeletion, revokeClientMemberships, type MembershipRevokeProgress, type NodePeer, type NodeMutationProgress } from "./node-client-sync";
+import { syncNodeClientUpdate, updateMasterClient, mutateWithNodePeers, ensureClientMembership, verifyClientCreationRecord, verifiedClientUsage, verifyClientDeletion, revokeClientMemberships, type MembershipRevokeProgress, type NodePeer, type NodeMutationProgress, type NodeMutationState } from "./node-client-sync";
 
 export type PanelInbound = {
   id: number;
@@ -458,8 +458,8 @@ export async function disableNativeClients(auth: PanelAuth, emails: string[], si
 }
 
 /** حذف کلاینت از همه اینباندها (رکورد یکتا) */
-export async function getVerifiedClientUsage(auth: PanelAuth, email: string, expectedTotalBytes?: number): Promise<PanelApiResult<number>> {
-  return verifiedClientUsage(auth, email, panelRequest, expectedTotalBytes);
+export async function getVerifiedClientUsage(auth: PanelAuth, email: string, expectedTotalBytes?: number, resetState?: NodeMutationState): Promise<PanelApiResult<number>> {
+  return verifiedClientUsage(auth, email, panelRequest, expectedTotalBytes, resetState);
 }
 
 /** Read-only confirmation; never retry the customer's mutation here. */

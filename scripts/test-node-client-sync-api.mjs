@@ -201,6 +201,44 @@ try {
     assert.equal(manual, 10); assert.equal(jobsFinished, 10); assert.deepEqual(selectedAfter, selected);
   });
 
+  const renewalUser = await db.resellerUser.findUniqueOrThrow({ where: { resellerId_email: { resellerId: owner.id, email: 'u1' } } });
+  const renewalOwnerBefore = await db.reseller.findUniqueOrThrow({ where: { id: owner.id } });
+  const oldBytes = 20 * GB + 256;
+  master.state.used = oldBytes;
+  node.state.used = 8 * GB;
+  node.state.withoutMembership.add('u1');
+  master.clients.get('u1').enable = false;
+  node.clients.get('u1').enable = false;
+  const installation = 'ab'.repeat(24);
+  writeFileSync(path.join(dir, '.operation-installation'), installation);
+  const plan = { trafficGB: 5, days: 30, requestId: 'detached-renewal-recovery-fixture' };
+  const existing = await db.operationJournal.create({data:{
+    userId: renewalUser.id, email: 'u1', resellerId: owner.id, type:'RESET', status:'PARTIAL',
+    idempotencyKey:'renew:'+renewalUser.id+':'+plan.requestId, usageSnapshotGB:oldBytes/GB,
+    reservedGB:oldBytes/GB + 5 - renewalUser.trafficGB, targetPanels:JSON.stringify([p.id]),
+    failedPanels:JSON.stringify([p.id+':FAILED']),
+    metadata:JSON.stringify({operationInstallation:installation,
+      renewal:{trafficGB:5,days:30,previousGB:renewalUser.trafficGB,expiryTime:0,automatic:false},
+      usageByPanel:{[p.id]:oldBytes/GB},identities:{[p.id]:'uuid-u1'},nodeSync:{[p.id]:{version:1,email:'u1',op:'reset',steps:[
+        {key:'de',identity:'uuid-u1',status:'STARTED',usageBytes:0,wasEnabled:false},
+        {key:'master',identity:'uuid-u1',status:'PENDING'},
+      ]}}}),
+  }});
+  const priorResets = [master.state.resets,node.state.resets];
+  const renewed = await api('/api/reseller/users/u1/renew',plan);
+  const repeated = await api('/api/reseller/users/u1/renew',plan);
+  const settled = await db.operationJournal.findUniqueOrThrow({where:{id:existing.id}});
+  const renewalOwnerAfter = await db.reseller.findUniqueOrThrow({where:{id:owner.id}});
+  check('funded renewal recovers a detached interrupted copy without reusing its old consumption', () => {
+    assert.equal(renewed.status,200,JSON.stringify(renewed.data));assert.equal(repeated.status,200,JSON.stringify(repeated.data));
+    assert.equal(settled.status,'SUCCESS');assert.equal(settled.accountingCommitted,true);assert.equal(settled.reservedGB,0);
+    assert.equal(renewalOwnerAfter.consumedGB,renewalOwnerBefore.consumedGB+oldBytes/GB);
+    assert.deepEqual([master.state.resets,node.state.resets],[priorResets[0]+1,priorResets[1]]);
+    assert.equal(master.state.used,0);assert.equal(node.state.used,8*GB);
+    assert.equal(master.clients.get('u1').totalGB,5*GB);assert.equal(master.clients.get('u1').enable,true);
+    assert.equal(master.clients.get('u1').subId,renewalUser.subId);
+  });
+
   if (process.env.PLAYWRIGHT_MODULE) {
     const uiOwner = await db.reseller.create({ data: { username: 'browser_disable_owner', password: owner.password } });
     const uiRecord = await addTarget(uiOwner, 'browser_disable_customer');

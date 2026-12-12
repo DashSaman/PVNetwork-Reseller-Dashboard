@@ -25,7 +25,9 @@ async function fixture(fn) {
         if (!p.ignorePatch) p.client = { ...p.client, ...body, id: 123 };
         if (p.pending) obj = { nodePending: true };
       } else if (req.url.includes('/resetTraffic/')) { p.resets++; p.used=0; }
-      else if (req.url === '/panel/api/inbounds/list') obj=p.ids.map(id=>p.catalogOmitLocalNode?{id}:{id,nodeId:p.catalogNodeId??null});
+      else if (req.url === '/panel/api/inbounds/list') obj=p.catalogIds
+        ? p.catalogIds.map(id=>({id, nodeId:p.catalogNodeId??null, settings:JSON.stringify({clients:p.catalogClients||[]})}))
+        : p.ids.map(id=>p.catalogOmitLocalNode?{id}:{id,nodeId:p.catalogNodeId??null});
       else if (req.url.includes('/del/')) { p.client = null;if(p.afterDelete)p.afterDelete(); }
       res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success, obj, msg }));
     });
@@ -108,6 +110,32 @@ test('journal progress survives partial reset; completed node is not reset again
   assert.equal((await resetClientTraffic(auth, 'user', progress)).ok, false);
   assert.equal(node.resets, 1); assert.equal(master.resets, 0);
 }));
+
+for(const variant of ['detached', 'legacy membership', 'uncovered usage', 'remote master', 'different subscription']) {
+  test('pending renewal reconciles only accounted detached copies: '+variant, () => fixture(async ({ master, node, auth, calls }) => {
+    master.client.enable=false; master.used=30*GB; master.catalogIds=[21];
+    node.client.enable=false; node.ids=[]; node.used=8*GB; node.catalogIds=[1];
+    if(variant==='legacy membership') node.catalogClients=[{email:'user'}];
+    if(variant==='uncovered usage') node.used=31*GB;
+    if(variant==='remote master') master.catalogNodeId=1;
+    if(variant==='different subscription') node.client.subId='changed-sub';
+    let state={version:1,email:'user',op:'reset',steps:[
+      {key:'de',identity:'same-uuid',status:'STARTED',wasEnabled:false,usageBytes:0},
+      {key:'master',identity:'same-uuid',status:'PENDING'},
+    ]};
+    let recorded=0;
+    const progress={expectedSubId:'same-sub',keepDisabled:true,load:async()=>structuredClone(state),
+      save:async v=>{state=structuredClone(v)},checkpointUsage:async bytes=>{recorded=Math.max(bytes,recorded)}};
+    const r=await resetClientTraffic(auth,'user',progress);
+    assert.equal(r.ok,variant==='detached',r.msg);
+    assert.equal(node.resets,0);
+    if(variant==='detached') {
+      assert.equal(recorded,30*GB);assert.equal(node.used,8*GB);assert.equal(master.used,0);assert.equal(master.resets,1);
+      assert.equal((await resetClientTraffic(auth,'user',progress)).ok,true);
+      assert.equal(master.resets,1);
+    } else assert.ok(!calls.some(c=>c.includes(':POST:')));
+  }));
+}
 test('delete retry uses saved identity after master deletion and skips completed node', () => fixture(async ({ master, node, auth, calls }) => {
   let state;
   const progress = { load: async () => structuredClone(state), save: async v => { state = structuredClone(v); } };
