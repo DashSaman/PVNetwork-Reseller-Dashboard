@@ -440,6 +440,13 @@ try{
   });
   const startRequest={requestId:saved.data.draft.requestId};
   const wrongId=await api(stagedOwner,editRenew,'POST',{requestId:ignoredId});
+  const lookup=editRenew+'?requestId='+startRequest.requestId;
+  const beforeLookup=await api(stagedOwner,lookup);
+  const foreignLookup=await api(outsider,lookup);
+  check('read-only request lookup reports that a saved package has not been started',()=>{
+   assert.equal(beforeLookup.status,200);assert.deepEqual(beforeLookup.data,{outcome:'not_started'});
+   assert.equal(foreignLookup.status,404);
+  });
   staged.used=40*GB-65519;
   const near=await api(stagedOwner,editRenew,'POST',startRequest);
   check('a rounded-full display still reports the exact remaining KiB before starting',()=>{
@@ -450,6 +457,11 @@ try{
   staged.used=2*GB;
   const again=await api(stagedOwner,editRenew,'POST',startRequest);
   const history=await api(stagedOwner,editRenew);
+  const completedLookup=await api(stagedOwner,lookup);
+  check('read-only request lookup proves the original renewal completed and preserves new usage',()=>{
+   assert.equal(completedLookup.status,200);assert.deepEqual(completedLookup.data,{outcome:'completed'});
+   assert.equal(staged.used,2*GB);
+  });
   const historyId=history.data.previousPeriod?.id;
   const beforeJournal=await db.operationJournal.findFirstOrThrow({where:{userId:stagedUser.id,type:'RESET'}});
   check('explicit confirmation uses the saved values and is idempotent',()=>{
@@ -529,6 +541,38 @@ try{
      assert.ok(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
      check('fast status and renewal history work in viewport '+width,()=>{});
      await context.close();
+
+     const retryOwner=await owner('browser-renewal-'+width,100);
+     const retryClient=await seed(retryOwner,'browser-renewal-'+width,10);
+     const behavior={resets:0};
+     mode.set(retryClient.email,behavior);
+     const retryRoute='/api/reseller/users/'+retryClient.email+'/renew/edit';
+     const retryContext=await browser.newContext({viewport:{width,height:800}});
+     await retryContext.addCookies([{name:'rp_session',value:signAccountSession('RESELLER',retryOwner,'dashboard',Date.now()+3600000),url:base}]);
+     const retryPage=await retryContext.newPage();
+     let submissions=0, lookups=0;
+     retryPage.on('request',req=>{if(req.url().includes(retryRoute+'?requestId='))lookups++;});
+     await retryPage.route('**'+retryRoute,async route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      submissions++;
+      const real=await route.fetch();
+      assert.equal(real.status(),200);
+      await route.fulfill({status:502,contentType:'text/html',body:'<p>Gateway response did not reach the browser</p>'});
+     });
+     await retryPage.goto(base);
+     const retryRow=retryPage.getByRole('row').filter({hasText:retryClient.email});
+     await retryRow.getByRole('button',{name:'ویرایش '+retryClient.email,exact:true}).click();
+     const retryDialog=retryPage.getByRole('dialog');
+     await retryDialog.getByText('بستهٔ جدید و سهمیهٔ دورهٔ قبلی',{exact:true}).click();
+     await retryDialog.getByLabel('حجم کل بستهٔ جدید (گیگابایت)').fill('5');
+     await retryDialog.getByRole('button',{name:'ثبت حجم و مدت بسته',exact:true}).click();
+     await retryDialog.getByRole('button',{name:'شروع بستهٔ جدید',exact:true}).click();
+     await retryDialog.waitFor({state:'hidden',timeout:30000});
+     check('browser verifies a lost renewal response by reading the same request at '+width,()=>{
+      assert.equal(submissions,1);assert.equal(lookups,1);assert.equal(behavior.resets,1);
+      assert.equal(retryClient.totalGB,5*GB);assert.equal(retryClient.enable,true);
+     });
+     await retryContext.close();
     }
    } finally {await browser.close();}
   }

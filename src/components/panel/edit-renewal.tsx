@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
-import { parseRenewalPlan, type AutomaticRenewalEntry, type ManualRenewalDraft, type PreviousRenewalPeriod } from '@/lib/renewal-plan';
+import { parseRenewalPlan, type AutomaticRenewalEntry, type ManualRenewalDraft, type ManualRenewalOutcome, type PreviousRenewalPeriod } from '@/lib/renewal-plan';
 import { isTrafficQuotaGB } from '@/lib/traffic-quota';
 import { api, faNum, NumberInput, parseNumberInput } from './shared';
 
@@ -20,6 +20,10 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [checking, setChecking] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const onRenewedRef = useRef(onRenewed);
+  useEffect(() => { onRenewedRef.current = onRenewed; }, [onRenewed]);
 
   useEffect(() => {
     let current = true;
@@ -34,10 +38,54 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
       if (response.data.draft) {
         setTraffic(String(response.data.draft.trafficGB));
         setDays(String(response.data.draft.days));
+        if (response.data.inProgress) setChecking(response.data.draft.requestId);
       }
     });
     return () => { current = false; };
   }, [endpoint]);
+
+  useEffect(() => {
+    if (!checking) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    async function lookup() {
+      const result = await api<{ outcome: ManualRenewalOutcome }>(endpoint + '?requestId=' + checking, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+      });
+      if (controller.signal.aborted) return;
+      const outcome = result.data?.outcome;
+      if (outcome === 'completed') {
+        setChecking(null);
+        setUnconfirmed(null);
+        toast({ title: 'بستهٔ جدید شروع شد' });
+        onRenewedRef.current();
+      } else if (outcome === 'pending') {
+        attempts = 0;
+        setState(current => current ? { ...current, inProgress: true } : current);
+        setStatus('درخواست ثبت شده و در انتظار تأیید لوکیشن‌هاست. نتیجه همین‌جا به‌روز می‌شود.');
+        timer = setTimeout(lookup, 5000);
+      } else if (outcome === 'failed' || result.status === 404) {
+        setChecking(null);
+        setUnconfirmed(null);
+        setState(current => current ? { ...current, draft: null, inProgress: false } : current);
+        setStatus('');
+        setError('این درخواست قابل ادامه نیست. حجم و مدت بسته را دوباره ثبت کنید.');
+      } else if (++attempts < 4) {
+        timer = setTimeout(lookup, 2500);
+      } else {
+        setChecking(null);
+        setStatus('');
+        setUnconfirmed(outcome === 'not_started' ? null : checking);
+        if (outcome === 'not_started') setState(current => current ? { ...current, inProgress: false } : current);
+        setError(outcome === 'not_started'
+          ? 'عملیات شروع این بسته هنوز ثبت نشده است. حجم و مدت ذخیره‌شده‌اند.'
+          : 'وضعیت درخواست دریافت نشد. برای دیدن نتیجه، «بررسی وضعیت بسته» را بزنید.');
+      }
+    }
+    void lookup();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [checking, endpoint]);
 
   const plan = parseRenewalPlan({ trafficGB: parseNumberInput(traffic), days: parseNumberInput(days) });
   const draft = state?.draft;
@@ -46,7 +94,7 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
   const correctedQuota = parseNumberInput(previousQuota);
 
   async function savePackage() {
-    if (!state || !plan || busy || state.inProgress) return;
+    if (!state || !plan || busy || checking || unconfirmed || state.inProgress) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -61,21 +109,21 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
   }
 
   async function startPackage() {
-    if (!draft || !matchesDraft || busy) return;
+    if (!draft || !matchesDraft || busy || checking || unconfirmed) return;
     setBusy(true);
     setError('');
     setStatus('');
-    const response = await api<{ pending?: boolean; message?: string }>(endpoint, {
-      method: 'POST', body: JSON.stringify({ requestId: draft.requestId }),
+    const response = await api<{ ok?: boolean; pending?: boolean; message?: string }>(endpoint, {
+      method: 'POST', body: JSON.stringify({ requestId: draft.requestId }), signal: AbortSignal.timeout(35000),
     });
     setBusy(false);
-    if (!response.ok) {
-      setError(response.error && response.error !== 'خطای نامشخص' ? response.error : 'پاسخ تأیید از پنل نرسید. برای بررسی نتیجه دوباره «شروع بستهٔ جدید» را بزنید.');
+    if (!response.ok && response.status && response.status < 500 && response.error !== 'خطای نامشخص') {
+      setError(response.error || 'شروع بسته انجام نشد.');
       return;
     }
-    if (response.data?.pending) {
-      setState(current => current ? { ...current, inProgress: true } : current);
-      setStatus(response.data.message || 'شروع بسته در انتظار تأیید لوکیشن‌هاست. می‌توانید همین درخواست را ادامه دهید.');
+    if (!response.ok || response.data?.ok !== true || response.data.pending) {
+      setStatus('در حال بررسی نتیجهٔ همان درخواست…');
+      setChecking(draft.requestId);
       return;
     }
     toast({ title: 'بستهٔ جدید شروع شد' });
@@ -129,19 +177,24 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
             <p className="text-sm text-muted-foreground">پس از اتمام حجم یا انقضا، حجم کل و مدت را ثبت کنید و شروع بسته را جداگانه تأیید کنید.</p>
             <div className="grid min-w-0 gap-2 sm:grid-cols-2">
               <label className="grid min-w-0 gap-1 text-sm">حجم کل بستهٔ جدید (گیگابایت)
-                <NumberInput value={traffic} onValueChange={setTraffic} allowDecimal disabled={busy || state.inProgress} />
+                <NumberInput value={traffic} onValueChange={setTraffic} allowDecimal disabled={busy || !!checking || !!unconfirmed || state.inProgress} />
               </label>
               <label className="grid min-w-0 gap-1 text-sm">مدت بستهٔ جدید (روز)
-                <NumberInput value={days} onValueChange={setDays} disabled={busy || state.inProgress} />
+                <NumberInput value={days} onValueChange={setDays} disabled={busy || !!checking || !!unconfirmed || state.inProgress} />
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => void savePackage()} disabled={!plan || matchesDraft || busy || state.inProgress}>
+              <Button type="button" variant="outline" onClick={() => void savePackage()} disabled={!plan || matchesDraft || busy || !!checking || !!unconfirmed || state.inProgress}>
                 ثبت حجم و مدت بسته
               </Button>
-              <Button type="button" onClick={() => void startPackage()} disabled={!matchesDraft || busy}>
+              <Button type="button" onClick={() => void startPackage()} disabled={!matchesDraft || busy || !!checking || !!unconfirmed}>
                 {state.inProgress ? 'ادامهٔ شروع بسته' : 'شروع بستهٔ جدید'}
               </Button>
+              {unconfirmed && !checking && <Button type="button" variant="outline" onClick={() => {
+                setError('');
+                setStatus('در حال بررسی نتیجهٔ همان درخواست…');
+                setChecking(unconfirmed);
+              }}>بررسی وضعیت بسته</Button>}
             </div>
           </div>
         </>

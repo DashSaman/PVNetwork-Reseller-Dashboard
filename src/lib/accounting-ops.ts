@@ -702,7 +702,7 @@ export async function renewUserByJournal(
       if (!readable.ok) return { ok: false, status: 502, msg: readable.msg };
       const usageByPanel: Record<string, number> = {};
       for (const target of targets) {
-        const usage = await getVerifiedClientUsage(target.conn, email, tracked.trafficGB * 1073741824);
+        const usage = await getVerifiedClientUsage(target.conn, email, tracked.trafficGB * 1073741824, { renewalSubId: tracked.subId });
         if (!usage.ok || usage.data === undefined) return { ok: false, status: 502, msg: 'سهمیه و مصرف قبلی روی همهٔ لوکیشن‌ها تأیید نشد' };
         usageByPanel[target.id] = Math.max(usage.data, canonicalUserUsage(snapshot.panels.filter(p => p.panelId === target.id), email).usedBytes) / 1073741824;
       }
@@ -756,7 +756,7 @@ export async function renewUserByJournal(
       for (const target of targets) {
         const update = await updateClient(target.conn, email, '', { id: target.identity, subId: tracked.subId, enable: false, totalGB: totalBytes, expiryTime: renewal.expiryTime });
         if (!update.ok) return pending('بستهٔ جدید روی همهٔ لوکیشن‌ها تأیید نشده است');
-        const used = await getVerifiedClientUsage(target.conn, email, totalBytes, resetStates?.[target.id]);
+        const used = await getVerifiedClientUsage(target.conn, email, totalBytes, { resetState: resetStates?.[target.id] });
         if (!used.ok || used.data === undefined || !Number.isSafeInteger(used.data) || used.data < 0) {
           return pending('تأیید مصرف دورهٔ جدید در انتظار همگام‌سازی است');
         }

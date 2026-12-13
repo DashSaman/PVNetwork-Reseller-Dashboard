@@ -196,7 +196,10 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
   } catch { return failure('جداسازی لوکیشن‌های لغوشده هنوز تأیید نشده؛ مصرف و سهمیهٔ حساب محفوظ است'); }
 }
 
-export async function verifiedClientUsage(auth: PanelAuth, email: string, request: NativeRequest, expectedTotalBytes?: number, resetState?: NodeMutationState): Promise<PanelApiResult<number>> {
+export type UsageVerification = { resetState?: NodeMutationState; renewalSubId?: string };
+
+export async function verifiedClientUsage(auth: PanelAuth, email: string, request: NativeRequest, expectedTotalBytes?: number, verification?: UsageVerification): Promise<PanelApiResult<number>> {
+  const { resetState, renewalSubId } = verification ?? {};
   try {
     const master = await detail(request, auth, email);
     if (!master) return { ok: false, msg: "حساب مرجع برای تأیید مصرف در دسترس نیست" };
@@ -207,8 +210,20 @@ export async function verifiedClientUsage(auth: PanelAuth, email: string, reques
       const current = await detail(request, peer, email);
       if (!current) continue;
       assertSame(master.client, current.client);
-      if (expectedTotalBytes !== undefined && current.client.totalGB !== expectedTotalBytes) return { ok: false, msg: "سهمیهٔ نهایی نود تأیید نشد" };
       const bytes = await readUsage(request, peer, email, current);
+      if (expectedTotalBytes !== undefined && current.client.totalGB !== expectedTotalBytes) {
+        // Only a proven detached copy may carry an older package. Its counter
+        // must already be covered by the authoritative local period.
+        if (!renewalSubId || master.client.subId !== renewalSubId || current.client.subId !== renewalSubId || current.inboundIds.length) {
+          return { ok: false, msg: "سهمیهٔ نهایی نود تأیید نشد" };
+        }
+        localCounter ??= localRenewalCounter(auth, email, renewalSubId, identity(master.client), request);
+        const authoritative = await localCounter;
+        if (authoritative === null || !Number.isSafeInteger(bytes) || bytes > authoritative ||
+            !await hasNoLegacyMembership(peer, email, request)) return { ok: false, msg: "سهمیهٔ نهایی نود تأیید نشد" };
+        used = Math.max(used, authoritative);
+        continue;
+      }
       const retained = resetState?.version === 1 && resetState.email === email && resetState.op === 'reset'
         ? resetState.steps.find(step => step.key === peer.key && step.identity === identity(current.client) && step.status === 'DONE')?.retainedDetachedUsage
         : undefined;

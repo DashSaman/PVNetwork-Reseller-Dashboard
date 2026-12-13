@@ -250,6 +250,17 @@ try {
   const resetsBeforeLost=master.state.resets;
   const lostCookie='rp_session='+signAccountSession('RESELLER',lostOwner,'dashboard',Date.now()+3600000);
   const lostPath='/api/reseller/users/'+lostEmail+'/renew', lostPlan={trafficGB:5,days:5,requestId:'lost-renewal-response-fixture'};
+  node.clients.set(lostEmail,{...client(lostEmail),totalGB:7*GB});
+  node.state.withoutMembership.add(lostEmail);
+  node.state.used=11*GB;
+  const uncovered=await api(lostPath,lostPlan,'POST',lostCookie);
+  assert.equal(uncovered.status,502);
+  node.state.used=2*GB;
+  node.state.withoutMembership.delete(lostEmail);
+  const serving=await api(lostPath,lostPlan,'POST',lostCookie);
+  assert.equal(serving.status,502);
+  assert.equal(master.state.resets,resetsBeforeLost);
+  node.state.withoutMembership.add(lostEmail);
   const initialLost=await api(lostPath,lostPlan,'POST',lostCookie);
   const completedLost=await api(lostPath,lostPlan,'POST',lostCookie);
   const repeatedLost=await api(lostPath,lostPlan,'POST',lostCookie);
@@ -261,6 +272,7 @@ try {
     assert.equal(repeatedLost.status,200,JSON.stringify(repeatedLost.data));
     assert.equal(lostRows.length,1);assert.equal(lostRows[0].status,'SUCCESS');assert.equal(lostRows[0].reservedGB,0);
     assert.equal(lostOwnerAfter.consumedGB,10);assert.equal(master.state.resets,resetsBeforeLost+1);
+    assert.equal(node.state.used,2*GB);
     assert.equal(master.clients.get(lostEmail).enable,true);assert.equal(master.clients.get(lostEmail).totalGB,5*GB);
   });
 

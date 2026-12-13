@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { updateMetadata } from '@/lib/queued-update';
 import {
   isManualRenewalDraftId, manualRenewalDraftKey, parseRenewalPlan,
-  readManualRenewalDraft, readRenewalJournal, type AutomaticRenewalEntry, type PreviousRenewalPeriod,
+  readManualRenewalDraft, readRenewalJournal, type AutomaticRenewalEntry, type ManualRenewalOutcome, type PreviousRenewalPeriod,
 } from '@/lib/renewal-plan';
 import { withResellerLock } from '@/lib/reseller-helpers';
 import { requireReseller } from '@/lib/session';
@@ -65,14 +65,33 @@ async function renewalHistory(resellerId: string, userId: string, email: string)
   return { previous, automatic: automatic.sort((a, b) => b.startedAt - a.startedAt) };
 }
 
-export async function GET(_request: NextRequest, { params }: Context) {
+export async function GET(request: NextRequest, { params }: Context) {
   const session = await requireReseller();
   if (!session) return denied();
   const { email } = await params;
   const customer = await ownedCustomer(session.uid, email);
   if (!customer) return notFound();
+  const key = manualRenewalDraftKey(session.uid, customer.id);
+  const requestId = request.nextUrl.searchParams.get('requestId');
+  if (requestId !== null) {
+    if (!isManualRenewalDraftId(requestId)) return NextResponse.json({ error: 'شناسهٔ بسته نامعتبر است' }, { status: 400, headers });
+    const job = await db.operationJournal.findUnique({
+      where: { idempotencyKey: `renew:${customer.id}:${requestId}` },
+      select: { resellerId: true, userId: true, email: true, type: true, status: true, accountingCommitted: true },
+    });
+    let outcome: ManualRenewalOutcome = 'not_started';
+    if (job) {
+      if (job.resellerId !== session.uid || job.userId !== customer.id || job.email !== email || job.type !== 'RESET') return notFound();
+      outcome = job.status === 'SUCCESS' && job.accountingCommitted ? 'completed'
+        : terminalStatuses.includes(job.status) ? 'failed' : 'pending';
+    } else {
+      const row = await db.setting.findUnique({ where: { key }, select: { value: true } });
+      if (readManualRenewalDraft(row?.value)?.requestId !== requestId) return notFound();
+    }
+    return NextResponse.json({ outcome }, { headers });
+  }
   const [saved, history] = await Promise.all([
-    savedDraft(manualRenewalDraftKey(session.uid, customer.id), customer.id),
+    savedDraft(key, customer.id),
     renewalHistory(session.uid, customer.id, email),
   ]);
   return NextResponse.json({ ...saved, previousPeriod: history.previous?.period ?? null, automaticRenewals: history.automatic }, { headers });
@@ -112,7 +131,11 @@ export async function POST(request: NextRequest, { params }: Context) {
   }
   try {
     const result = await renewUserByJournal(session.uid, email, { requestId: body.requestId, useSavedDraft: true });
-    if (!result.ok) return NextResponse.json({ error: result.msg }, { status: result.status });
+    if (!result.ok) {
+      // A known temporary conflict belongs to the saved request. Returning a
+      // gateway error here can replace the actionable JSON with an edge error page.
+      return NextResponse.json({ error: result.msg }, { status: result.status === 502 ? 409 : result.status, headers });
+    }
     return NextResponse.json(result, { status: result.pending ? 202 : 200 });
   } catch (error) {
     console.error('saved renewal start failed', error);
