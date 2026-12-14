@@ -100,6 +100,43 @@ try{
  check('identical trial retry keeps the same allocation',()=>{assert.equal(writes.length,trialWrites);assert.equal(retryBalance,afterTrial)});
  result=await own('/api/reseller/users/fractional_trial','PUT',{name:'73 MiB trial'});
  check('dashboard metadata edits keep the exact native trial size',()=>{assert.equal(result.status,200);assert.equal(clients.get('fractional_trial')?.totalGB,trialBytes)});
+ const operations='/api/reseller/operations';
+ const trialHistory=(await own(operations+'?pending=0')).data.operations.find(row=>row.customer===trial.client.email&&row.kind==='CREATE');
+ const historyLink=id=>operations+'/'+id+'/subscription';
+ const trialLink=native+'/sub/'+trial.client.subId;
+ const beforeHistory=writes.length;
+ const activeTrialLink=await own(historyLink(trialHistory.id));
+ const foreignTrialLink=await request(historyLink(trialHistory.id),'GET',undefined,{Cookie:cookie(other)});
+ const botTrialLink=await request(historyLink(trialHistory.id),'GET',undefined,{Authorization:'Bearer '+wireToken});
+ check('operation history reveals a current link only to its dashboard owner',()=>{
+  assert.equal(trialHistory.canViewSubscription,true);
+  assert.ok(!JSON.stringify(trialHistory).includes(trial.client.subId));
+  assert.deepEqual(activeTrialLink.data,{subLink:trialLink,archived:false});
+  assert.match(activeTrialLink.headers.get('cache-control')||'',/private.*no-store/);
+  assert.equal(foreignTrialLink.status,404);assert.equal(botTrialLink.status,401);
+  assert.equal(writes.length,beforeHistory);
+ });
+ const trialDeletion=await bridge('panel/api/clients/del/'+trial.client.email,'POST',{});
+ const deletionHistory=(await own(operations+'?pending=0')).data.operations.find(row=>row.customer===trial.client.email&&row.kind==='DELETE');
+ const archivedFromCreate=await own(historyLink(trialHistory.id));
+ const archivedFromDelete=deletionHistory&&await own(historyLink(deletionHistory.id));
+ check('confirmed Mirza deletion retains the original link in both operation records',()=>{
+  assert.equal(trialDeletion.data.success,true);assert.equal(deletionHistory.canViewSubscription,true);
+  assert.deepEqual(archivedFromCreate.data,{subLink:trialLink,archived:true});
+  assert.deepEqual(archivedFromDelete.data,archivedFromCreate.data);
+  assert.ok(!clients.has(trial.client.email));
+ });
+ const reissued=await bridge('panel/api/clients/add','POST',{...trial,client:{...trial.client,subId:'1111111111111112'}});
+ const oldAfterReissue=await own(historyLink(trialHistory.id));
+ check('an archived operation cannot return a newly issued subscription with the same username',()=>{
+  assert.equal(reissued.data.success,true);assert.deepEqual(oldAfterReissue.data,{subLink:trialLink,archived:true});
+ });
+ const reuse=await db.resellerUser.create({data:{resellerId:other.id,email:'fixture_reuse',panelId:panel.id,inboundIds:'[]',subId:trial.client.subId}});
+ const reusedTrialLink=await own(historyLink(trialHistory.id));
+ await db.resellerUser.delete({where:{id:reuse.id}});
+ check('archive lookup withholds a token currently assigned to any account',()=>{
+  assert.equal(reusedTrialLink.status,404);assert.ok(!JSON.stringify(reusedTrialLink.data).includes(trial.client.subId));
+ });
  const beforeInvalid=writes.length;
  result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'fractional_near',subId:'2222222222222222',totalGB:GB+1}});check('fractional bytes are rejected before quota conversion can round them away',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeInvalid)});
  result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'mirza.dot',subId:'abcdef0123456789',totalGB:GB}});check('native dotted email stays exact throughout creation',()=>{assert.equal(result.data.success,true);assert.equal(clients.get('mirza.dot')?.email,'mirza.dot')});await bridge('panel/api/clients/del/mirza.dot','POST',{});
@@ -117,6 +154,30 @@ try{
  if(process.env.PLAYWRIGHT_MODULE){
   const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));const browser=await chromium.launch({headless:true,channel:'chrome'});
   try{
+   for (const width of [320, 1440]) {
+    const historyContext=await browser.newContext({viewport:{width,height:844},isMobile:width===320,hasTouch:width===320});
+    try {
+     await historyContext.addCookies([{name:'rp_session',value:cookie(rep).slice('rp_session='.length),url:base}]);
+     const historyPage=await historyContext.newPage();
+     await historyPage.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.__historyCopy=text}}}));
+     await historyPage.goto(base);
+     await historyPage.getByRole('button',{name:'پیگیری عملیات',exact:true}).click();
+     await historyPage.getByRole('checkbox',{name:'فقط عملیات باز'}).uncheck();
+     const card=historyPage.getByRole('article').filter({has:historyPage.getByText('fractional_trial',{exact:true})})
+      .filter({has:historyPage.getByText('حذف',{exact:true})});
+     await card.getByRole('button',{name:'نمایش لینک اشتراک',exact:true}).click();
+     const archived=card.getByRole('textbox',{name:'لینک بایگانی‌شدهٔ اشتراک'});
+     await archived.waitFor();
+     const visibleTrialLink=await archived.inputValue();
+     await card.getByRole('button',{name:'کپی لینک',exact:true}).click();
+     const copiedTrialLink=await historyPage.evaluate(()=>window.__historyCopy);
+     const screen=await card.evaluate(element=>({width:element.clientWidth,content:element.scrollWidth}));
+     check('archived trial link opens and copies at '+width+'px',()=>{
+      assert.equal(visibleTrialLink,trialLink);assert.equal(copiedTrialLink,trialLink);
+      assert.ok(screen.content<=screen.width);
+     });
+    } finally { await historyContext.close(); }
+   }
    const narrow=await browser.newContext({viewport:{width:320,height:844},isMobile:true,hasTouch:true});
    await narrow.addCookies([{name:'rp_session',value:cookie(rep).slice('rp_session='.length),url:base}]);
    const narrowPage=await narrow.newPage();

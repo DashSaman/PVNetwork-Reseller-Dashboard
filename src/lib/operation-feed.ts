@@ -51,6 +51,8 @@ export async function operationFeed(ownerId: string | undefined, pending: boolea
     return {
       id: row.id, customer: row.email, owner: names.get(row.resellerId), kind: renewal ? 'RENEW' : row.type,
       status: row.status, updatedAt: row.updatedAt, reservedGB: row.reservedGB, accounted: row.accountingCommitted, retry,
+      canViewSubscription: ownerId ? Boolean(row.userId && row.status === 'SUCCESS' &&
+        (row.type === 'CREATE' || row.type === 'DELETE' && row.accountingCommitted)) : undefined,
       targets: entries(row.targetPanels).map((id, index) => ({
         number: index + 1,
         label: ownerId ? [...new Set(locations.filter(location => location.panelId === id).flatMap(location => locationNames.get(refKey(location)) || []))].join('، ') || undefined : panelNames.get(id),
