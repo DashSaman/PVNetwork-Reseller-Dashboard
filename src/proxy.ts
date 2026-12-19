@@ -11,4 +11,4 @@ export function proxy() {
 }
 // The restore route checks the same pending marker itself. Excluding its streaming
 // upload avoids Next proxy's 10 MiB request-body clone/buffer limit.
-export const config = { matcher: "/api/((?!admin/backups/restore).*)" };
+export const config = { matcher: ["/api/((?!admin/backups/restore).*)", "/panel/:path*"] };

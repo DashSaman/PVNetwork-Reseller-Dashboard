@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
-import { getResellerWithAccess, canonicalUsageByEmail } from "@/lib/reseller-helpers";
-import { getAllPanelInboundsForUi } from "@/lib/panel-manager";
+import { getResellerWithAccess, canonicalUsageByEmail, parseInboundRefs } from "@/lib/reseller-helpers";
+import { getAllPanelInboundsForUi, getPrimaryPanel } from "@/lib/panel-manager";
+import { scopeBridgeBundles } from '@/lib/bridge-snapshot';
 import { publicPanelErrors } from "@/lib/reseller-presentation";
 import { subscriptionFetchTimes } from "@/lib/subscription-fetch-time";
 
@@ -20,16 +21,20 @@ export async function GET() {
 
   const tracked = await db.resellerUser.findMany({
     where: { resellerId: reseller.id },
-    select: { email: true, subId: true },
+    select: { email: true, subId: true, panelId: true, inboundIds: true },
   });
 
-  const snapshot = await getAllPanelInboundsForUi();
-  const dataComplete = snapshot.errors.length === 0 && snapshot.ok;
+  const [snapshot, primaryPanel] = await Promise.all([getAllPanelInboundsForUi(), getPrimaryPanel()]);
+  const dataComplete = snapshot.errors.length === 0 && snapshot.ok && !snapshot.pending && !snapshot.stale;
+  const primary = primaryPanel?.id || '';
+  const ownedPanels = scopeBridgeBundles(snapshot.panels, new Map(tracked.map(user => [user.email, {
+    subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
+  }])));
   const trackedSet = new Set(tracked.map(t => t.email));
-  const usage = snapshot.ok ? canonicalUsageByEmail(snapshot.panels.map((b) => ({ panelId: b.panelId, inbounds: b.inbounds }))) : new Map();
+  const usage = snapshot.ok ? canonicalUsageByEmail(ownedPanels) : new Map();
 
   const liveByEmail = new Map<string, { usedBytes: number | null; totalBytes: number | null; expiryTime: number; enable: boolean }>();
-  for (const bundle of snapshot.panels) {
+  for (const bundle of ownedPanels) {
     for (const inb of bundle.inbounds) {
       for (const st of inb.clientStats) {
         if (!trackedSet.has(st.email)) continue;

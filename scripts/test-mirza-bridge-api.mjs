@@ -16,8 +16,16 @@ try{
  await child(['node_modules/prisma/build/index.js','db','push','--skip-generate']);db=new PrismaClient();
  mock=http.createServer(async(req,res)=>{
   let raw='';for await(const b of req)raw+=b;const body=JSON.parse(raw||'{}'),url=req.url,email=decodeURIComponent(url.split('/').at(-1));let obj,success=true,msg='';const c=clients.get(email);
+  if(url.startsWith('/collision/')){
+   const copy={...clients.get('mirza_existing'),id:'foreign-uuid-sentinel',password:'foreign-password-sentinel',subId:'foreign-sub-sentinel',used:7*GB};
+   if(url.endsWith('/inbounds/list'))obj=[{id:1,enable:true,nodeId:null,tag:'collision',protocol:'vless',port:4420,settings:JSON.stringify({clients:[copy]}),clientStats:[{email:copy.email,up:copy.used,down:0,total:copy.totalGB,expiryTime:copy.expiryTime,enable:true}],streamSettings:'{}'}];
+   else if(url.endsWith('/server/status'))obj={panelGuid:'other-fixture',xray:{state:'running'}};
+   else if(url.endsWith('/nodes/list'))obj=[];
+   else success=false;
+   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({success,obj,msg}));return;
+  }
   if(/clients\/(add|update|del|resetTraffic)|\/(attach|detach)$/.test(url))writes.push(url);
-  if(url==='/panel/api/inbounds/list'){if(mode.slowRead)await new Promise(r=>setTimeout(r,1500));if(mode.unavailable){success=false;msg='unavailable'}else obj=[1,2,3].map(id=>{const members=[...clients.values()].filter(c=>c.ids.has(id));return{id,enable:true,nodeId:id===2&&mode.remoteTwo?1:null,tag:'loc-'+id,protocol:'vless',port:4400+id,settings:JSON.stringify({clients:members.map(c=>({...c,used:undefined,ids:undefined}))}),clientStats:members.map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,expiryTime:c.expiryTime,enable:c.enable})),streamSettings:'{}'}})}
+  if(url==='/panel/api/inbounds/list'){mode.catalogCalls=(mode.catalogCalls||0)+1;if(mode.slowRead)await new Promise(r=>setTimeout(r,1500));if(mode.unavailable){success=false;msg='unavailable'}else obj=[1,2,3].map(id=>{const members=[...clients.values()].filter(c=>c.ids.has(id));return{id,enable:true,nodeId:id===2&&mode.remoteTwo?1:null,tag:'loc-'+id,protocol:'vless',port:4400+id,settings:JSON.stringify({clients:members.map(c=>({...c,used:undefined,ids:undefined}))}),clientStats:members.map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,expiryTime:c.expiryTime,enable:c.enable})),streamSettings:'{}'}})}
   else if(url==='/panel/api/server/status')obj={panelGuid:'fixture-controller',xray:{state:'running'}};
   else if(url==='/panel/api/nodes/list'){if(mode.dirtyUntil&&Date.now()>=mode.dirtyUntil){mode.dirty=false;mode.dirtyUntil=0;}obj=mode.remoteTwo?[{id:1,enable:true,status:mode.offline?'offline':'online',xrayState:'running',configDirty:mode.dirty,parentGuid:'fixture-controller',lastHeartbeat:Math.floor(Date.now()/1000)}]:[];}
   else if(url==='/panel/api/clients/list')obj=[...clients.values()].map(c=>({...c,used:undefined,ids:undefined}));
@@ -50,6 +58,40 @@ try{
  const wireToken=token||legacy;const bridge=(suffix,method='GET',body,key=wireToken,user=rep.username)=>request('/api/bridge/'+encodeURIComponent(user)+'/'+suffix,method,body,{Authorization:'Bearer '+key});
  result=await own('/api/reseller/mirza/api-token');const stored=await db.setting.findMany();check('API token metadata and database never disclose its raw value',()=>{assert.equal(result.status,200);assert.equal(result.data.hasToken,true);assert.ok(token);assert.ok(!JSON.stringify(result.data).includes(token));assert.ok(!JSON.stringify(stored).includes(token))});
  result=await bridge('panel/api/server/status');check('Mirza status probe accepts its Bearer token',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(result.data.obj.xray.state,'running')});
+ const rootStatus=await request('/panel/api/server/status','GET',undefined,{Authorization:'Bearer '+wireToken});
+ const rootOwned=await request('/panel/api/clients/get/mirza_existing','GET',undefined,{Authorization:'Bearer '+wireToken});
+ const rootForeign=await request('/panel/api/clients/get/foreign_customer','GET',undefined,{Authorization:'Bearer '+wireToken});
+ const rootGuest=await request('/panel/api/server/status');
+ check('bare panel URL works only for the owner of the valid sales token',()=>{
+  assert.equal(rootStatus.data.success,true);assert.equal(rootOwned.data.obj.client.email,'mirza_existing');
+  assert.equal(rootForeign.data.success,false);assert.equal(rootGuest.data.success,false);
+ });
+ const otherPanel=await db.panelConfig.create({data:{name:'collision',baseUrl:native+'/collision',subBase:native+'/collision',username:'fixture',password:encryptSecret('fixture'),apiToken:encryptSecret('fixture')}});
+ const otherGrant=await db.resellerInbound.create({data:{resellerId:rep.id,panelId:otherPanel.id,inboundId:1,inboundTag:'collision',protocol:'vless',port:4420}});
+ const otherCustomer=await db.resellerUser.create({data:{resellerId:other.id,email:'mirza_existing',subId:'foreign-sub-sentinel',trafficGB:10,panelId:otherPanel.id,inboundIds:JSON.stringify([{panelId:otherPanel.id,inboundId:1}])}});
+ const scopedLists=await Promise.all(['inbounds/list','clients/list','inbounds/getClientTraffics/mirza_existing'].map(suffix=>bridge('panel/api/'+suffix)));
+ check('overlapping emails on independent panels never disclose the other account or its traffic',()=>{
+  assert.ok(scopedLists.every(r=>r.data.success));
+  assert.ok(!JSON.stringify(scopedLists).includes('foreign-password-sentinel'));
+  assert.ok(!JSON.stringify(scopedLists).includes('foreign-uuid-sentinel'));
+  assert.ok(!JSON.stringify(scopedLists).includes('foreign-sub-sentinel'));
+  assert.equal(scopedLists[1].data.obj.find(c=>c.email==='mirza_existing').up,2*GB);
+  assert.equal(scopedLists[2].data.obj.up,2*GB);
+ });
+ const beforeCollision=writes.length;
+ const duplicateSub=await bridge('panel/api/clients/update/mirza_existing','POST',{subId:'foreign-sub-sentinel'});
+ check('duplicate subscription token is denied before any native mutation',()=>{assert.equal(duplicateSub.data.success,false);assert.equal(writes.length,beforeCollision);assert.equal(existing.subId,'sub-mirza_existing')});
+ await db.resellerUser.delete({where:{id:otherCustomer.id}});
+ await db.resellerInbound.delete({where:{id:otherGrant.id}});
+ await db.panelConfig.delete({where:{id:otherPanel.id}});
+ const catalogStart=mode.catalogCalls||0;
+ const userList=await own('/api/reseller/users');
+ const bootstrap=await own('/api/reseller/bootstrap');
+ check('user list reads one native catalog and bootstrap reuses local subscription config',()=>{
+  assert.equal(userList.status,200);assert.equal(bootstrap.status,200);
+  assert.equal((mode.catalogCalls||0)-catalogStart,1);
+  assert.equal(bootstrap.data.users.find(u=>u.email==='mirza_existing').subLink,native+'/sub/'+existing.subId);
+ });
  result=await bridge('panel/api/clients/get/mirza_existing');check('Mirza direct client read has nested client and membership fields',()=>{assert.equal(result.status,200);assert.equal(result.data.obj?.client?.email,existing.email);assert.equal(result.data.obj.client.totalGB,10*GB);assert.deepEqual(result.data.obj.inboundIds,[1])});
  await own('/api/reseller/users/mirza_existing','PUT',{name:'Existing fixture'});mode.slowRead=true;result=await bridge('panel/api/clients/get/mirza_existing');mode.slowRead=false;check('cold or slower native reads still return the owned sample used for Mirza protocol setup',()=>{assert.equal(result.status,200);assert.equal(result.data.obj?.client?.email,existing.email)});
  result=await bridge('panel/api/clients/traffic/mirza_existing');check('Mirza direct traffic read reports canonical bytes and a lastOnline field',()=>{assert.equal(result.status,200);assert.equal(result.data.obj?.up+result.data.obj?.down,2*GB);assert.equal(typeof result.data.obj.lastOnline,'number')});
@@ -86,7 +128,7 @@ try{
  const trialBytes=73*1024**2, trialGB=trialBytes/GB;
  const beforeTrial=(await own('/api/reseller/bootstrap')).data.permissions.remainingGB;
  const trial={...create,client:{...create.client,email:'fractional_trial',subId:'1111111111111111',totalGB:trialBytes,expiryTime:-3600000}};
- result=await bridge('panel/api/clients/add','POST',trial);
+ result=await request('/panel/api/clients/add','POST',trial,{Authorization:'Bearer '+wireToken});
  const afterTrial=(await own('/api/reseller/bootstrap')).data.permissions.remainingGB;
  check('Mirza can create a 73 MiB trial and charge exactly its quota',()=>{
   assert.equal(result.data.success,true,JSON.stringify(result.data));
@@ -142,6 +184,8 @@ try{
  result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'mirza.dot',subId:'abcdef0123456789',totalGB:GB}});check('native dotted email stays exact throughout creation',()=>{assert.equal(result.data.success,true);assert.equal(clients.get('mirza.dot')?.email,'mirza.dot')});await bridge('panel/api/clients/del/mirza.dot','POST',{});
  result=await own('/api/reseller/mirza/api-token','POST',{});const rotated=result.data.token;check('owner can rotate the integration API token',()=>{assert.equal(result.status,200);assert.ok(rotated&&rotated!==token)});
  result=await bridge('panel/api/server/status','GET',undefined,token||'missing');check('rotated API token is immediately rejected',()=>assert.equal(result.data.success,false));
+ const rootRotated=await request('/panel/api/server/status','GET',undefined,{Authorization:'Bearer '+token});
+ check('bare URL rejects a rotated sales token too',()=>assert.equal(rootRotated.data.success,false));
  result=await bridge('panel/api/server/status','GET',undefined,rotated||'missing');check('new API token works without any login cookie',()=>assert.equal(result.data.success,true));
  result=await own('/api/reseller/mirza','PUT',{enabled:false,chatId:''});check('owner can disable sales without changing customer records',()=>assert.equal(result.status,200));
  result=await bridge('panel/api/server/status','GET',undefined,rotated||'missing');check('disabled integration rejects its existing API token',()=>assert.equal(result.data.success,false));

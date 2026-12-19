@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
 import { getResellerWithAccess, parseInboundRefs } from "@/lib/reseller-helpers";
 import { getQuotaState } from "@/lib/accounting-ops";
-import { buildSubLink } from "@/lib/panel-manager";
+import { buildSubLinkFromPanel } from "@/lib/panel-manager";
 import { operationInstallation } from "@/lib/operation-installation";
 import { readAutoRenewal, renewalSettingKey } from "@/lib/renewal-plan";
 
@@ -18,10 +18,13 @@ export async function GET() {
   const reseller = await getResellerWithAccess(session.uid);
   if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
 
-  const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
-  const primaryPanelId = primaryPanel?.id || "";
-
-  const trackedUsers = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
+  const [panels, trackedUsers, quota] = await Promise.all([
+    db.panelConfig.findMany({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }], select: { id: true, subBase: true, subPath: true } }),
+    db.resellerUser.findMany({ where: { resellerId: reseller.id } }),
+    getQuotaState(reseller.id, reseller),
+  ]);
+  const primaryPanelId = panels[0]?.id || "";
+  const subscriptionPanels = new Map(panels.map(panel => [panel.id, panel]));
   const installation = trackedUsers.length ? operationInstallation() : null;
   const renewalSettings = installation ? await db.setting.findMany({
     where: { key: { in: trackedUsers.map(user => renewalSettingKey(user.id)) } },
@@ -40,7 +43,7 @@ export async function GET() {
   }[] = [];
   for (const tracked of trackedUsers) {
     const subPanelId = tracked.panelId || primaryPanelId;
-    const subLink = await buildSubLink(tracked.subId || "", reseller, subPanelId);
+    const subLink = buildSubLinkFromPanel(tracked.subId || "", reseller, subscriptionPanels.get(subPanelId));
 
     rows.push({
       email: tracked.email,
@@ -60,8 +63,6 @@ export async function GET() {
     });
   }
   rows.sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
-
-  const quota = await getQuotaState(reseller.id, reseller);
 
   const res = NextResponse.json({
     users: rows,

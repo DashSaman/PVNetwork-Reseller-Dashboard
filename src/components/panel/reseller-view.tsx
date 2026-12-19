@@ -2527,6 +2527,7 @@ function AccountSettingsTab({ username }: { username: string }) {
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                 </div>
+                <p className="text-[11px] leading-5 text-muted-foreground">با توکن API فروش، آدرس اصلی پنل نیز برای اتصال معتبر است. آدرس بالا برای نسخه‌های قدیمی‌تر میرزا هم کار می‌کند.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="rounded-lg border border-border bg-card px-3 py-2">
                     <div className="text-[10px] text-muted-foreground">نام کاربری</div>

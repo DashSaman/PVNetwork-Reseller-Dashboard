@@ -21,7 +21,8 @@ try{
  server=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;const body=JSON.parse(raw||'{}');const p=req.url.startsWith('/b/')?'b':'a',url=req.url.replace(/^\/[ab]/,'');let success=true,obj,msg='';
   const email=decodeURIComponent(url.split('/').at(-1)),c=clients.get(key(p,email)),m=mode.get(email)||{};
   const reappear=mode.get('reappear-on-health');if(url==='/panel/api/nodes/list'&&reappear&&!clients.has(key('a',reappear.email))&&!clients.has(key('b',reappear.email))){clients.set(key('a',reappear.email),{...reappear.client,ids:new Set(reappear.client.ids)});mode.delete('reappear-on-health');}
-  if(url.startsWith('/sub/')){const value=[...clients.values()].find(v=>v.subId===email);res.writeHead(value?200:404,{'content-type':'text/plain'});res.end(value?Buffer.from([...value.ids].map(id=>`vless://${value.id}@fixture.example:${4400+id}?encryption=none&type=tcp&security=none#loc-${id}`).join('\n')).toString('base64'):'missing');return;}
+   if(url==='/panel/api/inbounds/list'&&mode.has('hold-next-catalog')){const gate=mode.get('hold-next-catalog');mode.delete('hold-next-catalog');gate.enter();await gate.wait;}
+   if(url.startsWith('/sub/')){const value=[...clients.values()].find(v=>v.subId===email);res.writeHead(value?200:404,{'content-type':'text/plain'});res.end(value?Buffer.from([...value.ids].map(id=>`vless://${value.id}@fixture.example:${4400+id}?encryption=none&type=tcp&security=none#loc-${id}`).join('\n')).toString('base64'):'missing');return;}
   if(url==='/panel/api/inbounds/list'&&p==='b'&&mode.get('panel-b-unavailable')){success=false;msg='fixture panel unavailable'}
   else if(url==='/panel/api/inbounds/list'){if(mode.get('catalog-delay'))await new Promise(r=>setTimeout(r,mode.get('catalog-delay')));if(mode.get('delay'))await new Promise(r=>setTimeout(r,1500));obj=[1,2,3].map(id=>inbound(p,id));}
   else if(url==='/panel/api/inbounds/options'&&mode.get('options-supported'))obj=[1,2,3].map(id=>({id,nodeId:mode.get('options-invalid-node')?'1':mode.get('all-remote')?1:null,enable:true}));
@@ -419,6 +420,22 @@ try{
   check('manual retry does not start or bill a second renewal',()=>{assert.equal(replay.status,200);assert.equal(client.used,GB)});
   const tooSoon=await api(master,renew,'POST',{...plan,requestId:'renewal-still-active'});
   check('a usable period cannot be discarded by the start-new-cycle action',()=>assert.equal(tooSoon.status,409));
+  const raceOwner=await owner('race-renewal-owner',100), race=await seed(raceOwner,'race-renewal',10);
+  let releaseCatalog,enterCatalog;
+  const entered=new Promise(resolve=>{enterCatalog=resolve});
+  const held=new Promise(resolve=>{releaseCatalog=resolve});
+  mode.set('hold-next-catalog',{enter:enterCatalog,wait:held});
+  const oldEdit=api(raceOwner,'/api/reseller/users/'+race.email,'PUT',{name:'earlier edit'});
+  let raceRenew;
+  try {
+   await Promise.race([entered,new Promise((_,reject)=>setTimeout(()=>reject(Error('edit did not reach inventory')),5000).unref())]);
+   raceRenew=await api(raceOwner,'/api/reseller/users/'+race.email+'/renew','POST',{trafficGB:20,days:30,requestId:'renew-during-edit'});
+  } finally {releaseCatalog();}
+  const afterRace=await oldEdit;
+  const raceStored=await db.resellerUser.findUnique({where:{resellerId_email:{resellerId:raceOwner.id,email:race.email}}});
+  check('an earlier ordinary edit cannot undo an intervening funded renewal',()=>{
+   assert.equal(raceRenew.status,200);assert.equal(afterRace.status,409);assert.equal(race.totalGB,20*GB);assert.equal(raceStored.trafficGB,20);
+  });
   const stagedOwner=await owner('staged-renewal-owner',100), staged=await seed(stagedOwner,'staged-cycle',40);
   staged.totalGB=40*GB;staged.enable=false;
   const stagedUser=await db.resellerUser.update({where:{resellerId_email:{resellerId:stagedOwner.id,email:staged.email}},data:{trafficGB:40}});

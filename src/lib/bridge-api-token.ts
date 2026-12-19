@@ -43,3 +43,17 @@ export async function verifyBridgeApiToken(token: string, account: TokenAccount)
   const stored = parseStored(row?.value, account);
   return !!stored && timingSafeEqual(Buffer.from(stored.hash, 'hex'), createHash('sha256').update(token).digest());
 }
+
+/** Resolve a root-URL integration by its scoped sales key. The regular bridge
+ * still validates the account status, credential version and exact hash. */
+export async function bridgeUsernameForToken(token: string): Promise<string | null> {
+  if (!isBridgeApiToken(token)) return null;
+  const hash = createHash('sha256').update(token).digest('hex');
+  const matches = await db.setting.findMany({
+    where: { key: { startsWith: PREFIX }, value: { contains: hash } },
+    select: { key: true }, take: 2,
+  });
+  if (matches.length !== 1) return null;
+  const owner = await db.reseller.findUnique({ where: { id: matches[0].key.slice(PREFIX.length) }, select: { username: true } });
+  return owner?.username ?? null;
+}

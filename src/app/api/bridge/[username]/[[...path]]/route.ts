@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { verifyPassword, randomUuid } from "@/lib/crypto";
 import { BRIDGE_COOKIE, bridgeCookiePath, issueBridgeToken, getBridgeReseller, parseBody, xui } from "@/lib/bridge";
 import { isBlocked, recordFailure, clearFailures, clientIp, LIMITS } from "@/lib/rate-limit";
-import { getAllPanelInbounds, getAllPanelInboundsFresh, getOnlineAcrossPanels, getPanelConnection } from "@/lib/panel-manager";
+import { getAllPanelInbounds, getAllPanelInboundsFresh, getOnlineAcrossPanels, getPanelConnection, getPrimaryPanel } from "@/lib/panel-manager";
 import {
   getAllocatedGB,
   getConsumedGB,
@@ -13,6 +13,7 @@ import {
   parseInboundRefs,
   refKey,
   gbToBytes,
+  canonicalUsageByEmail,
   type InboundRef,
   type ResellerWithInbounds,
 } from "@/lib/reseller-helpers";
@@ -21,9 +22,10 @@ import { createResellerUserCore, createResellerUserFromSavedPlan } from "@/lib/u
 import { listResellerPlans } from "@/lib/reseller-plans";
 import { getSelectableInboundCatalog } from '@/lib/inbound-catalog';
 import { attachBridgeClient, readBridgeClient } from '@/lib/bridge-client';
-import { updateClient, resetClientTraffic, deleteClient, type PanelAuth } from "@/lib/panel";
+import { updateClient, resetClientTraffic, deleteClient, type PanelAuth, type PanelClient } from "@/lib/panel";
+import { scopeBridgeBundles } from '@/lib/bridge-snapshot';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
-import { readMembershipState } from '@/lib/membership-state';
+import { membershipStateKey, readMembershipState } from '@/lib/membership-state';
 import { logActivity } from "@/lib/logger";
 import { BYTES_PER_GIB as GB, quotaGBFromNativeBytes } from "@/lib/traffic-quota";
 
@@ -192,14 +194,15 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
 
   const allowed = await allowedRefsResolved(reseller);
   const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
-  const trackedEmails = new Set(tracked.map((t) => t.email));
+  const primary = (await getPrimaryPanel())?.id || '';
+  const identities = new Map(tracked.map(user => [user.email, {
+    subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
+  }]));
 
   const obj: unknown[] = [];
-  for (const bundle of panelResult.panels) {
+  for (const bundle of scopeBridgeBundles(panelResult.panels, identities)) {
     for (const inb of bundle.inbounds) {
       if (!allowed.has(refKey({ panelId: bundle.panelId, inboundId: inb.id })) || !panelResult.available.has(refKey({ panelId: bundle.panelId, inboundId: inb.id }))) continue;
-      const clients = inb.clients.filter((c) => trackedEmails.has(c.email));
-      const clientStats = inb.clientStats.filter((c) => trackedEmails.has(c.email));
       obj.push({
         id: inb.id,
         port: inb.port,
@@ -209,9 +212,9 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
         up: inb.up,
         down: inb.down,
         total: inb.total,
-        settings: JSON.stringify({ clients }),
+        settings: JSON.stringify({ clients: inb.clients }),
         streamSettings: JSON.stringify(publicStreamSettings(inb.stream)),
-        clientStats,
+        clientStats: inb.clientStats,
       });
     }
   }
@@ -220,32 +223,50 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
 
 // ============================================================ کلاینت‌ها
 async function bridgeClientList(reseller: ResellerWithInbounds) {
-  const panelResult = await getAllPanelInbounds();
-  const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
-  const { canonicalUsageByEmail } = await import("@/lib/reseller-helpers");
-  const usage = panelResult.ok ? canonicalUsageByEmail(panelResult.panels.map((b) => ({ panelId: b.panelId, inbounds: b.inbounds }))) : new Map();
-  const obj = tracked.map((t) => {
-    // پیدا کردن رکورد زنده کاربر در پنل‌ها (uuid/password/آمار)
-    let record: Record<string, unknown> = {};
-    let up = 0;
-    let down = 0;
-    if (panelResult.ok) {
-      for (const bundle of panelResult.panels) {
-        for (const inb of bundle.inbounds) {
-          const live = inb.clients.find((c) => c.email === t.email);
-          if (live) {
-            record = { ...live } as Record<string, unknown>;
-            const st = inb.clientStats.find((c) => c.email === t.email);
-            if (st) {
-              // بین پنل‌ها بیشینه (رکورد یکتا) — همان منطق داشبورد
-              up = Math.max(up, st.up || 0);
-              down = Math.max(down, st.down || 0);
-            }
-          }
-        }
-      }
+  const [panelResult, tracked, primaryPanel] = await Promise.all([
+    getAllPanelInbounds(), db.resellerUser.findMany({ where: { resellerId: reseller.id } }), getPrimaryPanel(),
+  ]);
+  if (!panelResult.ok) return xui(false, 'اطلاعات زندهٔ حساب‌ها در دسترس نیست');
+  const primary = primaryPanel?.id || '';
+  const identities = new Map(tracked.map(user => [user.email, {
+    subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
+  }]));
+  const bundles = scopeBridgeBundles(panelResult.panels, identities);
+  const usage = canonicalUsageByEmail(bundles);
+  const rows = new Map(tracked.map(user => [user.email, user]));
+  const profiles = new Map<string, PanelClient>();
+  const verifiedPanels = new Map<string, Set<string>>();
+  for (const bundle of bundles) for (const inbound of bundle.inbounds) {
+    const stats = new Set(inbound.clientStats.map(stat => stat.email));
+    for (const client of inbound.clients) {
+      if (!stats.has(client.email)) continue;
+      if (!profiles.has(client.email) || bundle.panelId === (rows.get(client.email)?.panelId || primary)) profiles.set(client.email, client);
+      const observed = verifiedPanels.get(client.email) || new Set<string>();
+      observed.add(bundle.panelId);
+      verifiedPanels.set(client.email, observed);
     }
-    return {
+  }
+  // Only deliberately detached accounts need native per-account verification.
+  // Read their membership markers together and reuse the same inventory.
+  const retained = new Set((await db.setting.findMany({
+    where: { key: { in: tracked.map(user => membershipStateKey(user.id)) } }, select: { key: true },
+  })).map(setting => setting.key));
+  const retainedProfiles = new Map<string, { client: PanelClient; up: number; down: number }>();
+  for (const user of tracked) {
+    if (!retained.has(membershipStateKey(user.id))) continue;
+    try {
+      const result = await readBridgeClient(reseller, user.email, false, false, panelResult);
+      if (result.ok) retainedProfiles.set(user.email, { client: result.client, up: result.traffic.up, down: result.traffic.down });
+    } catch { /* Do not report unverified retained counters. */ }
+  }
+  const obj = tracked.flatMap(t => {
+    const historical = retainedProfiles.get(t.email);
+    if (retained.has(membershipStateKey(t.id)) && !historical) return [];
+    const record = historical?.client ?? profiles.get(t.email);
+    const used = historical ? { upBytes: historical.up, downBytes: historical.down } : usage.get(t.email);
+    const required = identities.get(t.email)!.panelIds;
+    if (!record || !used || !historical && (!required.size || ![...required].every(id => verifiedPanels.get(t.email)?.has(id)))) return [];
+    return [{
       email: t.email,
       subId: t.subId || "",
       id: record.id || record.password || "",
@@ -255,9 +276,9 @@ async function bridgeClientList(reseller: ResellerWithInbounds) {
       totalGB: t.trafficGB > 0 ? gbToBytes(t.trafficGB) : 0,
       expiryTime: record.expiryTime ?? 0,
       enable: record.enable ?? true,
-      up: usage.get(t.email)?.upBytes ?? up,
-      down: usage.get(t.email)?.downBytes ?? down,
-    };
+      up: used.upBytes,
+      down: used.downBytes,
+    }];
   });
   return xui(true, "", obj);
 }
@@ -381,55 +402,13 @@ async function bridgeLegacyAddClient(req: NextRequest, reseller: ResellerWithInb
 // ============================================================ ربات میرزا (x-ui_single)
 /** GET /panel/api/inbounds/getClientTraffics/{email} — وضعیت کاربر؛ obj شامل inboundId/uuid/آمار */
 async function bridgeGetClientTraffics(reseller: ResellerWithInbounds, email: string) {
-  const tracked = await db.resellerUser.findUnique({
-    where: { resellerId_email: { resellerId: reseller.id, email } },
+  const result = await readBridgeClient(reseller, email);
+  if (!result.ok) return xui(false, result.error, null);
+  const { client, traffic, inboundIds } = result;
+  return xui(true, '', {
+    ...client, uuid: client.id, total: traffic.total, up: traffic.up, down: traffic.down,
+    inboundId: inboundIds[0] ?? 0,
   });
-  if (!tracked) {
-    return Response.json({ success: false, msg: "user not found", obj: null });
-  }
-  const panelResult = await getAllPanelInbounds();
-  if (!panelResult.ok) {
-    return Response.json({ success: false, msg: panelResult.msg || "هیچ پنلی در دسترس نیست", obj: null });
-  }
-
-  // رکورد زنده و آمار کاربر — همان منطق داشبورد: بین پنل‌ها بیشینه مصرف
-  type LiveClient = { id?: string; password?: string; flow?: string; limitIp?: number; enable?: boolean; subId?: string };
-  let live: LiveClient | null = null;
-  let stats: { up: number; down: number; total: number; expiryTime: number; enable?: boolean } | null = null;
-  let inboundId = reseller.inbounds[0]?.inboundId ?? 0;
-  for (const bundle of panelResult.panels) {
-    for (const inb of bundle.inbounds) {
-      const rec = inb.clients.find((c) => c.email === email);
-      const st = inb.clientStats.find((c) => c.email === email);
-      if (rec) live = rec as LiveClient;
-      if (st) {
-        inboundId = inb.id;
-        if (!stats || st.up + st.down > stats.up + stats.down) {
-          stats = { up: st.up || 0, down: st.down || 0, total: st.total || 0, expiryTime: st.expiryTime || 0, enable: st.enable };
-        }
-      }
-    }
-  }
-
-  // مصرف از تک‌منبع کانونی: برندهٔ هر پنل، جمع بین پنل‌ها (نه max سراسری)
-  const { canonicalUserUsage } = await import("@/lib/reseller-helpers");
-  const canon = canonicalUserUsage(panelResult.panels.map((b) => ({ panelId: b.panelId, inbounds: b.inbounds })), email);
-  const obj = {
-    id: live?.id || "",
-    uuid: live?.id || "",
-    password: live?.password || "",
-    flow: live?.flow || "",
-    email,
-    subId: tracked.subId || live?.subId || "",
-    limitIp: live?.limitIp ?? 0,
-    total: stats?.total || (tracked.trafficGB > 0 ? gbToBytes(tracked.trafficGB) : 0),
-    up: canon.upBytes,
-    down: canon.downBytes,
-    expiryTime: stats?.expiryTime || 0,
-    enable: stats?.enable ?? live?.enable ?? true,
-    inboundId,
-  };
-  return Response.json({ success: true, msg: "", obj });
 }
 
 /** POST /panel/api/inbounds/addClient — بدنه میرزا: {id: inboundId, settings: "JSON{clients:[...]}", decryption, fallbacks} */
@@ -596,7 +575,8 @@ async function bridgeUpdateClient(req: NextRequest, reseller: ResellerWithInboun
   const updateRes = await updateUserByJournal(
     reseller.id,
     email,
-    { trafficGB, enable, snapshotStartedAt, inboundRefs: refs, expectedInboundIds: tracked.inboundIds },
+    { trafficGB, enable, snapshotStartedAt, inboundRefs: refs, expectedInboundIds: tracked.inboundIds,
+      expectedAccount: { id: tracked.id, subId: tracked.subId }, newSubId },
     applyRemote,
     async (tx) => {
       await tx.resellerUser.update({

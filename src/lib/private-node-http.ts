@@ -9,6 +9,10 @@ type Init = { method: string; headers: Record<string, string>; body?: string; si
 export async function privateNodeRequest(url: string, trust: NodeTls, init: Init): Promise<Response> {
   const target = new URL(url);
   if (target.protocol !== 'https:') throw new Error('Private node requires HTTPS');
+  // A verified full inbound catalog includes every client's settings. Keep the
+  // ordinary 2 MiB limit for all other responses, and a bounded larger catalog.
+  const maxResponseBytes = init.method === 'GET' && target.pathname.endsWith('/panel/api/inbounds/list')
+    ? 16 * 1024 * 1024 : 2 * 1024 * 1024;
   let agent: https.Agent | undefined;
   if (trust.mode === 'pin') {
     if (!isIP(trust.connectHost) || !isIP(target.hostname.replace(/^\[|\]$/g, '')) || !/^[a-fA-F0-9]{64}$/.test(trust.spkiSha256)) throw new Error('Pinned node requires a literal address and provisioned SHA256 key');
@@ -42,7 +46,7 @@ export async function privateNodeRequest(url: string, trust: NodeTls, init: Init
       ...(trust.mode === 'pin' ? { agent } : { hostname: trust.connectHost, servername: target.hostname, ca: trust.ca, rejectUnauthorized: true }),
     }, res => {
       const chunks: Buffer[] = [];let bytes = 0;
-      res.on('data', (chunk: Buffer) => { bytes += chunk.length;if (bytes > 2 * 1024 * 1024) req.destroy(new Error('Node response too large'));else chunks.push(chunk); });
+      res.on('data', (chunk: Buffer) => { bytes += chunk.length;if (bytes > maxResponseBytes) req.destroy(new Error('Node response too large'));else chunks.push(chunk); });
       res.on('error', error => { agent?.destroy();reject(error); });
       res.on('end', () => { agent?.destroy();resolve(new Response(Buffer.concat(chunks), { status: res.statusCode || 502 })); });
     });

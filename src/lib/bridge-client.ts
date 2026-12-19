@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { db } from './db';
-import { getAllPanelInbounds, getAllPanelInboundsFresh, getPanelConnection, getPrimaryPanel } from './panel-manager';
+import { getAllPanelInbounds, getAllPanelInboundsFresh, getPanelConnection, getPrimaryPanel, type AllPanelsResult } from './panel-manager';
 import { attachClient, arePanelNodesSynchronized, getLastOnline, type PanelClient } from './panel';
 import { canonicalUserUsage, getResellerWithAccess, parseInboundRefs, refKey, stringifyInboundRefs, validateInboundSelection, type InboundRef, type ResellerWithInbounds } from './reseller-helpers';
 import { validateAvailableInboundSelection } from './inbound-catalog';
@@ -8,6 +8,7 @@ import { updateUserByJournal } from './accounting-ops';
 import { onlineTimestamp } from './customer-model';
 import { readMembershipState } from './membership-state';
 import { retainDetachedAccounting } from './retained-accounting';
+import { scopeBridgeBundles } from './bridge-snapshot';
 
 const unavailable = 'اطلاعات زندهٔ حساب قابل تأیید نیست؛ دوباره تلاش کنید';
 const seenCache = new Map<string, { at: number; value: Promise<Record<string, number>> }>();
@@ -25,17 +26,18 @@ async function lastSeen(panelId: string): Promise<Record<string, number>> {
 }
 
 /** New native API shape, scoped by tracked ownership; never invent zero usage. */
-export async function readBridgeClient(reseller: ResellerWithInbounds, email: string, includeLastOnline = false, fresh = false) {
+export async function readBridgeClient(reseller: ResellerWithInbounds, email: string, includeLastOnline = false, fresh = false, suppliedSnapshot?: AllPanelsResult) {
   const tracked = await db.resellerUser.findUnique({ where: { resellerId_email: { resellerId: reseller.id, email } } });
   if (!tracked) return { ok: false as const, error: 'کاربر یافت نشد' };
   const primary = tracked.panelId || (await getPrimaryPanel())?.id || '';
   const refs = parseInboundRefs(tracked.inboundIds, primary);
   const state = await readMembershipState(tracked);
   const required = [...new Set([...refs.map(r => r.panelId), ...(state?.panels || [])])];
-  const snapshot = await (fresh ? getAllPanelInboundsFresh() : getAllPanelInbounds());
-  snapshot.panels = await retainDetachedAccounting(snapshot.panels, tracked);
+  const snapshot = suppliedSnapshot ?? await (fresh ? getAllPanelInboundsFresh() : getAllPanelInbounds());
   if (!required.length || !snapshot.ok || snapshot.pending || snapshot.stale) return { ok: false as const, error: unavailable };
-  const bundles = snapshot.panels.filter(p => required.includes(p.panelId));
+  const nativePanels = await retainDetachedAccounting(snapshot.panels, tracked);
+  const bundles = scopeBridgeBundles(nativePanels.filter(p => required.includes(p.panelId)),
+    new Map([[email, { subId: tracked.subId, panelIds: new Set(required) }]]));
   if (bundles.length !== required.length) return { ok: false as const, error: unavailable };
   let profile: PanelClient | undefined;
   for (const bundle of bundles) {
@@ -96,7 +98,7 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
     identities.set(panelId, identity);
   }
   const intent = 'BRIDGE_ATTACH:' + createHash('sha256').update(JSON.stringify(combined.map(refKey).sort())).digest('hex');
-  const result = await updateUserByJournal(reseller.id, email, { trafficGB: tracked.trafficGB, snapshotStartedAt, intent, inboundRefs: combined, expectedInboundIds: tracked.inboundIds }, async () => {
+  const result = await updateUserByJournal(reseller.id, email, { trafficGB: tracked.trafficGB, snapshotStartedAt, intent, inboundRefs: combined, expectedInboundIds: tracked.inboundIds, expectedAccount: { id: tracked.id, subId: tracked.subId } }, async () => {
     const owner = await getResellerWithAccess(reseller.id);
     if (!owner?.mirzaEnabled) return { errors: ['اتصال فروش این حساب فعال نیست'], pending: false };
     const access = await validateInboundSelection(owner, combined);

@@ -305,12 +305,6 @@ export async function getClientIpsAcrossPanels(
   return { ok: true, ips: [], msg: "هیچ IP ثبت‌شده‌ای برای این کاربر پیدا نشد" };
 }
 
-async function getSubPathFor(panelId: string): Promise<string> {
-  const panel = await getPanelById(panelId);
-  const p = (panel?.subPath || "sub").replace(/^\/+|\/+$/g, "");
-  return p ? `/${p}` : "";
-}
-
 /** لینک سابسکریپشن یک کاربر — با پشتیبانی از دامنه اختصاصی نماینده (وایت‌لیبل) و پنل مرجع */
 export async function buildSubLink(
   subId: string,
@@ -318,12 +312,20 @@ export async function buildSubLink(
   panelId?: string
 ): Promise<string | null> {
   if (!subId) return null;
+  return buildSubLinkFromPanel(subId, reseller, await getPanelById(panelId || ""));
+}
 
-  const path = await getSubPathFor(panelId || "");
+export function buildSubLinkFromPanel(
+  subId: string,
+  reseller: { allowWhitelabel: boolean; customDomain: string | null; domainVerified: boolean } | null | undefined,
+  refPanel: Pick<PanelConfig, 'subBase' | 'subPath'> | null | undefined,
+): string | null {
+  if (!subId) return null;
+  const subPath = (refPanel?.subPath || "sub").replace(/^\/+|\/+$/g, "");
+  const path = subPath ? `/${subPath}` : "";
 
   // پورت عمومی سابسکریپشن (از subBase پنل مرجع — مثل 2053)
   let subPort = "";
-  const refPanel = await getPanelById(panelId || "");
   if (refPanel?.subBase) {
     try {
       const u = new URL(refPanel.subBase.trim());

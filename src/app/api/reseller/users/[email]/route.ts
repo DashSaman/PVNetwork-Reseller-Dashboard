@@ -309,7 +309,8 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     const updateRes = await updateUserByJournal(
       reseller.id,
       email,
-      { trafficGB, enable: body.enable, snapshotStartedAt, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds },
+      { trafficGB, enable: body.enable, snapshotStartedAt, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds,
+        expectedAccount: { id: tracked.id, subId: tracked.subId }, newSubId: body.subId },
       applyRemote,
       async (tx) => {
         await tx.resellerUser.update({

@@ -840,7 +840,7 @@ export async function cancelUnstartedOperation(resellerId: string, email: string
 export async function updateUserByJournal(
   resellerId: string,
   email: string,
-  desired: { trafficGB: number; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; statusOnly?: { userId: string; subId: string } },
+  desired: { trafficGB: number; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; expectedAccount?: { id: string; subId: string | null }; newSubId?: string; statusOnly?: { userId: string; subId: string } },
   applyRemote: () => Promise<string[] | { errors: string[]; pending: boolean }>,
   commitLocal: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>
 ): Promise<{ ok: true; pending?: boolean; refundedGB: number } | OpFailure> {
@@ -848,6 +848,15 @@ export async function updateUserByJournal(
     const loaded = await loadWithinLock(resellerId, email);
     if ("err" in loaded) return loaded.err;
 
+    if (desired.expectedAccount && (desired.expectedAccount.id !== loaded.tracked.id || desired.expectedAccount.subId !== loaded.tracked.subId)) {
+      return { ok: false, status: 409, msg: 'اشتراک هنگام آماده‌سازی تغییر کرد؛ صفحه را بازخوانی کنید.' };
+    }
+    if (desired.newSubId !== undefined && desired.newSubId !== loaded.tracked.subId) {
+      if (typeof desired.newSubId !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(desired.newSubId) ||
+          await db.resellerUser.findUnique({ where: { subId: desired.newSubId }, select: { id: true } })) {
+        return { ok: false, status: 409, msg: 'شناسهٔ اشتراک جدید نامعتبر یا قبلاً استفاده شده است' };
+      }
+    }
     if (desired.statusOnly && (desired.statusOnly.userId !== loaded.tracked.id || desired.statusOnly.subId !== loaded.tracked.subId || desired.trafficGB !== loaded.tracked.trafficGB)) {
       return { ok: false, status: 409, msg: 'مشخصات دوره هنگام تغییر وضعیت عوض شد. صفحه را بازخوانی کنید.' };
     }
@@ -866,6 +875,7 @@ export async function updateUserByJournal(
     const savedQueue = !!existingRow && isSavedQueuedUpdate({ ...loaded.tracked, resellerId }, existingRow);
     if (existingJournal) {
       if (desired.statusOnly) return { ok: false, status: 409, msg: 'تغییر دیگری در حال تکمیل است. دوباره تلاش کنید.' };
+      if (meta.newSubId !== undefined && meta.newSubId !== (desired.newSubId ?? loaded.tracked.subId)) return { ok: false, status: 409, msg: 'تغییر لینک قبلی باید با همان شناسه تکمیل شود' };
       if ((meta.intent || undefined) !== desired.intent) return { ok: false, status: 409, msg: 'عملیات قبلی این حساب باید از همان مسیر و با همان لوکیشن‌ها ادامه پیدا کند' };
       if (meta.localCommitted && desired.snapshotStartedAt !== undefined && existingRow!.updatedAt.getTime() >= desired.snapshotStartedAt) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
       if (meta.kind === "SUBSCRIPTION_ROTATION") return { ok: false, status: 409, msg: "تغییر لینک اشتراک در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
@@ -878,7 +888,7 @@ export async function updateUserByJournal(
     // C1: نمایندهٔ محدود هرگز کاربر نامحدود نمی‌سازد
     if (desired.snapshotStartedAt !== undefined) {
       const newer = await db.operationJournal.findFirst({ where: {
-        resellerId, email, type: { in: desired.statusOnly ? ['UPDATE', 'REVOKE', 'RESET'] : ['UPDATE', 'REVOKE'] }, status: "SUCCESS", updatedAt: { gte: new Date(desired.snapshotStartedAt) },
+        resellerId, email, type: { in: ['UPDATE', 'REVOKE', 'RESET'] }, status: "SUCCESS", updatedAt: { gte: new Date(desired.snapshotStartedAt) },
       } });
       if (newer) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
     }
@@ -936,12 +946,12 @@ export async function updateUserByJournal(
           resellerId, userId: loaded.tracked.id, email, type: "UPDATE", status: "RUNNING",
           reservedGB: delta,
           targetPanels: JSON.stringify(req.ok ? req.panelIds : []),
-          metadata: JSON.stringify({ newTrafficGB: desired.trafficGB, note: desired.note, intent: desired.intent }),
+          metadata: JSON.stringify({ newTrafficGB: desired.trafficGB, note: desired.note, intent: desired.intent, newSubId: desired.newSubId }),
         },
       });
     } else {
       // همان ژورنال: PARTIAL → RUNNING (ادامهٔ همان عملیات، نه عملیات جدید) — رزرو دلتا حفظ می‌شود
-      await db.operationJournal.update({ where: { id: journal.id }, data: { status: "RUNNING", lastError: null, reservedGB: Math.max(ownReserved, delta), metadata: JSON.stringify({ ...meta, newTrafficGB: desired.trafficGB, localCommitted: false, nativePending: false, intent: desired.intent }) } });
+      await db.operationJournal.update({ where: { id: journal.id }, data: { status: "RUNNING", lastError: null, reservedGB: Math.max(ownReserved, delta), metadata: JSON.stringify({ ...meta, newTrafficGB: desired.trafficGB, localCommitted: false, nativePending: false, intent: desired.intent, newSubId: desired.newSubId }) } });
     }
 
     const remote = await applyRemote();
@@ -976,7 +986,7 @@ export async function updateUserByJournal(
       if (desired.enable !== undefined) await saveManualUserStatus(tx, loaded.tracked.id, desired.enable);
       await tx.operationJournal.update({
         where: { id: jid },
-        data: { status: pending ? "PARTIAL" : "SUCCESS", reservedGB: 0, completedPanels: pending ? "[]" : jTargets, failedPanels: "[]", lastError: pending ? "تغییر در مرجع ثبت شده؛ برخی لوکیشن‌ها در انتظار همگام‌سازی هستند" : null, metadata: JSON.stringify({ ...meta, newTrafficGB: desired.trafficGB, localCommitted: true, nativePending: pending, intent: desired.intent }) },
+        data: { status: pending ? "PARTIAL" : "SUCCESS", reservedGB: 0, completedPanels: pending ? "[]" : jTargets, failedPanels: "[]", lastError: pending ? "تغییر در مرجع ثبت شده؛ برخی لوکیشن‌ها در انتظار همگام‌سازی هستند" : null, metadata: JSON.stringify({ ...meta, newTrafficGB: desired.trafficGB, localCommitted: true, nativePending: pending, intent: desired.intent, newSubId: desired.newSubId }) },
       });
       if (!pending && !quotaBefore.unlimited && reductionGB > 0) {
         await queueAccountingEvents(tx, { id: jid, resellerId, customerId: loaded.tracked.id }, [

@@ -2,8 +2,9 @@ import { expiryFromInput } from "@/lib/customer-model";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
-import { buildSubLink } from "@/lib/panel-manager";
-import { getResellerWithAccess, bytesToGB, getConsumedGB, canonicalUsageByEmail, type InboundRef } from "@/lib/reseller-helpers";
+import { buildSubLinkFromPanel } from "@/lib/panel-manager";
+import { getResellerWithAccess, bytesToGB, getConsumedGB, canonicalUsageByEmail, parseInboundRefs, type InboundRef } from "@/lib/reseller-helpers";
+import { scopeBridgeBundles } from '@/lib/bridge-snapshot';
 import { getQuotaState } from "@/lib/accounting-ops";
 import { createResellerUserCore } from "@/lib/user-create";
 import { sendThresholdAlerts, type ThresholdAlert } from "@/lib/telegram";
@@ -19,19 +20,22 @@ export async function GET() {
   const reseller = await getResellerWithAccess(session.uid);
   if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
 
-  const trackedUsers = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
-  const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
-  const primaryPanelId = primaryPanel?.id || "";
-
-  const { getAllPanelInbounds } = await import("@/lib/panel-manager");
-  const panelResult = await getAllPanelInbounds();
-  if (!panelResult.ok) {
+  const [trackedUsers, panels, catalog] = await Promise.all([
+    db.resellerUser.findMany({ where: { resellerId: reseller.id } }),
+    db.panelConfig.findMany({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }], select: { id: true, subBase: true, subPath: true } }),
+    getSelectableInboundCatalog(),
+  ]);
+  const primaryPanelId = panels[0]?.id || "";
+  const subscriptionPanels = new Map(panels.map(panel => [panel.id, panel]));
+  if (!catalog.panels.length) {
     return NextResponse.json({ error: PUBLIC_SERVICE_ERROR }, { status: 502 });
   }
-  const catalog = await getSelectableInboundCatalog();
   const allowedLocations = new Set(reseller.inbounds.map(i => `${i.panelId || primaryPanelId}::${i.inboundId}`));
 
   const trackedMap = new Map(trackedUsers.map((u) => [u.email, u]));
+  const ownedPanels = scopeBridgeBundles(catalog.panels, new Map(trackedUsers.map(user => [user.email, {
+    subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanelId).map(ref => ref.panelId)),
+  }])));
   type UserRow = {
     email: string;
     name: string | null;
@@ -57,7 +61,7 @@ export async function GET() {
   type StatAgg = { up: number; down: number; total: number; expiryTime: number; enable: boolean };
   const aggByEmail = new Map<string, StatAgg>();
 
-  for (const bundle of panelResult.panels) {
+  for (const bundle of ownedPanels) {
     const statByEmail = new Map<string, StatAgg>();
     for (const inb of bundle.inbounds) {
       for (const stat of inb.clientStats) {
@@ -104,7 +108,7 @@ export async function GET() {
     if (!tracked) continue;
     seen.add(email);
     const subPanelId = tracked.panelId || panelByEmail.get(email) || primaryPanelId;
-    const subLink = await buildSubLink(tracked.subId || "", reseller, subPanelId);
+    const subLink = buildSubLinkFromPanel(tracked.subId || "", reseller, subscriptionPanels.get(subPanelId));
     rows.push({
       email,
       name: tracked.name,
@@ -142,7 +146,7 @@ export async function GET() {
   }
 
   // مصرف کانونی از تک‌منبع (برندهٔ هر پنل، جمع بین پنل‌ها) — ترافیک هرگز جداگانه محاسبه نمی‌شود
-  const usageByEmail = canonicalUsageByEmail(panelResult.panels.map((b) => ({ panelId: b.panelId, inbounds: b.inbounds })));
+  const usageByEmail = canonicalUsageByEmail(ownedPanels);
 
   const allocatedGB = trackedUsers.reduce((s, u) => s + (u.trafficGB || 0), 0);
   const consumedGB = await getConsumedGB(reseller.id);
