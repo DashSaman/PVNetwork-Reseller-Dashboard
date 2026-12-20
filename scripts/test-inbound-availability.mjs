@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inboundAvailable} from '../src/lib/inbound-availability.ts';
+import {inboundAvailable,inboundRuntimeAvailability,matchesLocalInbound} from '../src/lib/inbound-availability.ts';
 
 const now=1793817000000;
 const node={id:1,enable:true,status:'online',xrayState:'running',configDirty:false,lastHeartbeat:now/1000};
@@ -42,3 +42,23 @@ test('a direct native node may name this controller as its parent',()=>{
  assert.equal(inboundAvailable(remote,{...scoped,controllerGuid:undefined},now),false);
  assert.equal(inboundAvailable(remote,{...scoped,nodes:[{...node,parentGuid:'this-controller',transitive:true}]},now),false);
 });
+
+test('Benz on a running node with a fresh dirty config can be considered for verified queued creation only',()=>{
+ const benz={id:147,enable:true,nodeId:6,tag:'in-25445-tcp',port:25445,protocol:'vless'};
+ const dirty={...node,id:6,configDirty:true,parentGuid:'controller'};
+ const observed={...health,controllerGuid:'controller',nodes:[dirty]};
+ assert.equal(inboundRuntimeAvailability(benz,observed,now),'syncing');
+ assert.equal(inboundAvailable(benz,observed,now),false);
+ for(const patch of [{status:'offline'},{enable:false},{xrayState:'stopped'},{lastHeartbeat:now/1000-121},{configDirty:undefined},{parentGuid:'other'},{transitive:true}]){
+  assert.equal(inboundRuntimeAvailability(benz,{...observed,nodes:[{...dirty,...patch}]},now),'unavailable');
+ }
+ assert.equal(inboundRuntimeAvailability(benz,{...observed,nodes:[dirty,dirty]},now),'unavailable');
+ const localBenz={...benz,id:9,nodeId:null};
+ assert.equal(matchesLocalInbound(benz,[localBenz]),true);
+ assert.equal(matchesLocalInbound({...benz,tag:"n6-in-25445-tcp"},[localBenz]),true);
+ for(const patch of [{enable:false},{nodeId:4},{tag:'other'},{port:25446},{protocol:'trojan'}]){
+  assert.equal(matchesLocalInbound(benz,[{...localBenz,...patch}]),false);
+ }
+ assert.equal(matchesLocalInbound(benz,[]),false);
+ assert.equal(matchesLocalInbound(benz,[localBenz,{...localBenz,id:88}]),false);
+})

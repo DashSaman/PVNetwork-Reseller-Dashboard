@@ -14,7 +14,7 @@ export async function getNodePeers(panelId: string): Promise<NodePeer[]> {
   const keys = new Set<string>(), nodeIds = new Set<number>();
   for (const p of peers) {
     const url = new URL(p.baseUrl);
-    if (!p.key || p.key === "master" || keys.has(p.key) || !p.token || url.protocol !== "https:" || url.username || url.password || !Array.isArray(p.masterInboundIds) || !p.masterInboundIds.length || !p.masterInboundIds.every(Number.isSafeInteger)) throw new Error("Invalid node peer");
+    if (!p.key || p.key === "master" || keys.has(p.key) || !p.token || url.protocol !== "https:" || url.username || url.password || !Array.isArray(p.masterInboundIds) || p.nativeNodeId === undefined && !p.masterInboundIds.length || !p.masterInboundIds.every(Number.isSafeInteger)) throw new Error("Invalid node peer");
     if (p.tls) {
       if (p.tls.mode === 'pin') {
         if (!isIP(p.tls.connectHost) || !isIP(url.hostname.replace(/^\[|\]$/g, '')) || !/^[a-fA-F0-9]{64}$/.test(p.tls.spkiSha256)) throw new Error('Invalid pinned node identity');

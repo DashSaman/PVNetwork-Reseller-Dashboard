@@ -23,7 +23,7 @@ export async function GET(req: Request) {
 
   const panelResult = new URL(req.url).searchParams.get('display') === '1'
     ? await getSelectableInboundCatalogForUi()
-    : { ...await getSelectableInboundCatalog(), pending: false };
+    : { ...await getSelectableInboundCatalog(true), pending: false };
   const allowed = new Map(reseller.inbounds.map((i) => [`${i.panelId || primaryPanelId}::${i.inboundId}`, i]));
 
   type Row = {
@@ -36,6 +36,7 @@ export async function GET(req: Request) {
     port: number;
     clientsCount: number;
     unavailable?: boolean;
+    syncing?: boolean;
   };
 
   let inbounds: Row[] = [];
@@ -46,7 +47,7 @@ export async function GET(req: Request) {
     for (const bundle of panelResult.panels) {
       for (const i of bundle.inbounds) {
         const key = `${bundle.panelId}::${i.id}`;
-        if (!allowed.has(key) || !panelResult.available.has(key)) continue;
+        if (!allowed.has(key) || !panelResult.available.has(key) && !panelResult.syncing.has(key)) continue;
         live.push({
           inboundId: i.id,
           panelId: bundle.panelId,
@@ -56,6 +57,7 @@ export async function GET(req: Request) {
           protocol: i.protocol,
           port: i.port,
           clientsCount: i.clients.length,
+          syncing: panelResult.syncing.has(key),
         });
       }
     }

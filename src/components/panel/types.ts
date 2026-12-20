@@ -13,6 +13,7 @@ export type InboundInfo = {
   port: number;
   clientsCount?: number;
   unavailable?: boolean;
+  syncing?: boolean;
 };
 
 export type InboundRefForm = { panelId: string; inboundId: number };

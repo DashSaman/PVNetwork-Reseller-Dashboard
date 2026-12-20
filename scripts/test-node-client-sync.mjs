@@ -272,3 +272,19 @@ test('deleting a renewed user retains only current usage in the deletion checkpo
   const r=await deleteClient(auth,'user',progress);
   assert.equal(r.ok,true,r.msg);assert.equal(recorded,master.used);assert.equal(master.client,null);assert.equal(node.client,null);
 }));
+
+test('new native membership follows live node ID even before the static list is updated',()=>fixture(async({master,node,auth,calls})=>{
+  auth.nodePeers[0].nativeNodeId=6;master.ids=[147];master.catalogIds=[147];master.catalogNodeId=6;
+  node.fail=true; // linked native fan-out handles this peer
+  const r=await updateClient(auth,'user','vless',desired({enable:false}));
+  assert.equal(r.ok,true,r.msg);assert.equal(master.client.enable,false);
+  assert.ok(!calls.some(call=>call.startsWith('node:')));
+}));
+test('a removed native membership is detected even if an old static mapping still lists it',()=>fixture(async({master,node,auth,calls})=>{
+  auth.nodePeers[0].nativeNodeId=6;auth.nodePeers[0].masterInboundIds=[142];
+  master.ids=[142];master.catalogIds=[142];master.catalogNodeId=null;
+  node.client.enable=true;node.ids=[];node.catalogIds=[142];
+  const r=await updateClient(auth,'user','vless',desired({enable:false}));
+  assert.equal(r.ok,true,r.msg);assert.equal(master.client.enable,false);assert.equal(node.client.enable,false);
+  assert.ok(calls.some(call=>call.startsWith('node:POST')));
+}));

@@ -1639,6 +1639,7 @@ function UsersTab({
                             >
                               <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
                               <div className="text-xs text-muted-foreground" dir="ltr">{i.protocol} : {i.port}</div>
+                              {i.syncing && <div className="text-xs text-amber-500">در حال همگام‌سازی</div>}
                             </button>
                           );
                         })}
@@ -1861,7 +1862,7 @@ function UsersTab({
                             <button
                               key={`${g.panelId}-${i.inboundId}`}
                               type="button"
-                              disabled={i.unavailable}
+                              disabled={i.unavailable || i.syncing && !selected}
                               onClick={() => {
                                 const k = refKey({ panelId: g.panelId, inboundId: i.inboundId });
                                 if (!permissions.multiLocation) {
@@ -1883,6 +1884,7 @@ function UsersTab({
                             >
                               <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
                               <div className="text-xs text-muted-foreground" dir="ltr">{i.protocol} : {i.port}</div>
+                              {i.syncing && <div className="text-xs text-amber-500">در حال همگام‌سازی</div>}
                             </button>
                           );
                         })}

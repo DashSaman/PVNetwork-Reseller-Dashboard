@@ -190,7 +190,7 @@ async function allowedRefsResolved(reseller: ResellerWithInbounds): Promise<Set<
 }
 
 async function bridgeInboundList(reseller: ResellerWithInbounds) {
-  const panelResult = await getSelectableInboundCatalog();
+  const panelResult = await getSelectableInboundCatalog(true);
 
   const allowed = await allowedRefsResolved(reseller);
   if (!panelResult.panels.length || panelResult.failedPanelIds.some(id => [...allowed].some(ref => ref.startsWith(id + '::')))) {
@@ -210,9 +210,11 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
   const obj: unknown[] = [];
   for (const bundle of scopeBridgeBundles(panelResult.panels, identities)) {
     for (const inb of bundle.inbounds) {
-      if (grantCounts.get(inb.id) !== 1 || !allowed.has(refKey({ panelId: bundle.panelId, inboundId: inb.id })) || !panelResult.available.has(refKey({ panelId: bundle.panelId, inboundId: inb.id }))) continue;
+      const key = refKey({ panelId: bundle.panelId, inboundId: inb.id });
+      if (grantCounts.get(inb.id) !== 1 || !allowed.has(key) || !panelResult.available.has(key) && !panelResult.syncing.has(key)) continue;
       obj.push({
         id: inb.id,
+        nodePending: panelResult.syncing.has(key),
         port: inb.port,
         protocol: inb.protocol,
         tag: inb.remark || inb.tag,

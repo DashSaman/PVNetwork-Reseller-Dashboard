@@ -73,9 +73,40 @@ export async function verifyClientCreationRecord(auth: PanelAuth, email: string,
   try { const current = await detail(request, auth, email); return current && creationFieldsMatch(current.client, expected) && inboundIds.every(id => current.inboundIds.includes(id)) ? { ok: true } : failure("ثبت کامل حساب با مشخصات اصلی تأیید نشد"); }
   catch { return failure("خواندن حساب ساخته‌شده ممکن نشد"); }
 }
-function peersFor(auth: PanelAuth, master: ClientDetail): NodePeer[] {
-  // A linked node is already handled by 3x-ui. Only repair unlinked copies.
-  return (auth.nodePeers || []).filter(p => !p.masterInboundIds.some(id => master.inboundIds.includes(id)));
+type InboundHost = { id: number; nodeId?: number | null };
+
+/** Read the current controller mapping, including newly added or moved
+ * inbounds. For older panels the full catalog is the fallback. */
+async function liveHostingNodes(auth: PanelAuth, ids: number[], request: NativeRequest): Promise<Map<number, number | null> | null> {
+  const targets = [...new Set(ids)];
+  if (!targets.length) return new Map();
+  for (const endpoint of ['/panel/api/inbounds/options', '/panel/api/inbounds/list']) {
+    const catalog = await request<InboundHost[]>(auth, endpoint);
+    if (!catalog.ok || !Array.isArray(catalog.data)) continue;
+    const hosts = new Map<number, number | null>();
+    for (const id of targets) {
+      const matches = catalog.data.filter(inbound => inbound.id === id);
+      if (matches.length !== 1) break;
+      const node = matches[0].nodeId ?? null;
+      if (node !== null && (!Number.isSafeInteger(node) || node <= 0)) break;
+      hosts.set(id, node);
+    }
+    if (hosts.size === targets.length) return hosts;
+  }
+  return null;
+}
+
+async function peersFor(auth: PanelAuth, master: ClientDetail, request: NativeRequest): Promise<NodePeer[]> {
+  const peers = auth.nodePeers || [];
+  const hosts = peers.some(peer => peer.nativeNodeId !== undefined)
+    ? await liveHostingNodes(auth, master.inboundIds, request) : new Map<number, number | null>();
+  if (!hosts) throw Error('Current native inbound hosting could not be verified');
+  // Native fan-out handles the live linked nodes. Legacy peer records without
+  // a native node identity retain their explicitly provisioned mapping.
+  const linked = new Set(hosts.values());
+  return peers.filter(peer => peer.nativeNodeId !== undefined
+    ? !linked.has(peer.nativeNodeId)
+    : !peer.masterInboundIds.some(id => master.inboundIds.includes(id)));
 }
 function assertSame(a: RecordData, b: RecordData): void {
   if (!identity(a) || identity(a) !== identity(b)) throw new Error("شناسهٔ حساب روی نود متفاوت است؛ نیاز به بررسی مدیر دارد");
@@ -126,7 +157,7 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
         const row = rows[0], node = row.nodeId;
         if (node == null) continue;
         if (!Number.isSafeInteger(node) || (node as number) <= 0) throw Error('Invalid revoked node identity');
-        const peers = (auth.nodePeers || []).filter(p => p.nativeNodeId === node || p.masterInboundIds.includes(id));
+        const peers = (auth.nodePeers || []).filter(p => p.nativeNodeId === node || p.nativeNodeId === undefined && p.masterInboundIds.includes(id));
         if (!peers.some(p => p.nativeNodeId === node)) throw Error('Revoked native node is not provisioned');
         for (const peer of peers) {
           let native = await request<Binding[]>(peer, '/panel/api/inbounds/options');
@@ -214,7 +245,7 @@ export async function verifiedClientUsage(auth: PanelAuth, email: string, reques
     if (expectedTotalBytes !== undefined && master.client.totalGB !== expectedTotalBytes) return { ok: false, msg: "سهمیهٔ نهایی حساب مرجع تأیید نشد" };
     let used = await readUsage(request, auth, email, master);
     let localCounter: Promise<number | null> | undefined;
-    for (const peer of peersFor(auth, master)) {
+    for (const peer of await peersFor(auth, master, request)) {
       const current = await detail(request, peer, email);
       if (!current) continue;
       assertSame(master.client, current.client);
@@ -278,7 +309,7 @@ export async function syncNodeClientUpdate(auth: PanelAuth, email: string, clien
     // node-specific settings when the master value has not actually changed.
     for (const k of ["subId", "password", "flow", "limitIp", "tgId", "reset"] as const) if (client[k] !== undefined && client[k] !== master.client[k]) patch[k] = client[k];
     const targets: { peer: NodePeer; current: ClientDetail; targetPatch: RecordData }[] = [];
-    for (const peer of peersFor(auth, master)) {
+    for (const peer of await peersFor(auth, master, request)) {
       const current = await detail(request, peer, email);
       if (!current) continue; // Never invent a location or import an old account.
       assertSame(master.client, current.client);
@@ -319,13 +350,8 @@ type ResetInbound = { id: number; nodeId?: number | null; settings?: string | { 
 async function localRenewalCounter(auth: PanelAuth, email: string, expectedSubId: string, expectedIdentity: string, request: NativeRequest) {
   const master = await detail(request, auth, email);
   if (!master?.inboundIds.length || master.client.subId !== expectedSubId || identity(master.client) !== expectedIdentity) return null;
-  const catalog = await request<ResetInbound[]>(auth, '/panel/api/inbounds/list');
-  if (!catalog.ok || !Array.isArray(catalog.data)) return null;
-  const inbounds = catalog.data;
-  if (!master.inboundIds.every(id => {
-    const matches = inbounds.filter(inbound => inbound.id === id);
-    return matches.length === 1 && matches[0].nodeId == null;
-  })) return null;
+  const hosts = await liveHostingNodes(auth, master.inboundIds, request);
+  if (!hosts || [...hosts.values()].some(node => node !== null)) return null;
   const bytes = await readUsage(request, auth, email, master);
   return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
 }
@@ -357,7 +383,7 @@ async function renewalResetScope(target: PanelAuth, current: ClientDetail, reque
     locations.push([id, nodeId]);
     if (nodeId === null) continue;
     if (!Number.isSafeInteger(nodeId) || nodeId <= 0) return null;
-    const bound = (target.nodePeers || []).filter(peer => peer.nativeNodeId === nodeId && peer.masterInboundIds.includes(id));
+    const bound = (target.nodePeers || []).filter(peer => peer.nativeNodeId === nodeId);
     if (bound.length !== 1 || peers.has(nodeId) && peers.get(nodeId) !== bound[0]) return null;
     peers.set(nodeId, bound[0]);
   }
@@ -393,7 +419,7 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
       if (master && progress?.expectedSubId && master.client.subId !== progress.expectedSubId) return failure("هویت حساب مرجع با اشتراک ثبت‌شده مطابقت ندارد");
       if (!master && (op !== "delete" || !progress?.expectedSubId)) return failure("هویت حساب مرجع برای عملیات قابل تأیید نیست");
       const steps: Step[] = [];
-      for (const peer of op === 'delete' ? auth.nodePeers || [] : master ? peersFor(auth, master) : auth.nodePeers || []) {
+      for (const peer of op === 'delete' ? auth.nodePeers || [] : master ? await peersFor(auth, master, request) : auth.nodePeers || []) {
         const current = await detail(request, peer, email);
         if (!current) continue;
         if (master) { assertSame(master.client, current.client);if ((op === 'delete' || progress?.expectedSubId) && current.client.subId !== master.client.subId) return failure('شناسهٔ اشتراک نود متفاوت است'); }
@@ -415,13 +441,10 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
       for (const copy of copies) if (copy.current && (!expected || identity(copy.current.client) !== expected || progress?.expectedSubId && copy.current.client.subId !== progress.expectedSubId)) return failure('هویت نسخهٔ نود با درخواست حذف مطابقت ندارد');
       const master = copies.find(c => c.key === 'master')?.current;
       if (master && auth.nodePeers?.some(p => p.nativeNodeId !== undefined)) {
-        const catalog = await request<{ id: number; nodeId?: number | null }[]>(auth, '/panel/api/inbounds/list');
-        if (!catalog.ok || !Array.isArray(catalog.data) || !master.inboundIds.every(id => {
-          const found = catalog.data!.filter(i => i.id === id);
-          // Native omitempty serialization leaves nodeId absent for local
-          // inbounds. A present invalid/unknown remote ID must still fail closed.
-          return found.length === 1 && (found[0].nodeId === undefined || found[0].nodeId === null || Number.isSafeInteger(found[0].nodeId) && found[0].nodeId! > 0 && auth.nodePeers!.some(p => p.nativeNodeId === found[0].nodeId));
-        })) return failure('اتصال مستقیم همهٔ نودهای حساب برای تأیید حذف پیکربندی نشده است');
+        const hosts = await liveHostingNodes(auth, master.inboundIds, request);
+        if (!hosts || [...hosts.values()].some(node => node !== null && !auth.nodePeers!.some(peer => peer.nativeNodeId === node))) {
+          return failure('اتصال مستقیم همهٔ نودهای حساب برای تأیید حذف پیکربندی نشده است');
+        }
       }
       // Extend only the same explicitly requested deletion after proving every
       // identity. A DONE copy may have been recreated by delayed native fan-out.

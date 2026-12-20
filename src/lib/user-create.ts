@@ -142,14 +142,14 @@ async function resumeCreateFromJournal(
       if (existing.ok) {
         remoteComplete++;pending ||= !await arePanelNodesSynchronized(conn.conn, true, inboundIds);continue;
       }
-      const selectable = await validateAvailableInboundSelection(meta.refs, panelResult);
+      const selectable = await validateAvailableInboundSelection(meta.refs, panelResult, true);
       if (!selectable.ok) return { ok: false, status: selectable.status, error: selectable.msg };
       await ensureReservation();
     }
     // A saved account may have started first-use validity or become exhausted.
     // Confirm current immutable identity/allocation; never recreate or re-enable it.
     let r = saved ? await readClientCreation(conn.conn, inboundIds, expected) : await resumeClientCreation(conn.conn as TypePanelAuth, inboundIds, protocol, expected);
-    if (saved && r.ok && !await arePanelNodesSynchronized(conn.conn, true, inboundIds)) r = { ok: false, pending: true };
+    if (r.ok && !await arePanelNodesSynchronized(conn.conn, true, inboundIds)) r = { ok: false, pending: true };
     if (r.ok || r.pending) { remoteComplete++; pending ||= r.pending === true; }
   }
   if (remoteComplete < byPanel.size) {
@@ -390,7 +390,7 @@ async function createResellerUserCoreInner(
   }
 
   // ---- شناسه‌ها (قبل از هر اثر ماندگار/ریموت — همهٔ validation سبک اینجا تمام می‌شود) ----
-  const selectable = await validateAvailableInboundSelection(refs, panelResult);
+  const selectable = await validateAvailableInboundSelection(refs, panelResult, true);
   if (!selectable.ok) return { ok: false, status: selectable.status, error: selectable.msg };
   // پل 3x-ui (ربات میرزا): ایمیل دقیق و subId دلخواه ربات؛ در داشبورد: پسوند تصادفی
   let email: string;
@@ -537,6 +537,9 @@ async function createResellerUserCoreInner(
       return { ok: false, error: `ساخت کاربر ناموفق بود: ${r.msg}`, status: 502 };
     }
     createdPanels.push(panelId);
+    if (inboundIds.some(id => selectable.syncing.has(refKey({ panelId, inboundId: id })))) {
+      pending ||= !await arePanelNodesSynchronized(conn.conn, true, inboundIds);
+    }
   }
 
   // ---- finalize اتمیک: ثبت محلی + بستن ژورنال + آزادسازی رزرو در «یک» تراکنش ----
