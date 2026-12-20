@@ -12,27 +12,44 @@ const UNAVAILABLE = 'بعضی لوکیشن‌های انتخابی حذف، غی
 /** Operator quarantine is a selection restriction independent of ownership.
  * Keep grants and actual memberships intact for accounting and recovery. */
 export const INBOUND_SELECTION_QUARANTINE_KEY = 'inboundSelectionQuarantine';
-type QuarantinedNode = { panelId: string; nodeId: number };
+type QuarantinedNode = { panelId: string; nodeId: number; allowedInboundIds?: number[] };
+type SelectionQuarantine = ReadonlyMap<string, ReadonlySet<number>>;
 
-async function readSelectionQuarantine(): Promise<ReadonlySet<string>> {
+async function readSelectionQuarantine(): Promise<SelectionQuarantine> {
   const setting = await db.setting.findUnique({ where: { key: INBOUND_SELECTION_QUARANTINE_KEY } });
-  if (!setting) return new Set();
+  if (!setting) return new Map();
   const nodes: unknown = JSON.parse(setting.value);
   if (!Array.isArray(nodes) || nodes.some(node => !node || typeof node.panelId !== 'string' || !node.panelId ||
-      !Number.isSafeInteger(node.nodeId) || node.nodeId <= 0)) throw new Error('Invalid inbound selection quarantine');
-  return new Set((nodes as QuarantinedNode[]).map(node => key(node.panelId, node.nodeId)).sort());
+      !Number.isSafeInteger(node.nodeId) || node.nodeId <= 0 ||
+      node.allowedInboundIds !== undefined && (!Array.isArray(node.allowedInboundIds) ||
+        node.allowedInboundIds.some((id: unknown) => !Number.isSafeInteger(id) || Number(id) <= 0)))) {
+    throw new Error('Invalid inbound selection quarantine');
+  }
+  const entries = (nodes as QuarantinedNode[]).map(node => [
+    key(node.panelId, node.nodeId),
+    new Set((node.allowedInboundIds || []).sort((a, b) => a - b)),
+  ] as const).sort(([a], [b]) => a.localeCompare(b));
+  if (new Set(entries.map(([scope]) => scope)).size !== entries.length) throw new Error('Duplicate inbound selection quarantine');
+  return new Map(entries);
 }
 
-function isQuarantined(panelId: string, inbound: Pick<PanelInbound, 'nodeId'>, quarantine: ReadonlySet<string>): boolean {
-  return typeof inbound.nodeId === 'number' && quarantine.has(key(panelId, inbound.nodeId));
+function quarantineCacheKey(quarantine: SelectionQuarantine) {
+  return [...quarantine].map(([scope, ids]) => [scope, [...ids]]);
 }
 
+function nodeRestriction(panelId: string, inbound: Pick<PanelInbound, 'nodeId'>, quarantine: SelectionQuarantine): ReadonlySet<number> | undefined {
+  return typeof inbound.nodeId === 'number' ? quarantine.get(key(panelId, inbound.nodeId)) : undefined;
+}
 
-/** Only independently provisioned, reachable node-local listeners can accept a
- * creation while the controller is synchronizing. A stale/ambiguous peer is
- * never enough to expose a location. This is read-only. */
-async function verifiedSyncingInbounds(auth: PanelAuth, inbounds: PanelInbound[], health: InboundRuntimeHealth, signal?: AbortSignal): Promise<number[]> {
-  const candidates = inbounds.filter(inbound => inboundRuntimeAvailability(inbound, health) === 'syncing');
+function isQuarantined(panelId: string, inbound: Pick<PanelInbound, 'nodeId' | 'id'>, quarantine: SelectionQuarantine): boolean {
+  const rule = nodeRestriction(panelId, inbound, quarantine);
+  return rule !== undefined && !rule.has(inbound.id);
+}
+
+/** Read-only verification of the independently provisioned node-local listener.
+ * Quarantine exceptions require a ready controller AND this direct proof. */
+async function verifiedPeerInbounds(auth: PanelAuth, inbounds: PanelInbound[], health: InboundRuntimeHealth, readiness: 'ready' | 'syncing', signal?: AbortSignal): Promise<number[]> {
+  const candidates = inbounds.filter(inbound => inboundRuntimeAvailability(inbound, health) === readiness);
   const results = await Promise.all((auth.nodePeers || []).map(async peer => {
     const targets = candidates.filter(inbound => inbound.nodeId === peer.nativeNodeId &&
       auth.nodePeers!.filter(candidate => candidate.nativeNodeId === peer.nativeNodeId).length === 1);
@@ -40,14 +57,14 @@ async function verifiedSyncingInbounds(auth: PanelAuth, inbounds: PanelInbound[]
     const direct = await getInboundOptions(peer, signal);
     const runtime = direct.ok ? await getInboundRuntimeHealth(peer, signal) : undefined;
     if (!direct.ok || !direct.data || runtime?.localRunning !== true) return [];
-    return targets.filter(inbound => inboundRuntimeAvailability(inbound, health) === 'syncing' &&
+    return targets.filter(inbound => inboundRuntimeAvailability(inbound, health) === readiness &&
       matchesLocalInbound(inbound, direct.data!)).map(inbound => inbound.id);
   }));
   return results.flat();
 }
 
 /** Direct, bounded reads. No DB fallback and no last-known-good availability. */
-async function readCatalog(quarantine: ReadonlySet<string>, lightweight = false, signal?: AbortSignal, includeSyncing = false): Promise<Catalog> {
+async function readCatalog(quarantine: SelectionQuarantine, lightweight = false, signal?: AbortSignal, includeSyncing = false): Promise<Catalog> {
   const configs = (await getAllPanels()).filter(p => p.active);
   const results = await Promise.all(configs.map(async p => {
     const connection = await getPanelConnection(p.id);
@@ -64,21 +81,27 @@ async function readCatalog(quarantine: ReadonlySet<string>, lightweight = false,
     if (r.failed) { failedPanelIds.push(r.panelId);continue; }
     panels.push({ panelId: r.panelId, panelName: r.panelName, inbounds: lightweight
       ? r.inbounds.map(inbound => ({ ...inbound, clients: [], clientStats: [], stream: null })) : r.inbounds });
-    for (const inbound of r.inbounds) if (!isQuarantined(r.panelId, inbound, quarantine) && inboundAvailable(inbound, r.health)) available.add(key(r.panelId, inbound.id));
+    for (const inbound of r.inbounds) if (!nodeRestriction(r.panelId, inbound, quarantine) && inboundAvailable(inbound, r.health)) available.add(key(r.panelId, inbound.id));
   }
-  if (includeSyncing) {
-    await Promise.all(observed.map(async r => {
-      if (r.failed) return;
-      for (const id of await verifiedSyncingInbounds(r.auth, r.inbounds.filter(i => !isQuarantined(r.panelId, i, quarantine)), r.health, signal)) syncing.add(key(r.panelId, id));
-    }));
-  }
+  await Promise.all(observed.map(async r => {
+    if (r.failed) return;
+    const exceptions = r.inbounds.filter(i => nodeRestriction(r.panelId, i, quarantine)?.has(i.id));
+    const [readyIds, syncingIds] = await Promise.all([
+      verifiedPeerInbounds(r.auth, exceptions, r.health, 'ready', signal),
+      includeSyncing
+        ? verifiedPeerInbounds(r.auth, r.inbounds.filter(i => !nodeRestriction(r.panelId, i, quarantine)), r.health, 'syncing', signal)
+        : Promise.resolve([]),
+    ]);
+    for (const id of readyIds) available.add(key(r.panelId, id));
+    for (const id of syncingIds) syncing.add(key(r.panelId, id));
+  }));
   return { panels, available, syncing, failedPanelIds, observedAt: Date.now() };
 }
 
 const flights: Map<string, Promise<Catalog>> = ((globalThis as { __pvnetInboundCatalogFlights?: Map<string, Promise<Catalog>> }).__pvnetInboundCatalogFlights ??= new Map());
 export async function getSelectableInboundCatalog(includeSyncing = false): Promise<Catalog> {
   const quarantine = await readSelectionQuarantine();
-  const flightKey = JSON.stringify([includeSyncing, [...quarantine]]);
+  const flightKey = JSON.stringify([includeSyncing, quarantineCacheKey(quarantine)]);
   const running = flights.get(flightKey);
   if (running) return running;
   const promise = readCatalog(quarantine, false, undefined, includeSyncing);
@@ -92,7 +115,7 @@ const uiCatalog = createDisplayCache<Catalog>();
 export async function getSelectableInboundCatalogForUi(): Promise<Catalog & { pending: boolean }> {
   const [allConfigs, quarantine] = await Promise.all([getAllPanels(), readSelectionQuarantine()]);
   const configs = allConfigs.filter(p => p.active);
-  const cacheKey = JSON.stringify([configs.map(p => [p.id, p.updatedAt.getTime()]), [...quarantine]]);
+  const cacheKey = JSON.stringify([configs.map(p => [p.id, p.updatedAt.getTime()]), quarantineCacheKey(quarantine)]);
   for (const [k, entry] of uiCatalog.entries) if (k !== cacheKey) {
     entry.controller?.abort();
     uiCatalog.entries.delete(k);
@@ -120,8 +143,15 @@ export async function validateSelectableInboundSelection(refs: InboundRef[], sna
     const connection = await getPanelConnection(panelId);if (!connection.ok) return;
     const health = await getInboundRuntimeHealth(connection.conn);
     const selected = bundle.inbounds.filter(inbound => refs.some(ref => ref.panelId === panelId && ref.inboundId === inbound.id));
-    for (const inbound of selected) if (inboundAvailable(inbound, health)) available.add(key(panelId, inbound.id));
-    for (const id of await verifiedSyncingInbounds(connection.conn, selected, health)) syncing.add(key(panelId, id));
+    const unrestricted = selected.filter(i => !nodeRestriction(panelId, i, quarantine));
+    const exceptions = selected.filter(i => nodeRestriction(panelId, i, quarantine)?.has(i.id));
+    for (const inbound of unrestricted) if (inboundAvailable(inbound, health)) available.add(key(panelId, inbound.id));
+    const [readyIds, syncingIds] = await Promise.all([
+      verifiedPeerInbounds(connection.conn, exceptions, health, 'ready'),
+      verifiedPeerInbounds(connection.conn, unrestricted, health, 'syncing'),
+    ]);
+    for (const id of readyIds) available.add(key(panelId, id));
+    for (const id of syncingIds) syncing.add(key(panelId, id));
   }));
   return refs.every(r => available.has(key(r.panelId, r.inboundId)) || syncing.has(key(r.panelId, r.inboundId)))
     ? { ok: true, syncing } : { ok: false, status: 409, msg: UNAVAILABLE };

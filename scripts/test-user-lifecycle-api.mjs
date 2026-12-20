@@ -69,6 +69,9 @@ try{
   const afterGrants=await db.resellerInbound.count({where:{resellerId:rep.id}});
   const quota=await api(rep,'/api/reseller/bootstrap');
   check('existing membership, allocation, and grants remain intact',()=>{assert.deepEqual(JSON.parse(stored.inboundIds),savedRefs);assert.deepEqual([...existing.ids],[1,3]);assert.equal(existing.used,2*GB);assert.equal(stored.trafficGB,10);assert.equal(afterGrants,grants);assert.equal(quota.data.permissions.remainingGB,10)});
+  await db.setting.update({where:{key},data:{value:JSON.stringify([{panelId:panel.id,nodeId:1,allowedInboundIds:[3]}])}});
+  const unverifiedException=await api(rep,'/api/reseller/inbounds');
+  check('an emergency exception without an independently authenticated peer stays hidden',()=>assert.deepEqual(unverifiedException.data.inbounds.map(i=>i.inboundId),[1,2]));
   await db.setting.delete({where:{key}});
   const restored=await api(rep,'/api/reseller/inbounds');
   check('clearing quarantine restores the same healthy grant',()=>assert.deepEqual(restored.data.inbounds.map(i=>i.inboundId),[1,2,3]));
