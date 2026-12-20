@@ -63,6 +63,24 @@ async function verifiedPeerInbounds(auth: PanelAuth, inbounds: PanelInbound[], h
   return results.flat();
 }
 
+/** A ready exception may enter a short sync window between opening the
+ * selector and submitting the form. Recheck only live syncing targets; do not
+ * relax readiness or retry offline, disabled or unknown targets. */
+async function verifyEmergencySelection(auth: PanelAuth, inbounds: PanelInbound[], initialHealth: InboundRuntimeHealth): Promise<number[]> {
+  if (!inbounds.length) return [];
+  let health = initialHealth;
+  const deadline = Date.now() + 12000;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const states = inbounds.map(inbound => inboundRuntimeAvailability(inbound, health));
+    if (states.includes('unavailable')) return [];
+    if (states.every(state => state === 'ready')) return verifiedPeerInbounds(auth, inbounds, health, 'ready');
+    if (attempt === 5 || deadline - Date.now() < 1500) break;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    health = await getInboundRuntimeHealth(auth, AbortSignal.timeout(Math.max(1, deadline - Date.now())));
+  }
+  return [];
+}
+
 /** Direct, bounded reads. No DB fallback and no last-known-good availability. */
 async function readCatalog(quarantine: SelectionQuarantine, lightweight = false, signal?: AbortSignal, includeSyncing = false): Promise<Catalog> {
   const configs = (await getAllPanels()).filter(p => p.active);
@@ -147,7 +165,7 @@ export async function validateSelectableInboundSelection(refs: InboundRef[], sna
     const exceptions = selected.filter(i => nodeRestriction(panelId, i, quarantine)?.has(i.id));
     for (const inbound of unrestricted) if (inboundAvailable(inbound, health)) available.add(key(panelId, inbound.id));
     const [readyIds, syncingIds] = await Promise.all([
-      verifiedPeerInbounds(connection.conn, exceptions, health, 'ready'),
+      verifyEmergencySelection(connection.conn, exceptions, health),
       verifiedPeerInbounds(connection.conn, unrestricted, health, 'syncing'),
     ]);
     for (const id of readyIds) available.add(key(panelId, id));
