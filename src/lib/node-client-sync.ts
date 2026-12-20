@@ -23,6 +23,7 @@ export type NodeMutationProgress = {
   save(state: NodeMutationState): Promise<void>;
   expectedSubId?: string;
   keepDisabled?: boolean;
+  previousResetState?: NodeMutationState;
   preserveExplicitDisable?: boolean;
   checkpointUsage?(bytes: number): Promise<void>;
 };
@@ -199,6 +200,12 @@ export async function revokeClientMemberships(auth: PanelAuth, email: string, su
 
 export type UsageVerification = { resetState?: NodeMutationState; renewalSubId?: string };
 
+function retainedCounter(state: NodeMutationState | undefined, email: string, key: string, current: ClientDetail): number | undefined {
+  if (state?.version !== 1 || state.email !== email || state.op !== 'reset') return undefined;
+  const retained = state.steps.find(step => step.key === key && step.identity === identity(current.client) && step.status === 'DONE')?.retainedDetachedUsage;
+  return typeof retained === 'number' && Number.isSafeInteger(retained) && retained >= 0 ? retained : undefined;
+}
+
 export async function verifiedClientUsage(auth: PanelAuth, email: string, request: NativeRequest, expectedTotalBytes?: number, verification?: UsageVerification): Promise<PanelApiResult<number>> {
   const { resetState, renewalSubId } = verification ?? {};
   try {
@@ -212,6 +219,14 @@ export async function verifiedClientUsage(auth: PanelAuth, email: string, reques
       if (!current) continue;
       assertSame(master.client, current.client);
       const bytes = await readUsage(request, peer, email, current);
+      const retained = retainedCounter(resetState, email, peer.key, current);
+      if (retained !== undefined && Number.isSafeInteger(bytes) && bytes <= retained &&
+          (!resetState?.steps.some(step => step.key === "master") || resetState.steps.some(step => step.key === "master" && step.identity === identity(master.client) && step.status === "DONE")) &&
+          !current.inboundIds.length && typeof master.client.subId === 'string' && master.client.subId && current.client.subId === master.client.subId &&
+          (!renewalSubId || master.client.subId === renewalSubId)) {
+        localCounter ??= localRenewalCounter(auth, email, master.client.subId, identity(master.client), request);
+        if (await localCounter !== null && await hasNoLegacyMembership(peer, email, request)) continue;
+      }
       if (expectedTotalBytes !== undefined && current.client.totalGB !== expectedTotalBytes) {
         // Only a proven detached copy may carry an older package. Its counter
         // must already be covered by the authoritative local period.
@@ -224,16 +239,6 @@ export async function verifiedClientUsage(auth: PanelAuth, email: string, reques
             !await hasNoLegacyMembership(peer, email, request)) return { ok: false, msg: "سهمیهٔ نهایی نود تأیید نشد" };
         used = Math.max(used, authoritative);
         continue;
-      }
-      const retained = resetState?.version === 1 && resetState.email === email && resetState.op === 'reset'
-        ? resetState.steps.find(step => step.key === peer.key && step.identity === identity(current.client) && step.status === 'DONE')?.retainedDetachedUsage
-        : undefined;
-      // These counters were retained from the old period. Recheck that the copy
-      // still has no membership and its counter did not grow before excluding it.
-      if (retained !== undefined && Number.isSafeInteger(retained) && Number.isSafeInteger(bytes) && bytes <= retained &&
-          !current.inboundIds.length && typeof master.client.subId === 'string' && master.client.subId && current.client.subId === master.client.subId) {
-        localCounter ??= localRenewalCounter(auth, email, master.client.subId, identity(master.client), request);
-        if (await localCounter !== null && await hasNoLegacyMembership(peer, email, request)) continue;
       }
       used = Math.max(used, bytes);
     }
@@ -272,23 +277,30 @@ export async function syncNodeClientUpdate(auth: PanelAuth, email: string, clien
     // Propagate intentional settings/subscription changes, but preserve existing
     // node-specific settings when the master value has not actually changed.
     for (const k of ["subId", "password", "flow", "limitIp", "tgId", "reset"] as const) if (client[k] !== undefined && client[k] !== master.client[k]) patch[k] = client[k];
-    const targets: { peer: NodePeer; current: ClientDetail }[] = [];
+    const targets: { peer: NodePeer; current: ClientDetail; targetPatch: RecordData }[] = [];
     for (const peer of peersFor(auth, master)) {
       const current = await detail(request, peer, email);
       if (!current) continue; // Never invent a location or import an old account.
       assertSame(master.client, current.client);
-      targets.push({ peer, current });
+      let targetPatch = patch;
+      if (patch.enable === true && !current.inboundIds.length) {
+        if (current.client.subId !== master.client.subId && current.client.subId !== client.subId ||
+            !await hasNoLegacyMembership(peer, email, request)) return failure("عضویت نسخهٔ جداشده روی نود تأیید نشد");
+        // An unbound copy retains accounting data but has no service to activate.
+        targetPatch = { ...patch, enable: false };
+      }
+      targets.push({ peer, current, targetPatch });
     }
     // All reads/identity checks precede the first write. Fix the stale local
     // quota before enabling the master, so the node quota job cannot undo it.
-    for (const { peer, current } of targets) {
-      if (Object.entries(patch).every(([k, v]) => current.client[k] === v)) continue;
-      const r = await request(peer, `/panel/api/clients/update/${encodeURIComponent(email)}`, { method: "POST", json: nodePayload(current.client, patch) });
+    for (const { peer, current, targetPatch } of targets) {
+      if (Object.entries(targetPatch).every(([k, v]) => current.client[k] === v)) continue;
+      const r = await request(peer, `/panel/api/clients/update/${encodeURIComponent(email)}`, { method: "POST", json: nodePayload(current.client, targetPatch) });
       if (!r.ok) return failure("ذخیرهٔ تغییرات روی نود موفق نبود");
       const after = await detail(request, peer, email);
       if (!after) return failure("تأیید تغییرات روی نود ممکن نشد");
       assertSame(current.client, after.client);
-      if (!Object.entries(patch).every(([k, v]) => after.client[k] === v)) return failure("نود تغییرات را تأیید نکرد");
+      if (!Object.entries(targetPatch).every(([k, v]) => after.client[k] === v)) return failure("نود تغییرات را تأیید نکرد");
     }
     return { ok: true };
   } catch { return failure("خواندن نود یا تطبیق هویت حساب موفق نبود"); }
@@ -440,7 +452,7 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
           const done = await detail(request, target, email);
           if (!done || identity(done.client) !== step.identity || progress.expectedSubId && done.client.subId !== progress.expectedSubId) return failure("هویت حساب غیرفعال تأیید نشد");
           if (done.client.enable) await setEnabled(request, target, email, done, false);
-        } else if (op === "reset" && mayRestoreEnabled && (step.wasEnabled || step.reactivateExhausted)) {
+        } else if (op === "reset" && mayRestoreEnabled && step.retainedDetachedUsage === undefined && (step.wasEnabled || step.reactivateExhausted)) {
           const done = await detail(request, target, email);
           if (!done || identity(done.client) !== step.identity || progress?.expectedSubId && done.client.subId !== progress.expectedSubId) return failure("تأیید بازگشت حساب پس از ریست ممکن نشد");
           if (!done.client.enable) await setEnabled(request, target, email, done, true);
@@ -450,18 +462,21 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
       const current = await detail(request, target, email);
       if (!current && op !== "delete") return failure("حساب نود هنگام ریست در دسترس نیست");
       if (current && (identity(current.client) !== step.identity || progress?.expectedSubId && current.client.subId !== progress.expectedSubId)) return failure("هویت حساب پس از ثبت عملیات عوض شده است");
-      if (op === 'reset' && progress?.keepDisabled && progress.expectedSubId && progress.checkpointUsage &&
+      if (op === 'reset' && progress?.expectedSubId && progress.checkpointUsage && (progress.keepDisabled || progress.previousResetState) &&
           step.key !== 'master' && masterReset?.status === 'PENDING' && masterReset.identity === step.identity &&
           current && !current.inboundIds.length) {
         localCounter ??= localRenewalCounter(auth, email, progress.expectedSubId, step.identity, request);
         const authoritative = await localCounter;
         if (authoritative !== null && await hasNoLegacyMembership(target, email, request)) {
           const retained = await readUsage(request, target, email, current);
-          if (!Number.isSafeInteger(retained) || retained < 0 || authoritative < Math.max(retained, step.usageBytes ?? 0)) {
+          const previouslySettled = retainedCounter(progress.previousResetState, email, step.key, current);
+          const alreadyPaid = previouslySettled !== undefined && retained <= previouslySettled;
+          if (!Number.isSafeInteger(retained) || retained < 0 || (!alreadyPaid && authoritative < retained) || authoritative < (step.usageBytes ?? 0)) {
             return failure('مصرف نسخهٔ جداشده در مصرف حساب مرجع تأیید نشد');
           }
           // The local master covers the counters of an unbound copy. Preserve the
           // old usage and finish the step without sending or replaying a reset there.
+          if (current.client.enable === true) await setEnabled(request, target, email, current, false);
           await progress.checkpointUsage(authoritative);
           step.retainedDetachedUsage = retained;
           step.status = 'DONE';
@@ -490,7 +505,15 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
             if (frozen && (identity(frozen.client) !== step.identity || frozen.client.subId !== progress.expectedSubId)) {
               throw new Error('Reset account changed after freeze');
             }
-            step.usageBytes = Math.max(step.usageBytes || 0, await readUsage(request, target, email, frozen ?? undefined));
+            const bytes = await readUsage(request, target, email, frozen ?? undefined);
+            const prior = op === 'delete' && step.key !== 'master' && !current.inboundIds.length
+              ? retainedCounter(progress.previousResetState, email, step.key, current) : undefined;
+            let settled = false;
+            if (prior !== undefined && Number.isSafeInteger(bytes) && bytes <= prior && progress.expectedSubId && masterReset?.identity === step.identity) {
+              localCounter ??= localRenewalCounter(auth, email, progress.expectedSubId, step.identity, request);
+              settled = await localCounter !== null && await hasNoLegacyMembership(target, email, request);
+            }
+            step.usageBytes = Math.max(step.usageBytes || 0, settled ? 0 : bytes);
             if (frozen && step.usageBytes > 0) step.resetScope = (await renewalResetScope(target, frozen, request))?.key;
             // Reset explicitly renews the usage allowance. An account stopped by
             // quota exhaustion can run again; an ordinary manual disable or an

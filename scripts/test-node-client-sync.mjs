@@ -3,7 +3,7 @@ import http from 'node:http';
 import { test } from 'node:test';
 import { registerHooks } from 'node:module';
 const hooks = registerHooks({ resolve(s, c, next) { return next(s.startsWith('./') && c.parentURL?.includes('/src/lib/') && !s.endsWith('.ts') ? s + '.ts' : s, c); } });
-const { updateClient, resetClientTraffic, deleteClient } = await import('../src/lib/panel.ts');
+const { updateClient, resetClientTraffic, deleteClient, getVerifiedClientUsage } = await import('../src/lib/panel.ts');
 hooks.deregister();
 const GB = 1073741824;
 const original = () => ({ email: 'user', uuid: 'same-uuid', id: 123, totalGB: 44 * GB, expiryTime: 2000000000000, enable: true, subId: 'same-sub', password: 'keep-secret', limitIp: 3, reset: 7, tgId: '42', flow: 'xtls-rprx-vision', allowedIPs: '', keepAlive: 0 });
@@ -229,4 +229,46 @@ test('native omitempty local node attribution permits deletion with every remote
 test('invalid native node attribution cannot be treated as local',()=>fixture(async({master,auth,calls})=>{
  auth.nodePeers[0].nativeNodeId=1;
  for(const nodeId of [0,-1,'1',true,{}]){master.catalogNodeId=nodeId;calls.length=0;let state;const progress={expectedSubId:'same-sub',load:async()=>structuredClone(state),save:async v=>{state=structuredClone(v)}};assert.equal((await deleteClient(auth,'user',progress)).ok,false);assert.ok(!calls.some(c=>c.includes(':POST:')));}
+}));
+
+const settledState = retained => ({version:1,email:'user',op:'reset',steps:[
+  {key:'de',identity:'same-uuid',status:'DONE',retainedDetachedUsage:retained},
+  {key:'master',identity:'same-uuid',status:'DONE',usageBytes:retained},
+]});
+for (const variant of ['paid detached counter','counter grew','new membership','legacy membership','remote master','no evidence']) {
+  test('activation usage checks old paid counters: '+variant, () => fixture(async ({master,node,auth,calls}) => {
+    master.client.enable=false;master.client.totalGB=50*GB;master.used=929501198;master.catalogIds=[21];
+    node.client.enable=false;node.client.totalGB=50*GB;node.ids=[];node.catalogIds=[1];node.used=53758166344;
+    const retained=node.used;
+    if (variant==='counter grew') node.used++;
+    if (variant==='new membership') node.ids=[1];
+    if (variant==='legacy membership') node.catalogClients=[{email:'user'}];
+    if (variant==='remote master') master.catalogNodeId=1;
+    const usage=await getVerifiedClientUsage(auth,'user',50*GB,{renewalSubId:'same-sub',resetState:variant==='no evidence'?undefined:settledState(retained)});
+    assert.equal(usage.ok,true,usage.msg);
+    assert.equal(usage.data,variant==='paid detached counter'?master.used:node.used);
+    if(variant==='paid detached counter'){
+      const changed=await updateClient(auth,'user','vless',desired({totalGB:50*GB}));
+      assert.equal(changed.ok,true,changed.msg);assert.equal(master.client.enable,true);assert.equal(node.client.enable,false);
+      assert.equal(node.used,retained);assert.ok(!calls.some(c=>c.startsWith('node:POST')));
+    }
+  }));
+}
+test('another funded renewal preserves already charged detached traffic and checkpoints current usage only',()=>fixture(async({master,node,auth})=>{
+  master.client.enable=false;master.client.totalGB=50*GB;master.used=50*GB;master.catalogIds=[21];
+  node.client.enable=false;node.ids=[];node.catalogIds=[1];node.used=53758166344;
+  const previousResetState=settledState(node.used);
+  let state,recorded=0;
+  const progress={expectedSubId:'same-sub',keepDisabled:true,previousResetState,load:async()=>state,save:async v=>{state=structuredClone(v)},checkpointUsage:async bytes=>{recorded=Math.max(bytes,recorded)}};
+  const r=await resetClientTraffic(auth,'user',progress);
+  assert.equal(r.ok,true,r.msg);assert.equal(recorded,50*GB);assert.equal(master.resets,1);assert.equal(node.resets,0);
+  assert.equal(state.steps[0].retainedDetachedUsage,node.used);
+  assert.equal((await getVerifiedClientUsage(auth,'user',undefined,{resetState:state,renewalSubId:'same-sub'})).data,0);
+}));
+test('deleting a renewed user retains only current usage in the deletion checkpoint',()=>fixture(async({master,node,auth})=>{
+  master.used=929501198;master.catalogIds=[21];node.client.enable=false;node.ids=[];node.catalogIds=[1];node.used=53758166344;
+  let state,recorded=0;
+  const progress={expectedSubId:'same-sub',previousResetState:settledState(node.used),load:async()=>state,save:async v=>{state=structuredClone(v)},checkpointUsage:async bytes=>{recorded=Math.max(bytes,recorded)}};
+  const r=await deleteClient(auth,'user',progress);
+  assert.equal(r.ok,true,r.msg);assert.equal(recorded,master.used);assert.equal(master.client,null);assert.equal(node.client,null);
 }));

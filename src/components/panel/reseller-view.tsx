@@ -1516,7 +1516,7 @@ function UsersTab({
                     مصرف قطعی (کاربران حذف/ریست‌شده): {faNum(Math.round(permissions.consumedGB * 100) / 100)} گیگ — به پول شما برنمی‌گردد
                   </div>
                 )}
-                {(permissions.forfeitedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم حذف‌شدهٔ غیرقابل‌برگشت: {faNum(Math.round(permissions.forfeitedGB! * 100) / 100)} گیگ — جدا از مصرف واقعی</div>}
+                {(permissions.forfeitedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم غیرقابل‌برگشت: {faNum(Math.round(permissions.forfeitedGB! * 100) / 100)} گیگ — جدا از مصرف واقعی</div>}
               </div>
             ) : (
               <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">

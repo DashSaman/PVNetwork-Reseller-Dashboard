@@ -76,7 +76,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         const obligations = q.allocated + q.reserved + q.consumed + q.forfeited;
         if (newPool < obligations && body.overrideSafety !== true) {
           return NextResponse.json(
-            { error: `پول جدید (${newPool} گیگ) کمتر از تعهدات فعلی (${Math.round(obligations * 100) / 100} گیگ = تخصیص ${q.allocated} + رزرو ${q.reserved} + مصرف ${q.consumed} + حذف غیرقابل‌برگشت ${q.forfeited}) است — برای تایید صریح، overrideSafety ارسال کنید` },
+            { error: `پول جدید (${newPool} گیگ) کمتر از تعهدات فعلی (${Math.round(obligations * 100) / 100} گیگ = تخصیص ${q.allocated} + رزرو ${q.reserved} + مصرف ${q.consumed} + حجم غیرقابل‌برگشت ${q.forfeited}) است — برای تایید صریح، overrideSafety ارسال کنید` },
             { status: 409 }
           );
         }

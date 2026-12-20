@@ -207,6 +207,37 @@ async function commitJournalAccounting(journalId: string, resellerId: string, us
   });
 }
 
+/** The most recent completed accounting cycle is the only source of evidence
+ * that a detached copy's historical counter has already been paid. Live native
+ * identity, membership and counter checks still happen at every use. */
+async function settledResetStates(resellerId: string, tracked: TrackedUser): Promise<Record<string, NodeMutationState>> {
+  const installation = operationInstallation();
+  if (!installation || !tracked.subId) return {};
+  const row = await db.operationJournal.findFirst({
+    where: { resellerId, userId: tracked.id, email: tracked.email, type: 'RESET', status: 'SUCCESS' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  if (!row?.accountingCommitted || row.reservedGB !== 0 || !Number.isFinite(row.usageSnapshotGB) || row.usageSnapshotGB! < 0) return {};
+  const metadata = updateMetadata(row.metadata);
+  const targets = parseArr(row.targetPanels), completed = parseArr(row.completedPanels);
+  if (metadata.operationInstallation !== installation || !targets.length || !targets.every(id => completed.includes(id)) || parseArr(row.failedPanels).length) return {};
+  const states = metadata.nodeSync as Record<string, NodeMutationState> | undefined;
+  const usage = metadata.usageByPanel as Record<string, number> | undefined;
+  if (!states || !usage || !targets.every(id => Number.isFinite(usage[id]) && usage[id] >= 0) ||
+      Math.abs(targets.reduce((sum, id) => sum + usage[id], 0) - row.usageSnapshotGB!) > 1e-8) return {};
+  const result: Record<string, NodeMutationState> = {};
+  for (const id of targets) {
+    const state = states[id];
+    if (state?.version !== 1 || state.email !== tracked.email || state.op !== 'reset' || !Array.isArray(state.steps)) continue;
+    const master = state.steps.find(step => step.key === 'master');
+    if (!master?.identity || state.steps.some(step => step.status !== 'DONE' || step.identity !== master.identity) ||
+        new Set(state.steps.map(step => step.key)).size !== state.steps.length ||
+        !state.steps.some(step => Number.isSafeInteger(step.retainedDetachedUsage) && step.retainedDetachedUsage! >= 0)) continue;
+    result[id] = state;
+  }
+  return result;
+}
+
 function nodeProgress(journalId: string, panelId: string): NodeMutationProgress {
   async function metadata(): Promise<Record<string, unknown>> {
     const row = await db.operationJournal.findUnique({ where: { id: journalId }, select: { metadata: true } });
@@ -249,6 +280,7 @@ async function runPanelOp(journalId: string, panelId: string, op: "delete" | "re
   const journal = await db.operationJournal.findUniqueOrThrow({ where: { id: journalId } });
   const tracked = await db.resellerUser.findUnique({ where: { resellerId_email: { resellerId: journal.resellerId, email } } });
   progress.expectedSubId = tracked?.subId || undefined;
+  if (tracked) progress.previousResetState = (await settledResetStates(journal.resellerId, tracked))[panelId];
   progress.keepDisabled = op === 'reset' && !!readRenewalJournal(updateMetadata(journal.metadata).renewal);
   if (op === 'reset' && !progress.keepDisabled && tracked) {
     progress.preserveExplicitDisable = await isRenewalPaused(tracked);
@@ -747,8 +779,9 @@ export async function renewUserByJournal(
       const readable = assertRequiredPanelsReadable(snapshot, required.panelIds);
       if (!readable.ok) return { ok: false, status: 502, msg: readable.msg };
       const usageByPanel: Record<string, number> = {};
+      const previousStates = await settledResetStates(resellerId, tracked);
       for (const target of targets) {
-        const usage = await getVerifiedClientUsage(target.conn, email, tracked.trafficGB * 1073741824, { renewalSubId: tracked.subId });
+        const usage = await getVerifiedClientUsage(target.conn, email, tracked.trafficGB * 1073741824, { renewalSubId: tracked.subId, resetState: previousStates[target.id] });
         if (!usage.ok || usage.data === undefined) return { ok: false, status: 502, msg: 'سهمیه و مصرف قبلی روی همهٔ لوکیشن‌ها تأیید نشد' };
         usageByPanel[target.id] = Math.max(usage.data, canonicalUserUsage(scopedAccountingPanels(snapshot.panels, tracked, [target.id]), email).usedBytes) / 1073741824;
       }
@@ -959,12 +992,13 @@ export async function updateUserByJournal(
     const reductionGB = desired.trafficGB > 0 ? Math.max(0, previousGB - desired.trafficGB) : 0;
     const targetBytes = desired.trafficGB * 1073741824;
     let usedBytes = 0;
+    const previousStates = await settledResetStates(resellerId, loaded.tracked);
     if (live) for (const panelId of required.panelIds) {
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) return { ok: false, status: 502, msg: conn.msg };
-      const usage = await getVerifiedClientUsage(conn.conn, email);
+      const usage = await getVerifiedClientUsage(conn.conn, email, undefined, { resetState: previousStates[panelId], renewalSubId: loaded.tracked.subId || undefined });
       if (!usage.ok || usage.data === undefined) return { ok: false, status: 502, msg: usage.msg || "مصرف حساب قابل تأیید نیست" };
-      usedBytes += Math.max(usage.data, canonicalUserUsage(live.panels.filter(p => p.panelId === panelId), email).usedBytes);
+      usedBytes += Math.max(usage.data, canonicalUserUsage(scopedAccountingPanels(live.panels, loaded.tracked, [panelId]), email).usedBytes);
     }
     if (desired.trafficGB > 0 && usedBytes > targetBytes && (desired.trafficGB !== previousGB || desired.enable === true)) {
       if (reductionGB > 0) {
@@ -1013,7 +1047,7 @@ export async function updateUserByJournal(
     for (const panelId of required.panelIds) {
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) { errors.push("تأیید پنل مرتبط ممکن نشد"); continue; }
-      const usage = await getVerifiedClientUsage(conn.conn, email, targetBytes);
+      const usage = await getVerifiedClientUsage(conn.conn, email, targetBytes, { resetState: previousStates[panelId], renewalSubId: desired.newSubId ?? loaded.tracked.subId ?? undefined });
       if (!usage.ok || usage.data === undefined) errors.push("مصرف نهایی حساب قابل تأیید نیست");
       else finalUsedBytes += usage.data;
     }

@@ -46,3 +46,27 @@ export function readDeletionSettlement(metadata: string | null): DeletionSettlem
     || value.reason === 'eligible' && value.forfeitedGB !== 0 || value.reason !== 'eligible' && value.refundedGB !== 0) throw new Error('Invalid saved deletion settlement');
   return value;
 }
+
+/** An administrator can close an undelivered historical CREATE without returning
+ * its allocation. Unknown usage is explicit and never counted as measured traffic. */
+export type CreationReconciliationSettlement = {
+  version: 1;
+  reason: 'expired-untracked' | 'unverified-historical';
+  allocatedGB: number;
+  verifiedUsageGB: 0 | null;
+  refundedGB: 0;
+  forfeitedGB: number;
+};
+
+export function readCreationReconciliationSettlement(metadata: string | null): CreationReconciliationSettlement | null {
+  const parsed = JSON.parse(metadata || '{}');
+  const value = parsed.creationReconciliation;
+  if (value === undefined) return null;
+  if (!value || value.version !== 1 || !['expired-untracked', 'unverified-historical'].includes(value.reason)
+    || !Number.isFinite(value.allocatedGB) || value.allocatedGB <= 0 || value.allocatedGB !== parsed.trafficGB
+    || value.refundedGB !== 0 || value.forfeitedGB !== value.allocatedGB
+    || (value.reason === 'expired-untracked' ? value.verifiedUsageGB !== 0 : value.verifiedUsageGB !== null)) {
+    throw new Error('Invalid saved creation reconciliation settlement');
+  }
+  return value;
+}
