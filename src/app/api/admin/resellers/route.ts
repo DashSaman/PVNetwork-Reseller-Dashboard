@@ -91,8 +91,8 @@ export async function POST(req: NextRequest) {
     }
 
     // متادیتای اینباندها از همه پنل‌ها (در صورت دسترس بودن)
-    const { getAllPanelInbounds } = await import("@/lib/panel-manager");
-    const panelResult = await getAllPanelInbounds();
+    const { getAllPanelInboundsFresh } = await import("@/lib/panel-manager");
+    const panelResult = await getAllPanelInboundsFresh();
     const metaMap = new Map<string, { tag: string; protocol: string; port: number; remark: string }>();
     if (panelResult.ok) {
       for (const p of panelResult.panels) {

@@ -1,6 +1,7 @@
 import { db } from './db';
 import { readRenewalJournal } from './renewal-plan';
 import { updateMetadata } from './queued-update';
+import { manualResetNeedsReview } from './pending-reset';
 import { operationInstallation } from './operation-installation';
 import { parseInboundRefs, refKey } from './reseller-helpers';
 import { publicLocationLabel } from './reseller-presentation';
@@ -45,12 +46,13 @@ export async function operationFeed(ownerId: string | undefined, pending: boolea
     const metadata = updateMetadata(row.metadata);
     const renewal = row.type === 'RESET' && readRenewalJournal(metadata.renewal);
     const locations = Array.isArray(metadata.refs) ? parseInboundRefs(JSON.stringify(metadata.refs), '') : userRefs.get(row.userId || '') || [];
-    const retry = awaiting.includes(row.status) ? row.status === 'NEEDS_REPAIR' ? 'review'
+    const retry = awaiting.includes(row.status) ? (row.status === 'NEEDS_REPAIR' || manualResetNeedsReview(row, !!renewal)) ? 'review'
       : installation && metadata.operationInstallation === installation && (renewal || metadata.explicitDestructive === true) ? 'automatic'
       : 'unknown' : null;
     return {
       id: row.id, customer: row.email, owner: names.get(row.resellerId), kind: renewal ? 'RENEW' : row.type,
-      status: row.status, updatedAt: row.updatedAt, reservedGB: row.reservedGB, accounted: row.accountingCommitted, retry,
+      status: row.status, createdAt: row.createdAt, updatedAt: row.updatedAt, reservedGB: row.reservedGB, accounted: row.accountingCommitted, retry,
+      reviewReason: retry === 'review' ? (manualResetNeedsReview(row, !!renewal) ? 'پاسخ ریست قبلی نامشخص است؛ حجم رزرو محفوظ است.' : 'عملیات نیازمند تطبیق نتیجه و حسابداری است.') : undefined,
       canViewSubscription: ownerId ? Boolean(row.userId && row.status === 'SUCCESS' &&
         (row.type === 'CREATE' || row.type === 'DELETE' && row.accountingCommitted)) : undefined,
       targets: entries(row.targetPanels).map((id, index) => ({

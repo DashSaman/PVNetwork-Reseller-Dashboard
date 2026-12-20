@@ -147,4 +147,6 @@ model OperationJournal {
   updatedAt           DateTime @updatedAt
 
   @@index([email, type, status])
+  @@index([resellerId, createdAt, id])
+  @@index([type, status, updatedAt])
 }

@@ -23,6 +23,7 @@ export type NodeMutationProgress = {
   save(state: NodeMutationState): Promise<void>;
   expectedSubId?: string;
   keepDisabled?: boolean;
+  preserveExplicitDisable?: boolean;
   checkpointUsage?(bytes: number): Promise<void>;
 };
 const failure = (reason: string): PanelApiResult => ({ ok: false, msg: `NODE_SYNC_FAILED: ${reason} — عملیات کامل نشده؛ پس از رفع مشکل دوباره ادامه دهید` });
@@ -383,7 +384,7 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
       for (const peer of op === 'delete' ? auth.nodePeers || [] : master ? peersFor(auth, master) : auth.nodePeers || []) {
         const current = await detail(request, peer, email);
         if (!current) continue;
-        if (master) { assertSame(master.client, current.client);if ((op === 'delete' || progress?.keepDisabled) && current.client.subId !== master.client.subId) return failure('شناسهٔ اشتراک نود متفاوت است'); }
+        if (master) { assertSame(master.client, current.client);if ((op === 'delete' || progress?.expectedSubId) && current.client.subId !== master.client.subId) return failure('شناسهٔ اشتراک نود متفاوت است'); }
         else if (current.client.subId !== progress?.expectedSubId) return failure("هویت نسخهٔ باقی‌ماندهٔ حساب قابل تأیید نیست");
         steps.push({ key: peer.key, identity: identity(current.client), status: "PENDING" });
       }
@@ -429,21 +430,26 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
       }
     }
     const masterReset = state.steps.find(step => step.key === 'master');
+    const mayRestoreEnabled = !progress?.keepDisabled && !progress?.preserveExplicitDisable;
     let localCounter: Promise<number | null> | undefined;
     for (const step of state.steps) {
       const target = step.key === "master" ? auth : auth.nodePeers?.find(p => p.key === step.key);
       if (!target) return failure("نود ثبت‌شده در ژورنال پیکربندی نشده است");
       if (step.status === "DONE") {
-        if (op === "reset" && !progress?.keepDisabled && (step.wasEnabled || step.reactivateExhausted)) {
+        if (op === "reset" && progress?.preserveExplicitDisable) {
           const done = await detail(request, target, email);
-          if (!done || identity(done.client) !== step.identity) return failure("تأیید بازگشت حساب پس از ریست ممکن نشد");
+          if (!done || identity(done.client) !== step.identity || progress.expectedSubId && done.client.subId !== progress.expectedSubId) return failure("هویت حساب غیرفعال تأیید نشد");
+          if (done.client.enable) await setEnabled(request, target, email, done, false);
+        } else if (op === "reset" && mayRestoreEnabled && (step.wasEnabled || step.reactivateExhausted)) {
+          const done = await detail(request, target, email);
+          if (!done || identity(done.client) !== step.identity || progress?.expectedSubId && done.client.subId !== progress.expectedSubId) return failure("تأیید بازگشت حساب پس از ریست ممکن نشد");
           if (!done.client.enable) await setEnabled(request, target, email, done, true);
         }
         continue;
       }
       const current = await detail(request, target, email);
       if (!current && op !== "delete") return failure("حساب نود هنگام ریست در دسترس نیست");
-      if (current && (identity(current.client) !== step.identity || (op === 'delete' || progress?.keepDisabled) && progress?.expectedSubId && current.client.subId !== progress.expectedSubId)) return failure("هویت حساب پس از ثبت عملیات عوض شده است");
+      if (current && (identity(current.client) !== step.identity || progress?.expectedSubId && current.client.subId !== progress.expectedSubId)) return failure("هویت حساب پس از ثبت عملیات عوض شده است");
       if (op === 'reset' && progress?.keepDisabled && progress.expectedSubId && progress.checkpointUsage &&
           step.key !== 'master' && masterReset?.status === 'PENDING' && masterReset.identity === step.identity &&
           current && !current.inboundIds.length) {
@@ -494,7 +500,7 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
             await progress.save(state);
             await progress.checkpointUsage(Math.max(...state.steps.map(s => s.usageBytes || 0)));
           } catch (e) {
-            if (step.wasEnabled) {
+            if (step.wasEnabled && !progress.preserveExplicitDisable) {
               const fresh = await detail(request, target, email);
               if (fresh && identity(fresh.client) === step.identity) await setEnabled(request, target, email, fresh, true);
             }
@@ -509,10 +515,11 @@ export async function mutateWithNodePeers(auth: PanelAuth, email: string, op: "d
         if (op === 'reset' && (step.usageBytes || 0) > 0 && await readUsage(request, target, email) >= step.usageBytes!) return failure('صفرشدن مصرف روی نود تأیید نشد؛ درخواست مبهم دوباره اجرا نمی‌شود');
       }
       step.status = "DONE"; await progress?.save(state);
-      if (op === "reset" && !progress?.keepDisabled && (step.wasEnabled || step.reactivateExhausted)) {
+      if (op === "reset" && (progress?.preserveExplicitDisable || mayRestoreEnabled && (step.wasEnabled || step.reactivateExhausted))) {
         const after = await detail(request, target, email);
-        if (!after || identity(after.client) !== step.identity) return failure("تأیید حساب پس از ریست ممکن نشد");
-        await setEnabled(request, target, email, after, true);
+        if (!after || identity(after.client) !== step.identity || progress?.expectedSubId && after.client.subId !== progress.expectedSubId) return failure("تأیید حساب پس از ریست ممکن نشد");
+        const enable = !progress?.preserveExplicitDisable;
+        if (after.client.enable !== enable) await setEnabled(request, target, email, after, enable);
       }
     }
     if (op === 'delete') {

@@ -1,14 +1,16 @@
 // Display snapshots only. Accounting and writes must always read fresh panel data.
-type Entry<T> = { value?: T; at: number; flight?: Promise<void>; controller?: AbortController; error?: string; failedAt?: number; retryAt: number };
+type Entry<T> = { value?: T; at: number; flight?: Promise<void>; controller?: AbortController; error?: string; failedAt?: number; latencyMs?: number; retryAt: number };
 export type DisplayCache<T> = { entries: Map<string, Entry<T>> };
 export function createDisplayCache<T>(): DisplayCache<T> { return { entries: new Map() }; }
-const shared = globalThis as { __pvnetDisplayCache?: DisplayCache<unknown> };
+const shared = globalThis as { __pvnetDisplayCache?: DisplayCache<unknown>; __pvnetInventoryGeneration?: number };
+export function inventoryGeneration() { return shared.__pvnetInventoryGeneration ?? 0; }
 export function sharedDisplayCache<T>(): DisplayCache<T> {
   return (shared.__pvnetDisplayCache ??= createDisplayCache()) as DisplayCache<T>;
 }
 export function clearDisplayCache<T>(cache: DisplayCache<T>) {
   for (const entry of cache.entries.values()) entry.controller?.abort();
   cache.entries.clear();
+  if (cache === shared.__pvnetDisplayCache) shared.__pvnetInventoryGeneration = inventoryGeneration() + 1;
 }
 export async function readDisplayEntry<T>(
   cache: DisplayCache<T>, key: string, loader: (signal: AbortSignal) => Promise<T>,
@@ -20,9 +22,10 @@ export async function readDisplayEntry<T>(
   const now = Date.now();
   if ((!current.at || now - current.at > options.freshMs) && !current.flight && now >= current.retryAt) {
     current.controller = new AbortController();
+    const started = Date.now();
     current.flight = Promise.resolve().then(() => loader(current.controller!.signal)).then(value => {
       if (cache.entries.get(key) !== current) return;
-      current.value = value; current.at = Date.now(); current.error = undefined;
+      current.value = value; current.at = Date.now(); current.latencyMs = current.at - started; current.error = undefined;
     }).catch((e: unknown) => {
       if (cache.entries.get(key) === current) { current.error = e instanceof Error ? e.message : "Read failed"; current.failedAt = Date.now(); }
     }).finally(() => {
@@ -37,7 +40,7 @@ export async function readDisplayEntry<T>(
     try { await Promise.race([current.flight, new Promise<void>(resolve => { timer = setTimeout(resolve, options.deadlineMs); })]); }
     finally { if (timer) clearTimeout(timer); }
   }
-  if (cache.entries.get(key) !== current) return { value: undefined, pending: true, stale: false, observedAt: null, error: undefined };
+  if (cache.entries.get(key) !== current) return { value: undefined, pending: true, stale: false, observedAt: null, error: undefined, latencyMs: null };
   const age = Date.now() - current.at;
   return {
     value: age <= options.maxAgeMs ? current.value : undefined,
@@ -46,5 +49,6 @@ export async function readDisplayEntry<T>(
     observedAt: current.at || null,
     error: current.error,
     failedAt: current.failedAt || null,
+    latencyMs: current.latencyMs ?? null,
   };
 }

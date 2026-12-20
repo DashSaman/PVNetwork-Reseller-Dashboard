@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { api, faDate, gbLabel } from './shared';
 
 type Row = {
-  id: string; customer: string; owner?: string; kind: string; status: string; updatedAt: string;
+  id: string; customer: string; owner?: string; kind: string; status: string; createdAt?: string; updatedAt: string; reviewReason?: string;
   canViewSubscription?: boolean;
   reservedGB: number; accounted: boolean; retry?: 'review' | 'automatic' | 'unknown' | null; targets: { number: number; label?: string; status: string }[];
 };
@@ -102,8 +102,8 @@ export function OperationsTab({ scope }: { scope: 'admin' | 'reseller' }) {
         <Badge variant="outline">{kinds[row.kind] || row.kind}</Badge>
         <Badge variant={row.status === 'SUCCESS' ? 'default' : 'secondary'}>{statuses[row.status] || row.status}</Badge>
       </div>
-      <p className="text-xs text-muted-foreground">آخرین تغییر {faDate(row.updatedAt)} · {row.accounted ? 'حسابداری ثبت شده' : row.reservedGB > 0 ? 'حجم رزروشده ' + gbLabel(row.reservedGB) : 'رزرو حجم ثبت نشده'}</p>
-      {row.retry && <p className="text-xs text-muted-foreground">{row.retry === 'review' ? 'این عملیات به بررسی نیاز دارد.' : row.retry === 'automatic' ? 'ادامهٔ خودکار در بررسی بعدی؛ ساعت دقیق ثبت نشده است.' : 'زمان تلاش بعدی ثبت نشده است.'}</p>}
+      <p className="text-xs text-muted-foreground">{row.createdAt && <>زمان ثبت {faDate(row.createdAt)} · </>}آخرین تغییر {faDate(row.updatedAt)} · {row.accounted ? 'حسابداری ثبت شده' : row.reservedGB > 0 ? 'حجم رزروشده ' + gbLabel(row.reservedGB) : 'رزرو حجم ثبت نشده'}</p>
+      {row.retry && <p className="text-xs text-muted-foreground">{row.retry === 'review' ? row.reviewReason || 'این عملیات به بررسی نیاز دارد.' : row.retry === 'automatic' ? 'ادامهٔ خودکار در بررسی بعدی؛ ساعت دقیق ثبت نشده است.' : 'زمان تلاش بعدی ثبت نشده است.'}</p>}
       {row.targets.length > 0 && <ul className="flex flex-wrap gap-2 text-xs">
         {row.targets.map(target => <li key={target.number} className="rounded border px-2 py-1">{target.label || 'مقصد ' + target.number} · {stages[target.status]}</li>)}
       </ul>}

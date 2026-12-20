@@ -61,6 +61,17 @@ test('deduplicates inbound copies per panel, sums distinct target panels, and ac
   assert.equal(result.resellers[0].usageKnownUsers, 1);
 });
 
+test('an explicit subId requires matching native identity and deduplicates verified counters', () => {
+  const account = {...user('r1', 'owned@example.test', 10, '[{"panelId":"A","inboundId":1}]'), subId:'new'};
+  const input = { resellers: [reseller('r1', 20)], users: [account], reservations: [], snapshot: { ok: true, panels: [
+    {panelId:'A', inbounds:[{id:1, clients:[{email:account.email, subId:'old', id:'foreign'}], clientStats:[{email:account.email, up: 7*GiB, down:0}]}]}
+  ]}};
+  assert.equal(withCanonical(input).totals.actualUsedGB,null);
+  input.snapshot.panels[0].inbounds[0].clients = [{email:account.email, subId:'new', id:'verified'}];
+  input.snapshot.panels[0].inbounds[0].clientStats = [{email:account.email, up:GiB, down:0},{email:account.email, up:5*GiB,down:0}];
+  assert.equal(withCanonical(input).totals.actualUsedGB,5);
+});
+
 test('reports actual usage and sold-unused as unknown when any owned user panel is missing', () => {
   const result = withCanonical({
     resellers: [reseller('r1', 20)],

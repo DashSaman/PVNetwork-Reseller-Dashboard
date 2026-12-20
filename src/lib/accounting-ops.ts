@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
 import { withResellerLock, canonicalUserUsage, parseInboundRefs, validateInboundSelection, type ResellerWithInbounds, type InboundRef } from "./reseller-helpers";
 import { readMembershipState } from './membership-state';
-import { retainDetachedAccounting } from './retained-accounting';
+import { retainDetachedAccounting, verifiedCentralAccountingRow } from './retained-accounting';
+import { scopeBridgeBundles } from './bridge-snapshot';
 import { getAllPanelInboundsFresh, getPanelConnection, type PanelBundle } from "./panel-manager";
 import { deleteClient, resetClientTraffic, getClientProfile, updateClient, getVerifiedClientUsage, arePanelNodesSynchronized, getPanelNodeSyncSnapshot, isQueuedClientSaved, readClientCreation, readClientDeletion, type PanelAuth, type PanelNodeSyncSnapshot } from "./panel";
 import { isSavedQueuedCreation, creationMetadata } from './queued-create';
@@ -10,7 +11,7 @@ import { logActivity } from "./logger";
 import type { NodeMutationState, NodeMutationProgress } from "./node-client-sync";
 import type { Prisma } from '@prisma/client';
 import { operationInstallation } from './operation-installation';
-import { canCancelUnstartedOperation, canFinalizeAcknowledgedDeletion, isCurrentDestructiveRequest, wasCancelledBeforeExecution } from './pending-reset';
+import { canCancelUnstartedOperation, canFinalizeAcknowledgedDeletion, isCurrentDestructiveRequest, manualResetNeedsReview, wasCancelledBeforeExecution } from './pending-reset';
 import { deletionRefundPolicy, deletionSettlement, readDeletionSettlement } from './deletion-refund';
 import { completedAutoRenewals, isRenewalPaused, manualUserStatusKey, renewalStatusKey, saveManualUserStatus } from './renewal-status';
 import { queueAccountingEvents } from './event-webhooks';
@@ -119,6 +120,30 @@ export async function getRequiredUserPanelIds(tracked: TrackedUser): Promise<{ o
   return { ok: true, panelIds };
 }
 
+function scopedAccountingPanels(panels: PanelBundle[], tracked: TrackedUser, required: string[]) {
+  return scopeBridgeBundles(panels.filter(panel => required.includes(panel.panelId)),
+    new Map([[tracked.email, { subId: tracked.subId || null, panelIds: new Set(required) }]]));
+}
+
+function countersConfirmed(panels: PanelBundle[], email: string, required: string[]) {
+  return required.every(id => panels.some(panel => panel.panelId === id &&
+    panel.inbounds.some(inbound => inbound.clientStats.some(stat => stat.email === email))));
+}
+
+/** Read missing counters only for centrally verified accounts with no membership.
+ * Missing stats for a live inbound remain unresolved and cannot release quota. */
+async function confirmAccountingCounters(panels: PanelBundle[], tracked: TrackedUser, required: string[]) {
+  for (const id of required) {
+    if (countersConfirmed(panels, tracked.email, [id])) continue;
+    const bundle = panels.find(panel => panel.panelId === id);
+    if (!bundle) return false;
+    try {
+      bundle.inbounds.push(await verifiedCentralAccountingRow(id, { email: tracked.email, subId: tracked.subId || '' }, true));
+    } catch { return false; }
+  }
+  return countersConfirmed(panels, tracked.email, required);
+}
+
 function assertRequiredPanelsReadable(
   snapshot: { ok: boolean; msg?: string; panels: PanelBundle[] },
   requiredPanelIds: string[]
@@ -171,9 +196,14 @@ function opKey(prefix: string, userId: string): string {
 async function commitJournalAccounting(journalId: string, resellerId: string, usageGB: number): Promise<void> {
   await db.$transaction(async (tx) => {
     const j = await tx.operationJournal.findUnique({ where: { id: journalId } });
-    if (!j || j.accountingCommitted) return; // idempotent — هیچ‌وقت دوبار
+    if (!j || j.resellerId !== resellerId) throw new Error('Accounting operation owner mismatch');
+    if (j.accountingCommitted) return;
+    const claimed = await tx.operationJournal.updateMany({
+      where: { id: journalId, resellerId, accountingCommitted: false },
+      data: { accountingCommitted: true, reservedGB: 0 },
+    });
+    if (claimed.count !== 1) return;
     await tx.reseller.update({ where: { id: resellerId }, data: { consumedGB: { increment: usageGB } } });
-    await tx.operationJournal.update({ where: { id: journalId }, data: { accountingCommitted: true, reservedGB: 0 } });
   });
 }
 
@@ -220,6 +250,9 @@ async function runPanelOp(journalId: string, panelId: string, op: "delete" | "re
   const tracked = await db.resellerUser.findUnique({ where: { resellerId_email: { resellerId: journal.resellerId, email } } });
   progress.expectedSubId = tracked?.subId || undefined;
   progress.keepDisabled = op === 'reset' && !!readRenewalJournal(updateMetadata(journal.metadata).renewal);
+  if (op === 'reset' && !progress.keepDisabled && tracked) {
+    progress.preserveExplicitDisable = await isRenewalPaused(tracked);
+  }
   const r = op === "delete"
     ? await deleteClient(conn.conn as PanelAuth, email, progress)
     : await resetClientTraffic(conn.conn as PanelAuth, email, progress);
@@ -303,8 +336,9 @@ async function assertNoConflictingOperation(resellerId: string, email: string, s
   const rows = await db.operationJournal.findMany({
     where: { resellerId, email, status: { in: ["PENDING", "RUNNING", "PARTIAL", "NEEDS_REPAIR"] } },
   });
-  const conflict = rows.find((r) => r.type !== self && !superseded.includes(r.id));
+  const conflict = rows.find(r => (r.type !== self || r.status === 'NEEDS_REPAIR') && !superseded.includes(r.id));
   if (conflict) {
+    if (conflict.status === 'NEEDS_REPAIR') return { ok: false, status: 409, msg: 'نتیجهٔ عملیات قبلی نیازمند بررسی مدیر است؛ رزرو و مصرف محفوظ است.' };
     if (conflict.type === 'REVOKE') return { ok: false, status: 409, msg: INBOUND_REVOCATION_PENDING_MESSAGE };
     if (['DELETE', 'RESET'].includes(conflict.type)) {
       const name = conflict.type === 'DELETE' ? 'حذف' : 'ریست';
@@ -411,7 +445,7 @@ export async function continuePendingDestructiveOperations(resellerId: string): 
   for (const row of rows) {
     if (Date.now() > deadline) break;
     const metadata = updateMetadata(row.metadata);
-    if (metadata.explicitDestructive !== true) continue;
+    if (metadata.explicitDestructive !== true || manualResetNeedsReview(row, !!(metadata.renewal && readRenewalJournal(metadata.renewal)))) continue;
     const installation = operationInstallation();
     if (!installation || metadata.operationInstallation !== installation) continue;
     if (row.type === 'DELETE') await deleteUserByJournal(resellerId, row.email, row.id);
@@ -467,12 +501,14 @@ export async function deleteUserByJournal(resellerId: string, email: string, exp
     let journal = await findResumableJournal(resellerId, email, "DELETE");
     if (expectedJournalId && journal?.id !== expectedJournalId) return { ok: true, debitedGB: 0 };
     const snapshot = await getAllPanelInboundsFresh();
-    snapshot.panels = await retainDetachedAccounting(snapshot.panels, tracked, await recordedDeletionAccountingPanels(resellerId, tracked, journal?.id));
+    snapshot.panels = scopedAccountingPanels(await retainDetachedAccounting(snapshot.panels, tracked,
+      await recordedDeletionAccountingPanels(resellerId, tracked, journal?.id)), tracked, req.panelIds);
     const readable = assertRequiredPanelsReadable(snapshot, req.panelIds);
     if (!readable.ok) return { ok: false, status: 502, msg: `حذف انجام نشد: ${readable.msg}` };
 
     let usageGB = journal?.usageSnapshotGB ?? null;
     if (usageGB === null) {
+      if (!await confirmAccountingCounters(snapshot.panels, tracked, req.panelIds)) return { ok: false, status: 502, msg: 'مصرف یا هویت حساب روی همهٔ پنل‌ها قابل تأیید نیست؛ سهمیه محفوظ است.' };
       usageGB = canonicalUserUsage(snapshot.panels, email).usedBytes / 1073741824;
     }
 
@@ -568,13 +604,23 @@ export async function resetUserByJournal(resellerId: string, email: string, expe
     const req = await getRequiredUserPanelIds(tracked);
     if (!req.ok) return { ok: false, status: 409, msg: req.msg };
 
+    const activeReset = await findResumableJournal(resellerId, email, 'RESET');
+    if (activeReset) {
+      const row = await db.operationJournal.findUniqueOrThrow({ where: { id: activeReset.id } });
+      if (row.userId !== tracked.id || manualResetNeedsReview(row, !!readRenewalJournal(updateMetadata(row.metadata).renewal))) {
+        return { ok: false, status: 502, partial: true, msg: 'نتیجهٔ ریست قبلی مشخص نیست؛ برای جلوگیری از ریست دوباره، بررسی مدیر لازم است. رزرو و مصرف محفوظ است.' };
+      }
+    }
     const snapshot = await getAllPanelInboundsFresh();
-    snapshot.panels = await retainDetachedAccounting(snapshot.panels, tracked);
+    snapshot.panels = scopedAccountingPanels(await retainDetachedAccounting(snapshot.panels, tracked), tracked, req.panelIds);
     const readable = assertRequiredPanelsReadable(snapshot, req.panelIds);
     if (!readable.ok) return { ok: false, status: 502, msg: `ریست انجام نشد: ${readable.msg}` };
 
     let journal = await findResumableJournal(resellerId, email, "RESET");
     if (expectedJournalId && journal?.id !== expectedJournalId) return { ok: true, debitedGB: 0 };
+    if (!journal && !await confirmAccountingCounters(snapshot.panels, tracked, req.panelIds)) {
+      return { ok: false, status: 502, msg: 'مصرف یا هویت حساب روی همهٔ پنل‌ها قابل تأیید نیست؛ سهمیه محفوظ است.' };
+    }
     let usageGB =
       journal?.usageSnapshotGB ??
       canonicalUserUsage(snapshot.panels, email).usedBytes / 1073741824;
@@ -704,7 +750,7 @@ export async function renewUserByJournal(
       for (const target of targets) {
         const usage = await getVerifiedClientUsage(target.conn, email, tracked.trafficGB * 1073741824, { renewalSubId: tracked.subId });
         if (!usage.ok || usage.data === undefined) return { ok: false, status: 502, msg: 'سهمیه و مصرف قبلی روی همهٔ لوکیشن‌ها تأیید نشد' };
-        usageByPanel[target.id] = Math.max(usage.data, canonicalUserUsage(snapshot.panels.filter(p => p.panelId === target.id), email).usedBytes) / 1073741824;
+        usageByPanel[target.id] = Math.max(usage.data, canonicalUserUsage(scopedAccountingPanels(snapshot.panels, tracked, [target.id]), email).usedBytes) / 1073741824;
       }
       const usage = Object.values(usageByPanel).reduce((a, b) => a + b, 0);
       const now = Date.now();
@@ -773,9 +819,14 @@ export async function renewUserByJournal(
       const trafficGB = renewal.trafficGB;
       await db.$transaction(async tx => {
         const row = await tx.operationJournal.findUniqueOrThrow({ where: { id: journalId } });
+        if (row.resellerId !== resellerId || row.userId !== tracked.id) throw new Error('Renewal accounting owner mismatch');
+        const claimed = await tx.operationJournal.updateMany({
+          where: { id: journalId, resellerId, userId: tracked.id, accountingCommitted: false },
+          data: { accountingCommitted: true, reservedGB: 0 },
+        });
+        if (claimed.count !== 1) return;
         await tx.reseller.update({ where: { id: resellerId }, data: { consumedGB: { increment: row.usageSnapshotGB || 0 } } });
         await tx.resellerUser.update({ where: { id: tracked.id }, data: { trafficGB } });
-        await tx.operationJournal.update({ where: { id: journalId }, data: { accountingCommitted: true, reservedGB: 0 } });
       });
     }
     for (const target of targets) {

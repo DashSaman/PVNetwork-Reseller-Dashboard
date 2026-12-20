@@ -23,7 +23,8 @@ export function scopeBridgeBundles(panels: PanelBundle[], identities: ReadonlyMa
       });
       const matched = new Map(clients.map(client => [client.email, client.subId]));
       const clientStats = inbound.clientStats.filter(stat => matched.has(stat.email) &&
-        (!stat.subId || stat.subId === matched.get(stat.email)));
+        (!stat.subId || stat.subId === matched.get(stat.email)) &&
+        Number.isFinite(stat.up) && stat.up >= 0 && Number.isFinite(stat.down) && stat.down >= 0);
       return { ...inbound, clients, clientStats };
     }),
   }));

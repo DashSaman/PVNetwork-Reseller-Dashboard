@@ -129,6 +129,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const [alerts, setAlerts] = useState<UserAlert[]>([]);
   const [inbounds, setInbounds] = useState<InboundInfo[]>([]);
   const [inboundsLoaded, setInboundsLoaded] = useState(false);
+  const [catalogPending, setCatalogPending] = useState(false);
   const catalogInFlight = useRef(false);
   const lastCatalogAt = useRef(0);
   const [permissions, setPermissions] = useState<ResellerPermissions | null>(null);
@@ -144,16 +145,22 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const [stats, setStats] = useState<Record<string, number | boolean> | null>(null);
   const [charts, setCharts] = useState<StatsCharts | null>(null);
   const [trafficLedger, setTrafficLedger] = useState<ResellerTrafficRow | null>(null);
+  const [statsError, setStatsError] = useState('');
+  const [statsRequestVersion, setStatsRequestVersion] = useState(0);
 
   const refreshInboundCatalog = useCallback(async () => {
     if (catalogInFlight.current) return;
     catalogInFlight.current = true;
     try {
-      const r = await api<{ inbounds: InboundInfo[]; permissions: ResellerPermissions }>('/api/reseller/inbounds', { signal: AbortSignal.timeout(8000) });
-      if (r.ok && r.data) { setInbounds(r.data.inbounds);setPermissions(r.data.permissions);lastCatalogAt.current = Date.now(); }
-      else setInbounds([]);
-    } catch { setInbounds([]); }
-    finally { setInboundsLoaded(true);catalogInFlight.current = false; }
+      const r = await api<{ inbounds: InboundInfo[]; permissions: ResellerPermissions; pending?: boolean }>('/api/reseller/inbounds?display=1', { signal: AbortSignal.timeout(8000) });
+      if (r.ok && r.data) {
+        setInbounds(r.data.inbounds);setPermissions(r.data.permissions);
+        setCatalogPending(!!r.data.pending);
+        setInboundsLoaded(!r.data.pending);
+        if (!r.data.pending) lastCatalogAt.current = Date.now();
+      } else { setInbounds([]); setInboundsLoaded(true); setCatalogPending(false); }
+    } catch { setInbounds([]); setInboundsLoaded(true); setCatalogPending(false); }
+    finally { catalogInFlight.current = false; }
   }, []);
 
   // اولین صفحه فقط بوت‌استرپ (یک snapshot پنل‌ها) — آمار/نمودارِ تب دیگر on-demand بار می‌شود
@@ -170,10 +177,15 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     }>("/api/reseller/bootstrap");
     setLoading(false);
     if (b.ok && b.data) {
-      setUsers(prev => b.data!.users.map(row => {
-        const previous = prev.find(u => u.email === row.email);
-        return { ...row, usedGB: previous?.usedGB ?? null, expiryTime: previous?.expiryTime ?? null, enable: previous?.enable ?? null, lastSubFetch: previous?.subId === row.subId ? previous?.lastSubFetch : null, liveFresh: false };
-      }));
+      statusVersion.current++;
+      setUsers(prev => {
+        const old = new Map(prev.map(u => [u.email, u]));
+        return b.data!.users.map(row => {
+          const candidate = old.get(row.email);
+          const previous = candidate?.subId && candidate.subId === row.subId ? candidate : undefined;
+          return { ...row, usedGB: previous?.usedGB ?? null, expiryTime: previous?.expiryTime ?? null, enable: previous?.enable ?? null, lastSubFetch: previous?.lastSubFetch ?? null, liveFresh: false };
+        });
+      });
       void refreshInboundCatalog();
       setPermissions(b.data.permissions);
       setPanelError(b.data.panelError || "");
@@ -190,7 +202,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     const version = statusVersion.current;
     try {
       const r = await api<{
-        users: { email: string; usedGB: number | null; totalGB: number | null; expiryTime: number | null; enable: boolean | null; lastSubFetch?: number | null }[];
+        users: { email: string; subId: string | null; liveFresh: boolean; usedGB: number | null; totalGB: number | null; expiryTime: number | null; enable: boolean | null; lastSubFetch?: number | null }[];
         panelConnected: boolean;
         dataComplete: boolean;
         pending: boolean;
@@ -198,26 +210,29 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         panelErrors?: { panelName: string; msg: string }[];
       }>('/api/reseller/live-users', { signal: AbortSignal.timeout(8000) });
       if (r.ok && r.data) {
+        if (version !== statusVersion.current) return;
+        const byEmail = new Map(r.data.users.map(user => [user.email, user]));
         setUsers((prev) => prev.map((u) => {
-          const live = r.data!.users.find((l) => l.email === u.email);
-          if (!live) return u;
+          const live = byEmail.get(u.email);
+          if (!live || !live.subId || live.subId !== u.subId) return { ...u, liveFresh: false };
           return {
             ...u,
             usedGB: live.usedGB !== null ? live.usedGB : u.usedGB,
             totalGB: live.totalGB ?? u.totalGB,
             expiryTime: live.expiryTime ?? u.expiryTime,
-            enable: version === statusVersion.current && !r.data!.stale && !r.data!.pending ? live.enable ?? u.enable : u.enable,
+            enable: live.liveFresh ? live.enable ?? u.enable : u.enable,
             lastSubFetch: live.lastSubFetch ?? u.lastSubFetch,
-            liveFresh: r.data!.dataComplete && !r.data!.pending && !r.data!.stale,
+            liveFresh: live.liveFresh,
           };
         }));
         setLiveLoaded(true);
         setLivePending(r.data.pending);
         setLastLiveAt(Date.now());
         if (r.data.pending) setPanelError('در حال دریافت آمار زنده؛ مقدارهای قبلی تا تکمیل دریافت حفظ می‌شوند.');
-        else if (r.data.panelConnected && !r.data.stale) setPanelError('');
+        else if (r.data.panelConnected && r.data.dataComplete) setPanelError('');
         else setPanelError('آمار زنده موقتاً در دسترس نیست؛ دوباره تلاش می‌شود. مقدار دریافت‌نشده، صفر یا نامحدود نیست.');
       } else {
+        setUsers(prev => prev.map(u => ({ ...u, liveFresh: false })));
         setLiveLoaded(true); setLivePending(false); setPanelError(r.error || 'دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.');
       }
     } catch { /* silently */ } finally {
@@ -231,37 +246,37 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || tab !== 'users') return;
       if (Date.now() - lastCatalogAt.current > 20000) setInbounds([]);
       void refreshInboundCatalog();
     };
-    const timer = setInterval(refresh, 15000);
+    const timer = setInterval(refresh, catalogPending ? 2500 : 8000);
     document.addEventListener('visibilitychange', refresh);window.addEventListener('focus', refresh);window.addEventListener('online', refresh);
     return () => { clearInterval(timer);document.removeEventListener('visibilitychange', refresh);window.removeEventListener('focus', refresh);window.removeEventListener('online', refresh); };
-  }, [refreshInboundCatalog]);
+  }, [refreshInboundCatalog, catalogPending, tab]);
 
   // داده زنده — اولین fetch
   useEffect(() => {
-    if (!users.length || liveLoaded) return;
+    if (tab !== 'users' || !users.length || liveLoaded) return;
     void refreshLiveUsers();
-  }, [users.length, liveLoaded, refreshLiveUsers]);
+  }, [users.length, liveLoaded, refreshLiveUsers, tab]);
 
   useEffect(() => {
     if (!liveLoaded) return;
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refreshLiveUsers(); }, livePending ? 3000 : 15000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible' && tab === 'users') void refreshLiveUsers(); }, livePending ? 3000 : 15000);
     return () => clearInterval(timer);
-  }, [liveLoaded, livePending, refreshLiveUsers]);
+  }, [liveLoaded, livePending, refreshLiveUsers, tab]);
 
   // foreground + stale → refresh
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastLiveAt > LIVE_STALE_MS && !livePending) {
+      if (tab === 'users' && document.visibilityState === 'visible' && Date.now() - lastLiveAt > LIVE_STALE_MS && !livePending) {
         void refreshLiveUsers();
       }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, [lastLiveAt, livePending, refreshLiveUsers]);
+  }, [lastLiveAt, livePending, refreshLiveUsers, tab]);
 
 
 
@@ -276,35 +291,45 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 
   // آمار و نمودارها فقط با باز شدن تب «آمار و مصرف» — صفحهٔ کاربران هرگز منتظر آن‌ها نمی‌ماند
   useEffect(() => {
-    if (tab !== "stats" || stats !== null) return;
+    if (tab !== 'stats') return;
     let alive = true;
-    void (async () => {
-      const s = await api<{ stats: Record<string, number | boolean>; charts: StatsCharts; trafficLedger: ResellerTrafficRow | null }>("/api/reseller/stats");
-      if (alive && s.ok && s.data) {
-        setStats(s.data.stats);
-        setCharts(s.data.charts);
-        setTrafficLedger(s.data.trafficLedger);
+    let busy = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      if (!alive || busy || document.visibilityState !== 'visible') return;
+      clearTimeout(timer);
+      busy = true;
+      controller = new AbortController();
+      let delay = 5000;
+      try {
+        const r = await api<{ stats: Record<string, number | boolean>; charts: StatsCharts; trafficLedger: ResellerTrafficRow | null }>('/api/reseller/stats', {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        if (!alive) return;
+        if (r.ok && r.data) {
+          setStats(r.data.stats); setCharts(r.data.charts); setTrafficLedger(r.data.trafficLedger);
+          setStatsError('');
+          delay = r.data.stats.livePending ? 3000 : 15000;
+        } else setStatsError(r.error || 'دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.');
+      } catch {
+        if (alive) setStatsError('دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.');
+      } finally {
+        busy = false;
+        if (alive) timer = setTimeout(refresh, delay);
       }
-    })();
-    return () => {
-      alive = false;
     };
-  }, [tab]);
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      alive = false; clearTimeout(timer); controller?.abort();
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [tab, statsRequestVersion]);
 
   const catalogByRef = new Map(inbounds.map(i => [refKey({ panelId: i.panelId, inboundId: i.inboundId }), i]));
   const visibleUsers = users.map(u => ({ ...u, inboundTags: (u.inboundRefs || []).flatMap(r => { const i = catalogByRef.get(refKey(r));return i ? [i.remark || i.tag] : []; }) }));
-  const statsReady = stats !== null;
-  const statsPending = !!stats?.livePending;
-  useEffect(() => {
-    if (tab !== 'stats' || !statsReady) return;
-    let alive = true;
-    const timer = setInterval(() => {
-      void api<{ stats: Record<string, number | boolean>; charts: StatsCharts; trafficLedger: ResellerTrafficRow | null }>("/api/reseller/stats", { signal: AbortSignal.timeout(8000) }).then(r => {
-        if (alive && r.ok && r.data) { setStats(r.data.stats); setCharts(r.data.charts); setTrafficLedger(r.data.trafficLedger); }
-      });
-    }, statsPending ? 3000 : 15000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [tab, statsReady, statsPending]);
+
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -374,7 +399,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
         {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
-        {tab === "stats" && permissions && <StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} />}
+        {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}>تلاش مجدد</Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
         {tab === "brand" && <BrandTab whitelabel={whitelabel} reload={load} />}
@@ -397,7 +422,7 @@ type StatsCharts = {
 };
 
 function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, number | boolean> | null; charts: StatsCharts | null; trafficLedger: ResellerTrafficRow | null }) {
-  if (!stats) return <div className="text-center py-16 text-muted-foreground">داده‌ای موجود نیست</div>;
+  if (!stats) return <div className="text-center py-16 text-muted-foreground" role="status">در انتظار دریافت آمار معتبر…</div>;
   const statusData = charts?.statusBreakdown.filter((s) => s.value > 0) || [];
   const liveAvailable = stats.liveAvailable !== false;
   const unavailableText = stats.livePending ? 'در حال دریافت آمار زنده…' : 'آمار زنده موقتاً در دسترس نیست';
@@ -1265,7 +1290,7 @@ function UsersTab({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="text-lg font-extrabold">کاربران من</h2>
           <Badge variant="outline" className="bg-[var(--brand-soft)] text-[var(--brand-deep)] border-[var(--brand)]/30">
             {faNum(users.length)} کاربر
@@ -1485,6 +1510,7 @@ function UsersTab({
                   <span className="font-medium">باقیمانده پول ترافیک شما:</span>
                   <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
                 </div>
+                {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم رزروشده برای عملیات باز: {faNum(Math.round(permissions.reservedGB! * 100) / 100)} گیگ · جزئیات در پیگیری عملیات</div>}
                 {permissions.consumedGB > 0 && (
                   <div className="text-[11px] text-muted-foreground">
                     مصرف قطعی (کاربران حذف/ریست‌شده): {faNum(Math.round(permissions.consumedGB * 100) / 100)} گیگ — به پول شما برنمی‌گردد
@@ -2161,7 +2187,7 @@ function AccountSettingsTab({ username }: { username: string }) {
   const [bridgeKeyBusy, setBridgeKeyBusy] = useState(false);
   const [bridgeKeyAction, setBridgeKeyAction] = useState<'rotate' | 'revoke' | null>(null);
   const [bridgeTestBusy, setBridgeTestBusy] = useState(false);
-  const [bridgeTestResult, setBridgeTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [bridgeTestResult, setBridgeTestResult] = useState<{ ok: boolean; msg: string; steps?: { label: string; state: "ready" | "action" | "unknown"; detail: string }[] } | null>(null);
   const [bridgeTestList, setBridgeTestList] = useState<{ id: number; tag: string; protocol: string; port: number }[]>([]);
 
   // آدرس پل 3x-ui برای اتصال ربات — پس از اولین رندر (دسترسی به location)
@@ -2195,15 +2221,15 @@ function AccountSettingsTab({ username }: { username: string }) {
     setBridgeTestBusy(true);
     setBridgeTestResult(null);
     setBridgeTestList([]);
-    const r = await api<{ ok: boolean; msg: string; inbounds: number; list?: { id: number; tag: string; protocol: string; port: number }[] }>(
+    const r = await api<{ ok: boolean; msg: string; inbounds: number; steps?: NonNullable<typeof bridgeTestResult>["steps"]; list?: { id: number; tag: string; protocol: string; port: number }[] }>(
       "/api/reseller/mirza/bridge-test",
       { method: "POST" }
     );
     setBridgeTestBusy(false);
     if (r.ok && r.data) {
-      setBridgeTestResult({ ok: r.data.ok, msg: r.data.msg });
+      setBridgeTestResult({ ok: r.data.ok, msg: r.data.msg, steps: r.data.steps });
       setBridgeTestList(r.data.list || []);
-      if (r.data.ok) toast({ title: "اتصال آماده است", description: r.data.msg });
+      if (r.data.ok) toast({ title: "پیش‌نیازها آماده‌اند", description: r.data.msg });
       else toast({ title: "آماده نیست", description: r.data.msg, variant: "destructive" });
     } else {
       toast({ title: "خطا", description: r.error, variant: "destructive" });
@@ -2568,8 +2594,8 @@ function AccountSettingsTab({ username }: { username: string }) {
                 <li>ربات را ذخیره کنید — از این به بعد فروش‌ها از همین پنل انجام می‌شود</li>
               </ol>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="outline" onClick={testBridge} disabled={bridgeTestBusy || !mirzaSavedEnabled}>
-                  {bridgeTestBusy ? <Spinner className="h-4 w-4" /> : <Plug className="h-4 w-4" />} بررسی لوکیشن‌های قابل فروش
+                <Button size="sm" variant="outline" onClick={testBridge} disabled={bridgeTestBusy}>
+                  {bridgeTestBusy ? <Spinner className="h-4 w-4" /> : <Plug className="h-4 w-4" />} بررسی اتصال و لوکیشن‌ها
                 </Button>
                 {bridgeTestResult && (
                   <span className={`text-[11px] font-medium ${bridgeTestResult.ok ? "tone-ok" : "tone-danger"}`} dir="auto">
@@ -2577,6 +2603,15 @@ function AccountSettingsTab({ username }: { username: string }) {
                   </span>
                 )}
               </div>
+              {bridgeTestResult?.steps && <ul className="space-y-2" aria-label="نتیجه بررسی اتصال فروش">
+                {bridgeTestResult.steps.map(step => <li key={step.label} className="rounded-lg border border-border p-2 text-[11px] [overflow-wrap:anywhere]">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="font-bold">{step.label}</span>
+                    <Badge variant="outline" className={step.state === "ready" ? "tone-ok" : step.state === "action" ? "tone-warn" : "text-muted-foreground"}>{step.state === "ready" ? "تأیید شد" : step.state === "action" ? "نیاز به اقدام" : "بررسی در ربات"}</Badge>
+                  </div>
+                  <p className="mt-1 text-muted-foreground">{step.detail}</p>
+                </li>)}
+              </ul>}
               {bridgeTestList.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[10px] text-muted-foreground">لوکیشن‌های آنلاین و مجاز فروش — در میرزا ۰٫۸٫۱ انتخاب با نام کاربری نمونه انجام می‌شود؛ مراحل ۶ و ۷ آموزش را ببینید:</div>

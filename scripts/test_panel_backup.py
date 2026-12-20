@@ -98,6 +98,16 @@ class BackupTests(unittest.TestCase):
         self.assertTrue((self.out / boundary['name']).exists())
         self.assertTrue((self.out / recent['name']).exists())
         self.assertEqual(unrelated.read_bytes(), b'keep')
+    def test_retention_preserves_last_verified_complete_backup_if_latest_is_partial(self):
+        old = self.make(now=self.now - 6*86400)
+        partial = self.make(panel_errors=[{'id':'missing','name':'Unavailable','error':'offline'}])
+        self.assertFalse(partial['complete'])
+        self.assertTrue((self.out / old['name']).exists())
+        self.assertTrue(backup.verify_archive(self.out / old['name'])['complete'])
+        self.assertEqual(backup.prune_archives(self.out, now=self.now), [])
+        fresh = self.make(now=self.now+1)
+        self.assertIn(old['name'], fresh['removed'])
+
     def test_retention_never_follows_symlinks_or_directories(self):
         self.need()
         result = self.make()

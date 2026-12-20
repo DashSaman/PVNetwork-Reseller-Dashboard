@@ -181,6 +181,9 @@ async function panelRequest<T>(
 ): Promise<PanelApiResult<T>> {
   const base = normalizeBase(auth.baseUrl);
   const method = init?.method || "GET";
+  const readOnlyClientPost = /^\/panel\/api\/clients\/(?:onlines|lastOnline|ips\/[^/]+)$/.test(path);
+  const mutation = method !== 'GET' && !readOnlyClientPost && /^\/panel\/api\/(clients\/|inbounds\/(add|update|del))/.test(path);
+  if (mutation) clearDisplayCache(sharedDisplayCache());
   let body: string | undefined;
   if (init?.json !== undefined) {
     body = JSON.stringify(init.json);
@@ -200,13 +203,13 @@ async function panelRequest<T>(
     const json = (await res.json()) as { success?: boolean; msg?: string; obj?: T } | null;
     if (!json) return { ok: false, msg: `پاسخ نامعتبر از پنل (HTTP ${res.status})` };
     if (json.success === true) {
-      const readOnlyClientPost = /^\/panel\/api\/clients\/(?:onlines|lastOnline|ips\/[^/]+)$/.test(path);
-      if (method !== "GET" && !readOnlyClientPost && /^\/panel\/api\/(clients\/|inbounds\/(add|update|del))/.test(path)) clearDisplayCache(sharedDisplayCache());
       return { ok: true, data: json.obj as T };
     }
     return { ok: false, msg: json.msg || "عملیات در پنل ناموفق بود" };
   } catch (e) {
     return { ok: false, msg: `خطای ارتباط با پنل: ${(e as Error).message}` };
+  } finally {
+    if (mutation) clearDisplayCache(sharedDisplayCache());
   }
 }
 
@@ -274,6 +277,17 @@ export async function getInbounds(auth: PanelAuth, options?: { timeoutMs?: numbe
   const r = await panelRequest<RawInbound[]>(auth, "/panel/api/inbounds/list", { timeoutMs: 60000, ...options });
   if (!r.ok || !Array.isArray(r.data)) return { ok: false, msg: r.msg };
   return { ok: true, data: r.data.map(parseInbound) };
+}
+
+/** Cheap catalog when the native version supplies all required option fields. */
+export async function getInboundOptions(auth: PanelAuth, signal?: AbortSignal): Promise<PanelApiResult<PanelInbound[]>> {
+  const result = await panelRequest<RawInbound[]>(auth, '/panel/api/inbounds/options', { timeoutMs: 4000, signal });
+  if (result.ok && Array.isArray(result.data) && result.data.every(i =>
+    Number.isSafeInteger(i.id) && i.id > 0 && typeof i.enable === 'boolean' &&
+    typeof i.protocol === 'string' && Number.isSafeInteger(i.port) && typeof i.tag === 'string')) {
+    return { ok: true, data: result.data.map(parseInbound) };
+  }
+  return getInbounds(auth, { timeoutMs: INBOUND_CATALOG_TIMEOUT_MS, signal });
 }
 
 /** رکوردهای یکپارچه کلاینت‌ها (3.7+) — برای یافتن subId/uuid/رمز هر ایمیل */

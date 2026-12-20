@@ -25,7 +25,11 @@ export async function GET() {
   });
 
   const [snapshot, primaryPanel] = await Promise.all([getAllPanelInboundsForUi(), getPrimaryPanel()]);
-  const dataComplete = snapshot.errors.length === 0 && snapshot.ok && !snapshot.pending && !snapshot.stale;
+  const freshPanels = new Set(snapshot.freshPanelIds ?? []);
+  const requiredByEmail = new Map(tracked.map(user => [user.email,
+    new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanel?.id || '').map(ref => ref.panelId)),
+  ]));
+  const observedByEmail = new Map<string, Set<string>>();
   const primary = primaryPanel?.id || '';
   const ownedPanels = scopeBridgeBundles(snapshot.panels, new Map(tracked.map(user => [user.email, {
     subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
@@ -37,7 +41,11 @@ export async function GET() {
   for (const bundle of ownedPanels) {
     for (const inb of bundle.inbounds) {
       for (const st of inb.clientStats) {
-        if (!trackedSet.has(st.email)) continue;
+        if (!trackedSet.has(st.email) || !Number.isFinite(st.total) || st.total < 0 ||
+            !Number.isSafeInteger(st.expiryTime) || typeof st.enable !== 'boolean') continue;
+        const seen = observedByEmail.get(st.email) ?? new Set<string>();
+        seen.add(bundle.panelId);
+        observedByEmail.set(st.email, seen);
         const live = usage.get(st.email);
         const cur = {
           usedBytes: live ? live.usedBytes : null,
@@ -59,10 +67,15 @@ export async function GET() {
   const fetchTimes = subscriptionFetchTimes(snapshot.panels, tracked);
   const GIB = 1024 * 1024 * 1024;
   const users = tracked.map((t) => {
-    const live = dataComplete ? liveByEmail.get(t.email) : undefined;
+    const required = requiredByEmail.get(t.email);
+    const confirmed = observedByEmail.get(t.email);
+    const complete = !!required?.size && [...required].every(id => freshPanels.has(id) && confirmed?.has(id));
+    const live = complete ? liveByEmail.get(t.email) : undefined;
     const usedBytes = live?.usedBytes;
     return {
       email: t.email,
+      subId: t.subId,
+      liveFresh: complete && !!live && live.usedBytes !== null,
       // null = پنل در دسترس نیست → مقدار قبلی را نگه دار (0 جعل نکن)
       usedGB: usedBytes != null ? Math.round((usedBytes / GIB) * 100) / 100 : null,
       totalGB: live ? Math.round((live.totalBytes ?? 0) / GIB * 100) / 100 : null,
@@ -75,7 +88,7 @@ export async function GET() {
   const res = NextResponse.json({
     users,
     panelConnected: snapshot.ok,
-    dataComplete,
+    dataComplete: snapshot.ok && users.every(user => user.liveFresh),
     panelErrors: snapshot.errors.length ? publicPanelErrors(snapshot.errors) : undefined,
     observedAt: snapshot.observedAt,
     pending: snapshot.pending || false,

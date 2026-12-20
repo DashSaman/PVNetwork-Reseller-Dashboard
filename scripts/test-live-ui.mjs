@@ -21,11 +21,14 @@ try{
   if(req.url==='/panel/api/inbounds/list'){
    reads++;res.writeHead(200,{'Content-Type':'application/json'});res.write('{"success":');
    await new Promise(r=>setTimeout(r,delay));
-   res.end(JSON.stringify(!fail)+',"obj":'+JSON.stringify(fail?null:[{id:1,port:443,protocol:'vless',tag:'mock',up:GB,down:2*GB,
-    settings:JSON.stringify({clients:[{email:'u1',id:'uuid-u1',totalGB:10*GB,expiryTime:expiry,enable:false},{email:'u2',id:'uuid-u2',totalGB:0,expiryTime:0,enable:true}]}),
+   res.end(JSON.stringify(!fail)+',"obj":'+JSON.stringify(fail?null:[{id:1,enable:true,nodeId:null,port:443,protocol:'vless',tag:'mock',up:GB,down:2*GB,
+    settings:JSON.stringify({clients:[{email:'u1',id:'uuid-u1',subId:'sub-u1',totalGB:10*GB,expiryTime:expiry,enable:false},{email:'u2',id:'uuid-u2',subId:'sub-u2',totalGB:0,expiryTime:0,enable:true}]}),
     clientStats:[{email:'u1',up:GB,down:2*GB,total:10*GB,expiryTime:expiry,enable:false},{email:'u2',up:0,down:0,total:0,expiryTime:0,enable:true}]}])+',"msg":"mock unavailable"}');return;
   }
-  res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({success:true,obj:[]}));
+  res.writeHead(200,{'Content-Type':'application/json'});
+  if (req.url==='/panel/api/server/status') {res.end(JSON.stringify({success:true,obj:{xray:{state:'running'}}}));return;}
+  if (req.url==='/panel/api/inbounds/options') {res.end(JSON.stringify({success:false,msg:'unsupported'}));return;}
+  res.end(JSON.stringify({success:true,obj:[]}));
  });await new Promise(r=>mock.listen(0,'127.0.0.1',r));
  const panel=await db.panelConfig.create({data:{name:'Delayed panel',baseUrl:`http://127.0.0.1:${mock.address().port}`,username:'mock',password:encryptSecret('mock'),apiToken:encryptSecret('mock')}});
  const admin=await db.adminUser.create({data:{username:'admin',password:hashPassword('LocalDemo123!')}});
@@ -40,18 +43,24 @@ try{
  for(const route of ['/api/reseller/bootstrap','/api/reseller/live-users','/api/admin/panel-summary','/api/reseller/stats','/api/admin/inbounds'])await api(route,'');
  let r=await api('/api/reseller/bootstrap',rc);
  check('bootstrap must not fake zero usage or unlimited expiry or active state',()=>{assert.equal(r.data.users[0].usedGB,null);assert.equal(r.data.users[0].expiryTime,null);assert.equal(r.data.users[0].enable,null);});
- check('bootstrap never exposes upstream panel identity',()=>{assert.ok(!JSON.stringify(r.data).includes('Delayed panel'));assert.equal(r.data.inbounds[0].panelName,'سرویس');});
+ check('bootstrap never exposes upstream panel identity',()=>{assert.ok(!JSON.stringify(r.data).includes('Delayed panel'));assert.deepEqual(r.data.inbounds,[]);assert.equal(reads,0);});
  const cold=await Promise.all([api('/api/admin/panel-summary'),api('/api/reseller/live-users',rc),api('/api/reseller/stats',rc),api('/api/admin/inbounds')]);
  check('cold admin and representative reads return promptly while remote body is delayed',()=>{for(const x of cold){assert.ok(x.ms<2200,`read took ${x.ms}ms`);assert.equal(x.data.pending,true);}});
  check('simultaneous admin and representative use one remote snapshot request',()=>assert.equal(reads,1));
  await new Promise(r=>setTimeout(r,3000));
  r=await api('/api/reseller/live-users',rc);const live=r.data.users.find(u=>u.email==='u1');
- check('delayed snapshot eventually reports true nonzero usage, expiration and disabled state',()=>{assert.equal(live.usedGB,3);assert.equal(live.expiryTime,expiry);assert.equal(live.enable,false);assert.equal(r.data.pending,false);});
+ check('delayed snapshot eventually reports true nonzero usage, expiration and disabled state',()=>{assert.equal(live.usedGB,3);assert.equal(live.expiryTime,expiry);assert.equal(live.enable,false);assert.equal(live.liveFresh,true);assert.equal(live.subId,'sub-u1');assert.equal(r.data.pending,false);});
  const unlimited=r.data.users.find(u=>u.email==='u2');check('known zero usage and unlimited expiry stay legitimate zeros',()=>{assert.equal(unlimited.usedGB,0);assert.equal(unlimited.expiryTime,0);});
  r=await api('/api/admin/panel-summary');check('admin receives real traffic totals and chart after background completion',()=>{assert.equal(r.data.panel.totalUp,GB);assert.equal(r.data.panel.totalDown,2*GB);assert.equal(r.data.trafficByInbound.length,1);assert.equal(r.data.pending,false);});
  check('admin owned-user ledger reports allocation, actual usage and sold-unused once',()=>{const t=r.data.trafficLedger.totals;assert.equal(t.allocatedToResellersGB,100);assert.equal(t.soldToUsersGB,20);assert.equal(t.unsoldGB,80);assert.equal(t.actualUsedGB,3);assert.equal(t.soldButUnusedGB,17);});
  const overview=await api('/api/admin/overview');check('local overview provides inventory without inventing live usage',()=>{assert.equal(overview.data.trafficLedger.totals.soldToUsersGB,20);assert.equal(overview.data.trafficLedger.totals.actualUsedGB,null);});
  const readCount=reads;await Promise.all([api('/api/admin/panel-summary'),api('/api/reseller/live-users',rc)]);check('warm UI reads reuse completed snapshot',()=>assert.equal(reads,readCount));
+ delay=9000;
+ let selector=await api('/api/reseller/inbounds?display=1',rc);
+ check('slow selector responds promptly with pending rather than a false selectable result',()=>{assert.equal(selector.data.pending,true);assert.equal(selector.data.inbounds.length,0);assert.ok(selector.ms<2200)});
+ for(let n=0;n<20&&selector.data.pending;n++){await new Promise(r=>setTimeout(r,700));selector=await api('/api/reseller/inbounds?display=1',rc)}
+ check('selector completes a slow valid catalog with public names',()=>{assert.equal(selector.data.pending,false);assert.equal(selector.data.inbounds[0].panelName,'سرویس');assert.equal(selector.data.inbounds[0].inboundId,1)});
+ delay=2600;
  const foreign=await db.reseller.create({data:{username:'private_other_owner',password:hashPassword('LocalDemo123!'),trafficPoolGB:5000}});
  await db.resellerUser.create({data:{resellerId:foreign.id,email:'foreign-only-client',trafficGB:100,panelId:panel.id,inboundIds:JSON.stringify([{panelId:panel.id,inboundId:1}])}});
  const scoped=await api('/api/reseller/stats',rc);check('reseller ledger is scoped to its owner and cannot leak another reseller',()=>{assert.equal(scoped.status,200);assert.equal(scoped.data.trafficLedger.id,owner.id);assert.equal(scoped.data.trafficLedger.soldGB,20);assert.equal(scoped.data.trafficLedger.soldButUnusedGB,17);assert.equal(scoped.data.trafficLedger.actualUsedGB,3);const body=JSON.stringify(scoped.data);for(const privateValue of [foreign.id,foreign.username,'foreign-only-client'])assert.ok(!body.includes(privateValue));});
@@ -70,6 +79,19 @@ try{
   try{
    const context=await browser.newContext({viewport:{width:1440,height:1000}});await context.addCookies([{name:'rp_session',value:ac.slice(11),url:base}]);
    const page=await context.newPage();await page.goto(base);await page.getByRole('button',{name:'به‌روزرسانی',exact:true}).waitFor();
+   async function responsive(name){
+    for(const theme of ['dark','light']){
+     const isDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+     if(isDark!==(theme==='dark'))await page.getByRole('button',{name:theme==='dark'?'حالت تاریک':'حالت روشن',exact:true}).click();
+     for(const viewportWidth of [320,360,390,768,1440]){
+      await page.setViewportSize({width:viewportWidth,height:844});
+      const width=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
+      check(name+' fits '+viewportWidth+'px in '+theme,()=>assert.ok(width.scroll<=width.client+1,name+' '+theme+' '+viewportWidth+' '+JSON.stringify(width)));
+     }
+    }
+    await page.setViewportSize({width:390,height:844});
+   }
+   await responsive('admin dashboard');
    await page.screenshot({path:path.join(dir,'admin-traffic-desktop.png'),fullPage:true});
    await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(dir,'admin-traffic-mobile.png'),fullPage:true});
    const width=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
@@ -97,6 +119,8 @@ try{
    check('changed cookie role mounts actual representative session',()=>assert.ok(true));
    assert.ok(!(await page.locator('body').innerText()).includes('Delayed panel'));
    check('representative page hides upstream identity',()=>assert.ok(true));
+   await page.getByRole('row').filter({hasText:'u1'}).waitFor({timeout:20000});
+   await responsive('reseller users');
    let editPayload;
    await page.route('**/api/reseller/users/u1',async route=>{editPayload=route.request().postDataJSON();await route.fulfill({status:200,contentType:'application/json',body:'{"ok":true}'});});
    const userRow=page.getByRole('row').filter({hasText:'u1'});await userRow.locator('button[title="ویرایش"]:enabled').click({timeout:20000});
@@ -112,6 +136,13 @@ try{
    check('reseller donut includes purple unused and amber used with exact quantities',()=>{assert.ok(donutLabel.includes('۱۷ GB'));assert.ok(donutLabel.includes('۳ GB'));assert.ok(donutBackground.includes('139, 92, 246'));assert.ok(donutBackground.includes('245, 158, 11'));});
    await page.screenshot({path:path.join(dir,'reseller-quota-chart-mobile.png'),fullPage:true});
    const ownWidth=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));check('reseller volume chart fits mobile viewport',()=>assert.ok(ownWidth.scroll<=ownWidth.client+1));
+   await responsive('reseller usage');
+   await page.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();
+   await page.getByRole('heading',{name:'اتصال فروش به میرزا',exact:true}).waitFor();
+   await responsive('reseller settings');
+   await page.getByRole('button',{name:'پیگیری عملیات',exact:true}).click();
+   await page.getByRole('heading',{name:'پیگیری عملیات کاربران',exact:true}).waitFor();
+   await responsive('reseller operations');
    await context.close();
   }finally{await browser.close();}
  }

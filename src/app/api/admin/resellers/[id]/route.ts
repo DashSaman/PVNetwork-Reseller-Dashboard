@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/session";
 import { hashPassword } from "@/lib/crypto";
-import { getAllPanelInbounds, getPrimaryPanel } from "@/lib/panel-manager";
+import { getAllPanelInboundsFresh, getPrimaryPanel } from "@/lib/panel-manager";
 import { scheduleInboundRevocations, runInboundRevocationWorker, markInboundGrantChange } from '@/lib/inbound-revocation';
 import { logActivity } from "@/lib/logger";
 import { refKey, withResellerLock, type InboundRef } from "@/lib/reseller-helpers";
@@ -112,7 +112,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     let scheduled = 0;
 
     if (newRefs) {
-      const panelResult = await getAllPanelInbounds();
+      const panelResult = await getAllPanelInboundsFresh();
       const metaMap = new Map<string, { tag: string; protocol: string; port: number; remark: string }>();
       if (panelResult.ok) {
         for (const p of panelResult.panels) {

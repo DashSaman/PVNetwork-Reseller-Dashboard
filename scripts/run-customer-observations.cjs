@@ -14,7 +14,8 @@ const { PrismaClient } = require('@prisma/client');
     const result = await response.json();
     if (response.status === 409 && result.busy) { console.log(JSON.stringify({ busy: true }));return; }
     if (!response.ok) throw Error(`Observation HTTP ${response.status}`);
-    console.log(JSON.stringify({ observed: result.observed, skipped: result.skipped }));
-    if (result.skipped) process.exitCode = 2;
+    console.log(JSON.stringify({ observed: result.observed, skipped: result.skipped, failures: result.failures || 0 }));
+    if (result.failures) process.exitCode = 1;
+    else if (result.skipped) process.exitCode = 2;
   } finally { await db.$disconnect(); }
 })().catch(e => { console.error(e.message);process.exitCode = 1; });

@@ -9,18 +9,7 @@ export function canonicalUserUsage(
   panels: { panelId: string; inbounds: { clientStats: { email: string; up?: number; down?: number }[] }[] }[],
   email: string
 ): CanonicalUsage {
-  let upBytes = 0, downBytes = 0;
-  for (const bundle of panels) {
-    let winner: { up: number; down: number } | null = null;
-    for (const inb of bundle.inbounds) {
-      const st = inb.clientStats.find((c) => c.email === email);
-      if (st && (st.up || 0) + (st.down || 0) > (winner ? winner.up + winner.down : -1)) {
-        winner = { up: st.up || 0, down: st.down || 0 };
-      }
-    }
-    if (winner) { upBytes += winner.up; downBytes += winner.down; }
-  }
-  return { upBytes, downBytes, usedBytes: upBytes + downBytes };
+  return canonicalUsageByEmail(panels, email).get(email) ?? { upBytes: 0, downBytes: 0, usedBytes: 0 };
 }
 
 import { db } from "@/lib/db";
@@ -162,7 +151,8 @@ export async function withResellerLock<T>(resellerId: string, fn: () => Promise<
  * (برندهٔ هر پنل = رکورد با بیشینهٔ up+down؛ بین پنل‌ها جمع برنده‌ها)
  */
 export function canonicalUsageByEmail(
-  panels: { panelId: string; inbounds: { clientStats: { email: string; up?: number; down?: number }[] }[] }[]
+  panels: { panelId: string; inbounds: { clientStats: { email: string; up?: number; down?: number }[] }[] }[],
+  onlyEmail?: string,
 ): Map<string, CanonicalUsage> {
   // برنده به تفکیک پنل — سپس جمع برنده‌ها بین پنل‌ها (همان معناشناسی canonicalUserUsage)
   const perPanel = new Map<string, Map<string, { up: number; down: number }>>();
@@ -170,7 +160,9 @@ export function canonicalUsageByEmail(
     const winners = perPanel.get(bundle.panelId) ?? new Map<string, { up: number; down: number }>();
     for (const inb of bundle.inbounds) {
       for (const st of inb.clientStats) {
-        const cur = { up: st.up || 0, down: st.down || 0 };
+        if (onlyEmail !== undefined && st.email !== onlyEmail) continue;
+        const cur = { up: st.up ?? 0, down: st.down ?? 0 };
+        if (!Number.isFinite(cur.up) || cur.up < 0 || !Number.isFinite(cur.down) || cur.down < 0) continue;
         const prev = winners.get(st.email);
         if (!prev || cur.up + cur.down > prev.up + prev.down) winners.set(st.email, cur);
       }

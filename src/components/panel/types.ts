@@ -62,6 +62,7 @@ export type ResellerPermissions = {
   allocatedGB: number;
   consumedGB: number;
   forfeitedGB?: number;
+  reservedGB?: number;
   remainingGB: number;
 };
 

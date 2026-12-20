@@ -12,6 +12,7 @@ type PanelHealth = {
   lastLatencyMs: number;
   lastFailureAt: number;
 };
+const healthVersions = ((globalThis as { __pvnetHealthVersions?: Map<string, number> }).__pvnetHealthVersions ??= new Map());
 const healthStore: Map<string, PanelHealth> = ((globalThis as { __pvnetHealth?: Map<string, PanelHealth> }).__pvnetHealth ??= new Map());
 
 const OFFLINE_FAILURES = 3; // بعد از ۳ شکست متوالی
@@ -46,7 +47,15 @@ export async function GET() {
   const admin = await requireAdmin();
   if (!admin) return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
 
-  const configured = (await db.panelConfig.count({ where: { active: true } })) > 0;
+  const active = await db.panelConfig.findMany({ where: { active: true }, select: { id: true, updatedAt: true } });
+  const activeIds = new Set(active.map(panel => panel.id));
+  const configured = active.length > 0;
+  for (const id of healthStore.keys()) if (!activeIds.has(id)) { healthStore.delete(id); healthVersions.delete(id); }
+  for (const config of active) {
+    const version = config.updatedAt.getTime();
+    if (healthVersions.get(config.id) !== version) healthStore.delete(config.id);
+    healthVersions.set(config.id, version);
+  }
   const snapshot = await getAllPanelInboundsForUi();
   const primary = await getPrimaryPanel();
   const trafficLedger = await getAdminTrafficLedger(snapshot, primary?.id || "");
@@ -73,11 +82,12 @@ export async function GET() {
   }
 
   // health state per panel
-  const t0 = Date.now();
-  for (const b of snapshot.panels) if ((snapshot.observedAt || 0) > (healthStore.get(b.panelId)?.lastSuccessAt || 0)) {
-    const h = updateHealth(b.panelId, true, Date.now() - t0); h.lastSuccessAt = snapshot.observedAt || Date.now();
+  for (const observation of snapshot.panelObservations ?? []) if (activeIds.has(observation.panelId) &&
+      observation.observedAt > (healthStore.get(observation.panelId)?.lastSuccessAt || 0)) {
+    const h = updateHealth(observation.panelId, true, observation.latencyMs ?? 0);
+    h.lastSuccessAt = observation.observedAt;
   }
-  for (const e of snapshot.errors) if ((e.failedAt || 0) > (healthStore.get(e.panelId)?.lastFailureAt || 0)) {
+  for (const e of snapshot.errors) if (activeIds.has(e.panelId) && (e.failedAt || 0) > (healthStore.get(e.panelId)?.lastFailureAt || 0)) {
     const h = updateHealth(e.panelId, false, 0); h.lastFailureAt = e.failedAt || Date.now();
   }
   const allHealths = [...healthStore.values()];
@@ -89,7 +99,18 @@ export async function GET() {
         ? "ONLINE"
         : "OFFLINE";
 
+  const observation = await db.setting.findUnique({ where: { key: 'customerObservationHealth' }, select: { value: true } });
+  let observationHealth: { completedAt: number; observed: number; skipped: number; failures: number; overdue: boolean } | null = null;
+  try {
+    const status = JSON.parse(observation?.value || 'null');
+    if (status && Number.isSafeInteger(status.completedAt) && Number.isSafeInteger(status.observed) &&
+        Number.isSafeInteger(status.skipped) && Number.isSafeInteger(status.failures)) {
+      observationHealth = { completedAt: status.completedAt, observed: status.observed, skipped: status.skipped,
+        failures: status.failures, overdue: Date.now() - status.completedAt > 65 * 60000 };
+    }
+  } catch { /* Leave health unknown when no verified run exists. */ }
   const res = NextResponse.json({
+    observationHealth,
     panel: {
       connected: snapshot.ok,
       panelsCount: snapshot.panels.length,

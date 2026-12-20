@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
-import { getResellerWithAccess, getAllocatedGB, getConsumedGB, bytesToGB } from "@/lib/reseller-helpers";
-import { getQuotaState } from "@/lib/accounting-ops";
+import { getResellerWithAccess, parseInboundRefs } from "@/lib/reseller-helpers";
+import { scopeBridgeBundles } from "@/lib/bridge-snapshot";
 import { getAllPanelInboundsForUi } from "@/lib/panel-manager";
 import { publicLocationLabel } from "@/lib/reseller-presentation";
 import { getAdminTrafficLedger, type AdminTrafficLedger } from "@/lib/admin-traffic-ledger";
@@ -16,7 +16,6 @@ export async function GET() {
   if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
 
   const usersCount = await db.resellerUser.count({ where: { resellerId: reseller.id } });
-  const [allocatedGB, consumedGB] = await Promise.all([getAllocatedGB(reseller.id), getConsumedGB(reseller.id)]);
   const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
   const primaryPanelId = primaryPanel?.id || "";
 
@@ -43,11 +42,15 @@ export async function GET() {
     const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
     const trackedMap = new Map(tracked.map((t) => [t.email, t]));
     const emails = new Set(tracked.map((t) => t.email));
+    const scopedPanels = scopeBridgeBundles(panelResult.panels, new Map(tracked.map(user => [user.email, {
+      subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanelId).map(ref => ref.panelId)),
+    }])));
+
 
     // مصرف واقعی هر کاربر = جمع مصرف به تفکیک پنل (داخل پنل: بیشینه بین اینباندها)
     const usagePerEmail = new Map<string, { used: number; total: number }>();
 
-    for (const bundle of panelResult.panels) {
+    for (const bundle of scopedPanels) {
       const panelStatByEmail = new Map<string, { used: number; total: number }>();
       for (const inb of bundle.inbounds) {
         let inboundUsed = 0;
@@ -94,7 +97,7 @@ export async function GET() {
       else { prev.total = Math.max(prev.total, u.total); prev.used = Math.max(prev.used, u.used); }
     }
     if (panelResult.ok) {
-      for (const bundle of panelResult.panels) {
+      for (const bundle of scopedPanels) {
         for (const inb of bundle.inbounds) {
           for (const stat of inb.clientStats) {
             if (!emails.has(stat.email)) continue;
@@ -127,7 +130,7 @@ export async function GET() {
       });
     }
     topUsers.sort((a, b) => b.usedGB - a.usedGB);
-    totalUsedGB = topUsers.reduce((s, u) => s + u.usedGB, 0);
+    totalUsedGB = [...usagePerEmail.values()].reduce((sum, u) => sum + u.used, 0) / 1073741824;
   }
 
   return NextResponse.json({
@@ -142,12 +145,12 @@ export async function GET() {
       totalQuotaGB: Math.round(totalQuotaGB * 100) / 100,
       multiLocation: reseller.multiLocation,
       trafficPoolGB: reseller.trafficPoolGB,
-      allocatedGB,
-      consumedGB,
-      remainingGB: (await getQuotaState(reseller.id, reseller)).remaining,
+      allocatedGB: trafficLedger?.soldGB ?? 0,
+      consumedGB: trafficLedger?.consumedHistoricalGB ?? 0,
+      remainingGB: trafficLedger?.unsoldGB ?? 0,
       inboundsCount: reseller.inbounds.length,
       panelConnected: panelResult.ok,
-      liveAvailable: panelResult.ok && panelResult.errors.length === 0,
+      liveAvailable: !!trafficLedger && trafficLedger.usageKnownUsers === usersCount && panelResult.ok && !panelResult.pending && !panelResult.stale && panelResult.errors.length === 0,
       livePending: panelResult.pending || false,
       liveStale: panelResult.stale || panelResult.errors.length > 0,
     },

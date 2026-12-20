@@ -95,6 +95,7 @@ type TrafficLedger = {
 };
 
 type PanelSummaryData = {
+  observationHealth?: { completedAt: number; observed: number; skipped: number; failures: number; overdue: boolean } | null;
   panel: {
     connected: boolean;
     panelsCount: number;
@@ -183,17 +184,17 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
     <div className="min-h-screen flex flex-col">
       {/* هدر */}
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <PvLogo size={38} />
-            <div className="leading-tight">
+        <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-2 px-2 py-2 sm:gap-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <PvLogo size={38} className="shrink-0" />
+            <div className="min-w-0 leading-tight [overflow-wrap:anywhere]">
               <div className="text-sm font-extrabold">
                 سامانه نمایندگی <span className="brand-gradient-text">{brand}</span>
               </div>
               <div className="text-[10px] text-muted-foreground">مدیریت کل سامانه</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <span className="hidden sm:inline text-xs text-muted-foreground">
               ادمین: <span dir="ltr" className="font-semibold">{session.username}</span>
             </span>
@@ -346,7 +347,7 @@ function OverviewTab({
               <div className="text-xs text-muted-foreground">
                 {panelLoading ? "در حال دریافت وضعیت زنده..."
                 : panelError ? panelError
-                : panelState === "ONLINE" && panel ? `${faNum(panel.inbounds)} اینباند · ${faNum(panel.clients)} کلاینت${panelRefreshing ? " · در حال تازه‌سازی" : ""}`
+                : panelState === "ONLINE" && panel ? `${faNum(panel.inbounds)} اینباند · ${faNum(panel.clients)} عضویت اینباند${panelRefreshing ? " · در حال تازه‌سازی" : ""}`
                 : panelState === "DEGRADED" ? "آخرین وضعیت موفق حفظ شده — در حال تلاش مجدد"
                 : panelState === "NOT_CONFIGURED" ? "از تب تنظیمات یک پنل اضافه کنید"
                 : "مهلت دریافت اطلاعات زنده تمام شد"}
@@ -358,6 +359,12 @@ function OverviewTab({
           </Button>
         </CardContent>
       </Card>
+
+      {stats.users > 0 && panelSummary && <div role="status" className={`rounded-lg border p-3 text-xs ${!panelSummary.observationHealth || panelSummary.observationHealth.overdue || panelSummary.observationHealth.failures ? 'tone-warn' : 'text-muted-foreground'}`}>
+        {panelSummary.observationHealth
+          ? `آخرین ثبت دوره‌ای مصرف: ${new Date(panelSummary.observationHealth.completedAt).toLocaleString('fa-IR')} · ${faNum(panelSummary.observationHealth.observed)} مشاهدهٔ معتبر · ${faNum(panelSummary.observationHealth.skipped)} در انتظار${panelSummary.observationHealth.overdue ? ' · عقب‌افتادگی زمان‌بند' : ''}${panelSummary.observationHealth.failures ? ' · بعضی نمایندگان نیاز به بررسی دارند' : ''}`
+          : 'هنوز نتیجهٔ ثبت دوره‌ای جدید دریافت نشده است.'}
+      </div>}
 
       {/* آمار */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { logActivity } from "./logger";
-import { getResellerWithAccess, withResellerLock } from './reseller-helpers';
+import { getResellerWithAccess } from './reseller-helpers';
 
 /**
  * اعلان‌های تلگرام — هر نماینده بات خودش را دارد (وایت‌لیبل دوستانه)
@@ -86,7 +86,7 @@ export async function notifyUserCreated(
   kind: "single" | "bulk"
 ): Promise<void> {
   if (users.length === 0) return;
-  const brand = reseller.brandName || "پنل نمایندگی";
+  const brand = escapeHtml(reseller.brandName || "پنل نمایندگی");
   const lines = users.map(
     (u) =>
       `👤 <b>${escapeHtml(u.email)}</b>\n📦 سهمیه: ${u.trafficGB > 0 ? u.trafficGB + " GB" : "نامحدود"}${u.subLink ? `\n🔗 ${escapeHtml(u.subLink)}` : ""}`
@@ -114,8 +114,8 @@ async function loadAlertMap(resellerId: string): Promise<AlertMap> {
 
 async function saveAlertMap(resellerId: string, map: AlertMap): Promise<void> {
   const key = `tgAlerts:${resellerId}`;
-  // نگه‌داری حداکثر ۵۰۰ رکورد اخیر
-  const entries = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 500);
+  // نگه‌داری حداکثر ۲۰۰۰ رکورد اخیر
+  const entries = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 2000);
   const value = JSON.stringify(Object.fromEntries(entries));
   await db.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
 }
@@ -126,55 +126,64 @@ export type ThresholdAlert = { email: string; name: string | null; type: "usage"
  * هشدار آستانه مصرف (۸۰٪+) و انقضا نزدیک (۳ روز) — با نرخ محدود ۱۲ ساعته
  * از route کاربران صدا زده می‌شود (بدون بلاک کردن پاسخ)
  */
+const alertDeliveries = new Map<string, Promise<void>>();
+
 export async function sendThresholdAlerts(
   reseller: ResellerTg & { brandName: string | null },
   alerts: ThresholdAlert[]
 ): Promise<void> {
-  return withResellerLock(reseller.id, async () => {
+  const prior = alertDeliveries.get(reseller.id);
+  if (prior) return prior;
+  const task = (async () => {
     const current = await getResellerWithAccess(reseller.id);
     if (current) await sendThresholdAlertsLocked(current, alerts);
-  });
+  })();
+  alertDeliveries.set(reseller.id, task);
+  try { await task; }
+  finally { if (alertDeliveries.get(reseller.id) === task) alertDeliveries.delete(reseller.id); }
 }
 
+/** Delivery has its own lock. A slow external notification never holds a
+ * quota-operation lock. Keep per-channel checkpoints after each batch. */
 async function sendThresholdAlertsLocked(reseller: ResellerTg & { brandName: string | null }, alerts: ThresholdAlert[]): Promise<void> {
-  const tgReady = !!reseller.tgEnabled && !!reseller.tgBotToken && !!reseller.tgChatId;
-  const mirzaReady = !!reseller.mirzaEnabled && !!reseller.mirzaBotToken && !!reseller.mirzaChatId;
-  if ((!tgReady && !mirzaReady) || alerts.length === 0) return;
-
+  const channels = [
+    { name: 'telegram', enabled: !!reseller.tgEnabled && !!reseller.tgBotToken && !!reseller.tgChatId, send: notifyReseller },
+    { name: 'mirza', enabled: !!reseller.mirzaEnabled && !!reseller.mirzaBotToken && !!reseller.mirzaChatId, send: notifyMirza },
+  ].filter(channel => channel.enabled);
+  if (!channels.length || !alerts.length) return;
   const map = await loadAlertMap(reseller.id);
-  const now = Date.now();
-  const pending: ThresholdAlert[] = [];
-  for (const a of alerts) {
-    const k = `${a.type}:${a.email}`;
-    if (!map[k] || now - map[k] > ALERT_INTERVAL_MS) {
-      pending.push(a);
-      map[k] = now;
-    }
-  }
-  if (pending.length === 0) return;
-
-  const brand = reseller.brandName || "پنل نمایندگی";
-  const usage = pending.filter((a) => a.type === "usage");
-  const expiry = pending.filter((a) => a.type === "expiry");
-  const lines: string[] = [`⚠️ <b>${brand}</b> — هشدار مصرف`];
-  if (usage.length) {
-    lines.push("<b>مصرف نزدیک سقف سهمیه:</b>");
-    for (const u of usage) lines.push(`• ${escapeHtml(u.email)} — ${u.pct ?? 100}٪ مصرف شده`);
-  }
-  if (expiry.length) {
-    lines.push("<b>انقضای نزدیک:</b>");
-    for (const u of expiry) lines.push(`• ${escapeHtml(u.email)} — ${u.days ?? 0} روز مانده`);
-  }
-  const r = await notifyAllChannels(reseller, lines.join("\n"));
-  if (r.ok) {
-    await saveAlertMap(reseller.id, map);
-    await logActivity({
-      actorType: "RESELLER",
-      actorName: reseller.username,
-      action: "اعلان هشدار مصرف",
-      detail: `${pending.length} هشدار ارسال شد`,
-      resellerId: reseller.id,
+  for (const channel of channels) {
+    const now = Date.now();
+    const prefix = channel.name + ':';
+    const pending = alerts.filter(alert => {
+      const key = alert.type + ':' + alert.email;
+      return now - Math.max(map[prefix + key] || 0, map[key] || 0) > ALERT_INTERVAL_MS &&
+        now - (map['attempt:' + prefix + key] || 0) > 30 * 60000;
     });
+    if (!pending.length) continue;
+    // At most ten alerts per message; safely below Telegram's message limit.
+    for (let offset = 0; offset < pending.length; offset += 10) {
+      const current = await getResellerWithAccess(reseller.id);
+      if (!current) return;
+      const batch = pending.slice(offset, offset + 10);
+      const keys = batch.map(alert => prefix + alert.type + ':' + alert.email);
+      for (const key of keys) map['attempt:' + key] = Date.now();
+      await saveAlertMap(reseller.id, map);
+      const brand = escapeHtml((current.brandName || "پنل نمایندگی").slice(0, 120));
+      const lines = [`⚠️ <b>${brand}</b> — هشدار مصرف و انقضا`];
+      for (const alert of batch) lines.push(alert.type === 'usage'
+        ? `• ${escapeHtml(alert.email)} — ${alert.pct ?? 100}٪ مصرف شده`
+        : `• ${escapeHtml(alert.email)} — ${alert.days ?? 0} روز مانده`);
+      const result = await channel.send(current, lines.join("\n")).catch(() => ({ ok: false }));
+      if (result.ok) {
+        for (const key of keys) { map[key] = Date.now(); delete map['attempt:' + key]; }
+        await saveAlertMap(reseller.id, map);
+        await logActivity({ actorType: "RESELLER", actorName: current.username, action: "اعلان هشدار مصرف",
+          detail: `${batch.length} هشدار در ${channel.name === 'mirza' ? 'میرزا' : 'تلگرام'} ارسال شد`, resellerId: current.id });
+      } else {
+        console.warn('[threshold-alerts] channel delivery unconfirmed');
+      }
+    }
   }
 }
 

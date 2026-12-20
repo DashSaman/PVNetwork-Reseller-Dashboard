@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { decryptSecret } from "./crypto";
 import { panelLogin, getInbounds, getOnlineEmails, getClientIps, getClientIpsLegacy, type PanelAuth, type PanelInbound, type PanelClientStat } from "./panel";
 import type { PanelConfig } from "@prisma/client";
-import { readDisplayEntry, sharedDisplayCache, clearDisplayCache } from "./display-cache";
+import { readDisplayEntry, sharedDisplayCache, clearDisplayCache, inventoryGeneration } from "./display-cache";
 import { getNodePeers } from "./node-peer-config";
 
 /**
@@ -101,6 +101,7 @@ export type AllPanelsResult = {
   observedAt?: number | null;
   freshPanelIds?: string[];
   pendingPanelIds?: string[];
+  panelObservations?: { panelId: string; observedAt: number; latencyMs: number | null }[];
 };
 
 /** دریافت اینباندهای همه پنل‌ها — پنل‌های مستقل به‌صورت هم‌زمان خوانده می‌شوند (پنل کند، بقیه را نگه نمی‌دارد) */
@@ -182,12 +183,14 @@ export async function getAllPanelInboundsForUi(): Promise<AllPanelsResult> {
     stale: entries.some(e => e.result.stale),
     freshPanelIds: entries.filter(({ result }) => result.value && !result.stale && !result.pending && !result.error).map(({ p }) => p.id),
     pendingPanelIds: entries.filter(({ result }) => result.pending).map(({ p }) => p.id),
+    panelObservations: entries.flatMap(({ p, result }) => result.value && result.observedAt
+      ? [{ panelId: p.id, observedAt: result.observedAt, latencyMs: result.latencyMs }] : []),
     observedAt: entries.filter(e => e.result.value && e.result.observedAt).reduce<number | null>((t, e) => Math.min(t ?? Infinity, e.result.observedAt!), null),
   };
 }
 
 // ---- single-flight خواندنی: هم‌زمانی + TTL بسیار کوتاه — هرگز برای عملیات تخریبی/حسابداری ----
-type Flight = { at: number; promise: Promise<AllPanelsResult> };
+type Flight = { key: string; completedAt?: number; promise: Promise<AllPanelsResult> };
 const readFlight: { current: Flight | null } = ((globalThis as { __pvnetReadFlight?: { current: Flight | null } }).__pvnetReadFlight ??= { current: null });
 const READ_TTL_MS = 1500;
 
@@ -197,17 +200,29 @@ const READ_TTL_MS = 1500;
  * مسیرهای تخریفی/حسابداری باید getAllPanelInboundsFresh را مستقیم صدا بزنند (هرگز stale).
  */
 export async function getAllPanelInbounds(): Promise<AllPanelsResult> {
-  const now = Date.now();
-  if (readFlight.current && now - readFlight.current.at < READ_TTL_MS) {
-    return readFlight.current.promise;
+  const generation = inventoryGeneration();
+  const configs = await getAllPanels();
+  const key = JSON.stringify([generation, configs.filter(p => p.active).map(p => [p.id, p.updatedAt.getTime()])]);
+  const active = readFlight.current;
+  if (active?.key === key && (active.completedAt === undefined || Date.now() - active.completedAt < READ_TTL_MS)) {
+    return active.promise;
   }
-  const promise = getAllPanelInboundsFresh();
-  readFlight.current = { at: now, promise };
-  try {
-    return await promise;
-  } finally {
-    if (readFlight.current && readFlight.current.promise === promise) readFlight.current = null;
-  }
+  const flight: Flight = { key, promise: undefined! };
+  flight.promise = getAllPanelInboundsFresh().then(async result => {
+    const latest = (await getAllPanels()).filter(p => p.active).map(p => [p.id, p.updatedAt.getTime()]);
+    if (readFlight.current !== flight || key !== JSON.stringify([inventoryGeneration(), latest])) {
+      if (readFlight.current === flight) readFlight.current = null;
+      return { ...result, ok: false, stale: true, msg: 'اطلاعات پنل در حین دریافت تغییر کرد' };
+    }
+    if (!result.ok || result.errors.length) readFlight.current = null;
+    else flight.completedAt = Date.now();
+    return result;
+  }).catch(error => {
+    if (readFlight.current === flight) readFlight.current = null;
+    throw error;
+  });
+  readFlight.current = flight;
+  return flight.promise;
 }
 
 /** سازگاری با کد قبلی — اینباندهای پنل اصلی */

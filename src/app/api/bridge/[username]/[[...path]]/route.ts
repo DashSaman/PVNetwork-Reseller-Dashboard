@@ -193,6 +193,14 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
   const panelResult = await getSelectableInboundCatalog();
 
   const allowed = await allowedRefsResolved(reseller);
+  if (!panelResult.panels.length || panelResult.failedPanelIds.some(id => [...allowed].some(ref => ref.startsWith(id + '::')))) {
+    return xui(false, 'بررسی لوکیشن‌های مجاز موقتاً ناموفق بود؛ دوباره تلاش کنید');
+  }
+  const grantCounts = new Map<number, number>();
+  for (const ref of allowed) {
+    const id = Number(ref.split('::').at(-1));
+    grantCounts.set(id, (grantCounts.get(id) ?? 0) + 1);
+  }
   const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
   const primary = (await getPrimaryPanel())?.id || '';
   const identities = new Map(tracked.map(user => [user.email, {
@@ -202,7 +210,7 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
   const obj: unknown[] = [];
   for (const bundle of scopeBridgeBundles(panelResult.panels, identities)) {
     for (const inb of bundle.inbounds) {
-      if (!allowed.has(refKey({ panelId: bundle.panelId, inboundId: inb.id })) || !panelResult.available.has(refKey({ panelId: bundle.panelId, inboundId: inb.id }))) continue;
+      if (grantCounts.get(inb.id) !== 1 || !allowed.has(refKey({ panelId: bundle.panelId, inboundId: inb.id })) || !panelResult.available.has(refKey({ panelId: bundle.panelId, inboundId: inb.id }))) continue;
       obj.push({
         id: inb.id,
         port: inb.port,
@@ -218,7 +226,7 @@ async function bridgeInboundList(reseller: ResellerWithInbounds) {
       });
     }
   }
-  return xui(true, "", obj);
+  return xui(true, [...grantCounts.values()].some(n => n > 1) ? 'شناسه‌های مشترک چند پنل تا رفع ابهام در فهرست قرار نگرفتند' : "", obj);
 }
 
 // ============================================================ کلاینت‌ها
@@ -226,7 +234,7 @@ async function bridgeClientList(reseller: ResellerWithInbounds) {
   const [panelResult, tracked, primaryPanel] = await Promise.all([
     getAllPanelInbounds(), db.resellerUser.findMany({ where: { resellerId: reseller.id } }), getPrimaryPanel(),
   ]);
-  if (!panelResult.ok) return xui(false, 'اطلاعات زندهٔ حساب‌ها در دسترس نیست');
+  if (!panelResult.ok || panelResult.stale) return xui(false, 'اطلاعات زندهٔ حساب‌ها در دسترس نیست');
   const primary = primaryPanel?.id || '';
   const identities = new Map(tracked.map(user => [user.email, {
     subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
@@ -280,6 +288,7 @@ async function bridgeClientList(reseller: ResellerWithInbounds) {
       down: used.downBytes,
     }];
   });
+  if (obj.length !== tracked.length) return xui(false, 'فهرست کامل حساب‌ها فعلاً قابل تأیید نیست؛ دوباره تلاش کنید');
   return xui(true, "", obj);
 }
 
@@ -289,24 +298,16 @@ async function createOneViaBridge(
   client: Record<string, unknown>,
   ids: number[]
 ): Promise<Response> {
-  const panelResult = await getAllPanelInbounds();
-  if (!panelResult.ok) return xui(false, panelResult.msg || "هیچ پنلی در دسترس نیست");
   const allowed = await allowedRefsResolved(reseller);
-
   const refs: InboundRef[] = [];
-  for (const id of ids) {
-    // اینباند را بین پنل‌های دارای دسترسی جستجو کن
-    let found: { panelId: string; inboundId: number } | undefined;
-    for (const bundle of panelResult.panels) {
-      const key = refKey({ panelId: bundle.panelId, inboundId: id });
-      if (allowed.has(key) && bundle.inbounds.some((inb) => inb.id === id)) {
-        found = { panelId: bundle.panelId, inboundId: id };
-        break;
-      }
-    }
-    if (!found) return xui(false, `اینباند ${id} در دسترسی‌های شما نیست`);
-    refs.push(found);
+  for (const id of new Set(ids)) {
+    if (!Number.isSafeInteger(id) || id <= 0) return xui(false, 'شناسه لوکیشن معتبر نیست');
+    const matches = [...allowed].filter(ref => ref.endsWith('::' + id));
+    if (matches.length !== 1) return xui(false, 'شناسه لوکیشن مجاز نیست یا بین پنل‌ها مبهم است');
+    refs.push({ panelId: matches[0].slice(0, matches[0].lastIndexOf('::')), inboundId: id });
   }
+  // The core validates the current grants and obtains a fresh native snapshot
+  // before reserving quota. Do not fetch a duplicate full inventory here.
 
   // پارامترهای کلاینت — totalGB به بایت، expiryTime به میلی‌ثانیه (قرارداد 3x-ui)
   const rawEmail = String(client.email || "").trim();
@@ -389,14 +390,10 @@ async function bridgeLegacyAddClient(req: NextRequest, reseller: ResellerWithInb
   if (!Array.isArray(clients) || clients.length === 0) return xui(false, "کلاینت در settings یافت نشد");
 
   const inboundId = Number(body.id);
-  const results: unknown[] = [];
-  for (const c of clients as Record<string, unknown>[]) {
-    const r = await createOneViaBridge(reseller, c, [inboundId]);
-    const j = (await r.json()) as { success: boolean; msg?: string; obj?: unknown };
-    if (!j.success) return xui(false, j.msg || "ساخت کاربر ناموفق بود");
-    results.push(j.obj);
-  }
-  return xui(true, "", results);
+  if (clients.length !== 1) return xui(false, 'برای حفظ نتیجهٔ هر سفارش، هر درخواست باید یک کاربر داشته باشد');
+  const r = await createOneViaBridge(reseller, clients[0] as Record<string, unknown>, [inboundId]);
+  const j = await r.json() as { success: boolean; msg?: string; obj?: unknown };
+  return xui(j.success, j.msg || '', j.success ? [j.obj] : undefined);
 }
 
 // ============================================================ ربات میرزا (x-ui_single)
@@ -431,12 +428,10 @@ async function bridgeMirzaAddClient(req: NextRequest, reseller: ResellerWithInbo
   }
   if (!Array.isArray(clients) || clients.length === 0) return xui(false, "کلاینت در settings یافت نشد");
 
-  for (const c of clients as Record<string, unknown>[]) {
-    const r = await createOneViaBridge(reseller, c, [inboundId]);
-    const j = (await r.json()) as { success: boolean; msg?: string };
-    if (!j.success) return xui(false, j.msg || "ساخت کاربر ناموفق بود");
-  }
-  return xui(true, "");
+  // Mirza x-ui_single sends one customer per purchase. A legacy batch cannot
+  // express partial success without risking a false refund after an earlier add.
+  if (clients.length !== 1) return xui(false, 'برای حفظ نتیجهٔ هر سفارش، هر درخواست باید یک کاربر داشته باشد');
+  return createOneViaBridge(reseller, clients[0] as Record<string, unknown>, [inboundId]);
 }
 
 /** وضعیت سرور پنل اصلی — فقط برای نمایش وضعیت اتصال در ربات */

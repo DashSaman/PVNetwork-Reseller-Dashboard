@@ -3,7 +3,7 @@ const ACTIVE_RESERVATION_STATUSES = ["PENDING", "RUNNING", "PARTIAL", "NEEDS_REP
 
 export type LedgerPanel = {
   panelId: string;
-  inbounds: { id: number; clientStats: { email: string; up?: unknown; down?: unknown }[] }[];
+  inbounds: { id: number; clients?: { email: string; subId?: string; id?: string; password?: string }[]; clientStats: { email: string; subId?: string; up?: unknown; down?: unknown }[] }[];
 };
 type CanonicalPanel = { panelId: string; inbounds: { clientStats: { email: string; up?: number; down?: number }[] }[] };
 
@@ -29,6 +29,7 @@ type LedgerUserInput = {
   trafficGB: number;
   inboundIds: string;
   panelId: string;
+  subId?: string | null;
 };
 
 type LedgerReservationInput = { resellerId: string; reservedGB: number; type: string; status: string };
@@ -75,7 +76,46 @@ export function calculateAdminTrafficLedger(input: {
 }): AdminTrafficLedger {
   const panelIds = new Set(input.snapshot?.panels.map((p) => p.panelId) ?? []);
   const groups = new Map<string, LedgerUserInput[]>();
-  for (const user of input.users) groups.set(user.resellerId, [...(groups.get(user.resellerId) ?? []), user]);
+  const identities = new Map<string, LedgerUserInput>();
+  const ambiguous = new Set<string>();
+  for (const user of input.users) {
+    const group = groups.get(user.resellerId) ?? [];
+    group.push(user);
+    groups.set(user.resellerId, group);
+    if (identities.has(user.email)) ambiguous.add(user.email);
+    identities.set(user.email, user);
+  }
+  const indexed = new Map<string, Map<string, { email: string; up: number; down: number }>>();
+  const inboundIds = new Map<string, Set<number>>();
+  for (const panel of input.snapshot?.panels ?? []) {
+    const counters = indexed.get(panel.panelId) ?? new Map<string, { email: string; up: number; down: number }>();
+    const ids = inboundIds.get(panel.panelId) ?? new Set<number>();
+    for (const inbound of panel.inbounds) {
+      ids.add(inbound.id);
+      const identitiesInInbound = new Map<string, { subId?: string; credential?: string }>();
+      const conflicts = new Set<string>();
+      for (const client of inbound.clients ?? []) {
+        if (!identities.has(client.email)) continue;
+        const previous = identitiesInInbound.get(client.email);
+        const credential = client.id || client.password;
+        if (previous && (previous.subId !== client.subId || previous.credential !== credential)) conflicts.add(client.email);
+        identitiesInInbound.set(client.email, { subId: client.subId, credential });
+      }
+      for (const stat of inbound.clientStats) {
+        const owner = identities.get(stat.email);
+        if (!owner || ambiguous.has(stat.email) || conflicts.has(stat.email) || typeof stat.up !== 'number' || typeof stat.down !== 'number' ||
+            !Number.isFinite(stat.up) || stat.up < 0 || !Number.isFinite(stat.down) || stat.down < 0) continue;
+        // Real tracked rows always include subId (null is unknown). Pure
+        // counter-only fixtures omit it and still use the same aggregation.
+        if (owner.subId !== undefined && (!owner.subId || identitiesInInbound.get(stat.email)?.subId !== owner.subId ||
+            stat.subId && stat.subId !== owner.subId)) continue;
+        const previous = counters.get(stat.email);
+        if (!previous || stat.up + stat.down > previous.up + previous.down) counters.set(stat.email, { email: stat.email, up: stat.up, down: stat.down });
+      }
+    }
+    indexed.set(panel.panelId, counters);
+    inboundIds.set(panel.panelId, ids);
+  }
 
   let allocatedToResellersGB = 0;
   let anyUnlimitedPool = false;
@@ -123,20 +163,18 @@ export function calculateAdminTrafficLedger(input: {
       } catch { refs = []; }
       const requiredPanelIds: string[] = [...new Set(refs.map((ref) => ref.panelId).filter((id): id is string => typeof id === "string" && id.length > 0))];
       const complete = requiredPanelIds.length > 0 && requiredPanelIds.every((id) => panelIds.has(id)) && refs.every((ref) =>
-        input.snapshot?.panels.some((panel) => panel.panelId === ref.panelId && panel.inbounds.some((inbound) => inbound.id === ref.inboundId))
+        inboundIds.get(ref.panelId)?.has(ref.inboundId)
       );
       if (!complete || !input.snapshot?.ok || input.snapshot.pending || input.snapshot.stale) {
         resellerUsageKnown = false;
         continue;
       }
 
-      const relevantPanels: CanonicalPanel[] = input.snapshot.panels.filter((panel) => requiredPanelIds.includes(panel.panelId)).map((panel) => ({
-        ...panel,
-        inbounds: panel.inbounds.map((inbound) => ({
-          clientStats: inbound.clientStats.filter((stat): stat is { email: string; up: number; down: number } => stat.email === user.email && typeof stat.up === "number" && Number.isFinite(stat.up) && stat.up >= 0 && typeof stat.down === "number" && Number.isFinite(stat.down) && stat.down >= 0),
-        })),
-      }));
-      const userPresentOnEveryPanel = requiredPanelIds.every((id) => relevantPanels.some((panel) => panel.panelId === id && panel.inbounds.some((inbound) => inbound.clientStats.some((stat) => stat.email === user.email))));
+      const relevantPanels: CanonicalPanel[] = requiredPanelIds.flatMap(panelId => {
+        const counter = indexed.get(panelId)?.get(user.email);
+        return counter ? [{ panelId, inbounds: [{ clientStats: [counter] }] }] : [];
+      });
+      const userPresentOnEveryPanel = relevantPanels.length === requiredPanelIds.length;
       if (!userPresentOnEveryPanel) {
         resellerUsageKnown = false;
         continue;
@@ -207,7 +245,7 @@ export async function getAdminTrafficLedger(snapshot?: LedgerSnapshot, primaryPa
   const resellerScope = resellerId === undefined ? undefined : { resellerId };
   const [resellers, users, reservations, forfeited] = await Promise.all([
     db.reseller.findMany({ where: resellerId === undefined ? undefined : { id: resellerId }, select: { id: true, username: true, name: true, trafficPoolGB: true, consumedGB: true } }),
-    db.resellerUser.findMany({ where: resellerScope, select: { resellerId: true, email: true, trafficGB: true, inboundIds: true, panelId: true } }),
+    db.resellerUser.findMany({ where: resellerScope, select: { resellerId: true, email: true, subId: true, trafficGB: true, inboundIds: true, panelId: true } }),
     db.operationJournal.findMany({
       where: { ...(resellerScope ?? {}), type: { in: ["CREATE", "UPDATE", "RESET"] }, status: { in: ACTIVE_RESERVATION_STATUSES } },
       select: { resellerId: true, reservedGB: true, type: true, status: true },

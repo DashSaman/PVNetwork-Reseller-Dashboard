@@ -19,6 +19,25 @@ export function isCurrentDestructiveRequest(row: OperationJournal, installation:
     && meta?.explicitDestructive === true && meta.operationInstallation === installation;
 }
 
+/** A manual reset with an unacknowledged native write has no safe automatic
+ * replay. Keep the durable state and its reservation until reviewed. Only the
+ * funded-renewal path has a separate positive readback proof. */
+export function manualResetNeedsReview(
+  row: Pick<OperationJournal, 'type' | 'metadata'>,
+  fundedRenewal = false,
+): boolean {
+  if (row.type !== 'RESET' || fundedRenewal) return false;
+  const meta = metadata(row.metadata);
+  const states = meta?.nodeSync;
+  if (states === undefined) return false;
+  if (!states || typeof states !== 'object' || Array.isArray(states)) return true;
+  return Object.values(states).some(state => {
+    if (!state || typeof state !== 'object' || !Array.isArray(state.steps)) return true;
+    return state.steps.some((step: { status?: unknown } | null) =>
+      !step || !['PENDING', 'DONE'].includes(String(step.status)));
+  });
+}
+
 /** No native mutation can have begun: even an empty nodeSync/usage ledger means
  * execution crossed the readiness gate, so unknown/started writes stay locked. */
 export function canCancelUnstartedOperation(row: OperationJournal, installation: string | null): boolean {

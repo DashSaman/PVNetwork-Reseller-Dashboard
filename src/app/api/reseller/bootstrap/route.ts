@@ -76,6 +76,7 @@ export async function GET() {
       trafficPoolGB: reseller.trafficPoolGB,
       allocatedGB: quota.allocated,
       consumedGB: quota.consumed,
+      reservedGB: quota.reserved,
       forfeitedGB: quota.forfeited,
       remainingGB: quota.remaining,
     },

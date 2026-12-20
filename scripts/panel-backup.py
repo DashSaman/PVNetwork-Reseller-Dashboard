@@ -145,7 +145,22 @@ def prune_archives(directory, *, now=None):
     root = Path(directory)
     if root.is_symlink(): raise ValueError('Backup directory cannot be a symlink')
     removed = []
-    for entry in list_archives(root):
+    entries = list_archives(root)
+    # Retain the newest verified complete archive even if today’s backup
+    # failed or exceeded its retention period. Unverified manifests alone
+    # must never cause deletion of the last recoverable copy.
+    protected = None
+    for entry in entries:
+        if not entry['complete']: continue
+        try:
+            if verify_archive(root / entry['name'])['complete']:
+                protected = entry['name']
+                break
+        except (ValueError, KeyError, zipfile.BadZipFile, OSError):
+            continue
+    if protected is None: return removed
+    for entry in entries:
+        if entry['name'] == protected: continue
         p = root / entry['name']
         if p.is_symlink() or not p.is_file(): continue
         if now - p.stat().st_mtime > 5 * 86400:

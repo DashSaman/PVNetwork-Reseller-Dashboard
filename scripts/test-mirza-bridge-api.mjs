@@ -53,11 +53,16 @@ try{
  const own=(route,method='GET',body)=>request(route,method,body,{Cookie:cookie(rep)});
  let result=await own('/api/reseller/mirza');check('sales bridge does not require a Telegram notification token',()=>{assert.equal(result.status,200);assert.equal(result.data.mirza.enabled,true);assert.equal(result.data.mirza.hasToken,false)});
  result=await request('/api/bridge/'+rep.username+'/login','POST',{username:rep.username,password:'MirzaPass123!'});const legacy=result.data.obj?.token;check('legacy bridge login remains compatible',()=>assert.ok(legacy));
+ const onboardingBeforeWrites=writes.length;
+ result=await own('/api/reseller/mirza/bridge-test','POST');
+ check('onboarding identifies missing sales key without modifying account or native services',()=>{assert.equal(result.status,200);assert.equal(result.data.ok,false);assert.equal(result.data.steps[1].state,'action');assert.equal(result.data.steps.at(-1).state,'unknown');assert.equal(writes.length,onboardingBeforeWrites)});
  result=await own('/api/reseller/mirza/api-token','POST',{});const token=result.data.token;
  check('owner can issue a persistent scoped API token for current Mirza',()=>{assert.equal(result.status,200);assert.equal(typeof token,'string');assert.ok(token.length>=32);assert.match(result.headers.get('cache-control')||'',/no-store/)});
  const wireToken=token||legacy;const bridge=(suffix,method='GET',body,key=wireToken,user=rep.username)=>request('/api/bridge/'+encodeURIComponent(user)+'/'+suffix,method,body,{Authorization:'Bearer '+key});
  result=await own('/api/reseller/mirza/api-token');const stored=await db.setting.findMany();check('API token metadata and database never disclose its raw value',()=>{assert.equal(result.status,200);assert.equal(result.data.hasToken,true);assert.ok(token);assert.ok(!JSON.stringify(result.data).includes(token));assert.ok(!JSON.stringify(stored).includes(token))});
  result=await bridge('panel/api/server/status');check('Mirza status probe accepts its Bearer token',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(result.data.obj.xray.state,'running')});
+ result=await own('/api/reseller/mirza/bridge-test','POST');
+ check('onboarding verifies a scoped sample and all local prerequisites without selling a subscription',()=>{assert.equal(result.status,200);assert.equal(result.data.ok,true,JSON.stringify(result.data));assert.ok(result.data.steps.at(-2).detail.includes('mirza_existing'));assert.ok(!JSON.stringify(result.data).includes('foreign_customer'));assert.ok(!JSON.stringify(result.data).includes(token));assert.equal(writes.length,onboardingBeforeWrites)});
  const rootStatus=await request('/panel/api/server/status','GET',undefined,{Authorization:'Bearer '+wireToken});
  const rootOwned=await request('/panel/api/clients/get/mirza_existing','GET',undefined,{Authorization:'Bearer '+wireToken});
  const rootForeign=await request('/panel/api/clients/get/foreign_customer','GET',undefined,{Authorization:'Bearer '+wireToken});
@@ -69,6 +74,8 @@ try{
  const otherPanel=await db.panelConfig.create({data:{name:'collision',baseUrl:native+'/collision',subBase:native+'/collision',username:'fixture',password:encryptSecret('fixture'),apiToken:encryptSecret('fixture')}});
  const otherGrant=await db.resellerInbound.create({data:{resellerId:rep.id,panelId:otherPanel.id,inboundId:1,inboundTag:'collision',protocol:'vless',port:4420}});
  const otherCustomer=await db.resellerUser.create({data:{resellerId:other.id,email:'mirza_existing',subId:'foreign-sub-sentinel',trafficGB:10,panelId:otherPanel.id,inboundIds:JSON.stringify([{panelId:otherPanel.id,inboundId:1}])}});
+ result=await own('/api/reseller/mirza/bridge-test','POST');
+ check('onboarding diagnoses ambiguous numeric inbound before a sale',()=>{assert.equal(result.data.ok,false);assert.ok(result.data.steps.some(step=>step.label==='لوکیشن‌های قابل فروش'&&step.state==='action'));assert.ok(!JSON.stringify(result.data).includes('foreign-sub-sentinel'));assert.equal(writes.length,onboardingBeforeWrites)});
  const scopedLists=await Promise.all(['inbounds/list','clients/list','inbounds/getClientTraffics/mirza_existing'].map(suffix=>bridge('panel/api/'+suffix)));
  check('overlapping emails on independent panels never disclose the other account or its traffic',()=>{
   assert.ok(scopedLists.every(r=>r.data.success));
@@ -79,6 +86,8 @@ try{
   assert.equal(scopedLists[2].data.obj.up,2*GB);
  });
  const beforeCollision=writes.length;
+ const ambiguous=await bridge('panel/api/clients/add','POST',{inboundIds:[1],client:{email:'ambiguous-fixture',totalGB:GB,expiryTime:0}});
+ check('an ambiguous inbound ID fails before any write',()=>{assert.equal(ambiguous.data.success,false);assert.equal(writes.length,beforeCollision)});
  const duplicateSub=await bridge('panel/api/clients/update/mirza_existing','POST',{subId:'foreign-sub-sentinel'});
  check('duplicate subscription token is denied before any native mutation',()=>{assert.equal(duplicateSub.data.success,false);assert.equal(writes.length,beforeCollision);assert.equal(existing.subId,'sub-mirza_existing')});
  await db.resellerUser.delete({where:{id:otherCustomer.id}});
@@ -100,6 +109,14 @@ try{
  const create={inboundIds:[1],client:{email:'mirza_new',totalGB:10*GB,expiryTime:-30*86400000,tgId:0,comment:'fixture order',enable:true,subId:'0123456789abcdef'}};
  result=await bridge('panel/api/clients/add','POST',create);check('native Mirza create payload is accepted once with first-use validity preserved',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(clients.get('mirza_new')?.expiryTime,-30*86400000);assert.equal(clients.get('mirza_new')?.subId,create.client.subId)});
  mode.pendingCreate=true;result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'mirza_pending',subId:'abcdef0000000000',totalGB:GB}});mode.pendingCreate=false;const fundedPending=await db.resellerUser.findFirst({where:{resellerId:rep.id,email:'mirza_pending'}});check('a funded queued Mirza creation is accepted, never misreported as a refundable failed sale',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(result.data.obj.nodePending,true);assert.equal(fundedPending.trafficGB,1)});await bridge('panel/api/clients/del/mirza_pending','POST',{});
+ const legacyBatchWrites=writes.length;
+ const legacyBatch=await bridge('panel/api/inbounds/addClient','POST',{id:1,settings:JSON.stringify({clients:[{...create.client,email:'batch-fixture-a'},{...create.client,email:'batch-fixture-b'}]})});
+ check('legacy single-order endpoint rejects ambiguous batches before any native write',()=>{assert.equal(legacyBatch.data.success,false);assert.equal(writes.length,legacyBatchWrites)});
+ mode.pendingCreate=true;
+ result=await bridge('panel/api/inbounds/addClient','POST',{id:1,settings:JSON.stringify({clients:[{...create.client,email:'legacy_pending',subId:'abcdef0000000099',totalGB:GB}]})});
+ mode.pendingCreate=false;
+ check('legacy Mirza single-order response preserves queued status and identity',()=>{assert.equal(result.data.success,true);assert.equal(result.data.obj.nodePending,true);assert.equal(result.data.obj.email,'legacy_pending')});
+ await bridge('panel/api/clients/del/legacy_pending','POST',{});
  const writesAfterCreate=writes.length;result=await bridge('panel/api/clients/add','POST',create);const replayCount=await db.resellerUser.count({where:{resellerId:rep.id,email:'mirza_new'}});check('replayed Mirza create cannot charge or create a second customer',()=>{assert.ok([200,400,409].includes(result.status));assert.equal(writes.length,writesAfterCreate);assert.equal(replayCount,1)});
  const future=Date.now()+45*86400000;result=await bridge('panel/api/clients/update/mirza_existing','POST',{email:'mirza_existing',totalGB:20*GB,expiryTime:future,enable:true,tgId:0});check('Mirza renewal preserves UUID, usage and absolute expiry',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(existing.totalGB,20*GB);assert.equal(existing.expiryTime,future);assert.equal(existing.used,2*GB);assert.equal(existing.id,'uuid-mirza_existing')});
  const beforeOffline=writes.length;mode.remoteTwo=true;mode.offline=true;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2]});check('offline attach is denied before any new native mutation',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeOffline)});mode.remoteTwo=false;mode.offline=false;
@@ -110,7 +127,10 @@ try{
  const finishedAttach=partial?await db.operationJournal.findUnique({where:{id:partial.id}}):null;check('retry finishes the original attach journal without a second reservation',()=>{assert.equal(finishedAttach?.status,'SUCCESS');assert.equal(finishedAttach?.reservedGB,0)});
  mode.remoteTwo=true;mode.dirty=true;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2,3]});const syncedLater=await db.operationJournal.findFirst({where:{resellerId:rep.id,email:existing.email,type:'UPDATE',status:'PARTIAL'}});check('committed attach reports pending while its native node is dirty',()=>{assert.equal(result.data.success,true);assert.equal(result.data.obj?.nodePending,true);assert.ok(syncedLater);assert.equal(JSON.parse(syncedLater.metadata).localCommitted,true)});
  mode.dirty=false;const beforeCompletedRetry=writes.length;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2,3]});const afterSync=syncedLater?await db.operationJournal.findUnique({where:{id:syncedLater.id}}):null;check('already attached retry closes its original journal after node synchronization',()=>{assert.equal(result.data.success,true);assert.equal(afterSync?.status,'SUCCESS');assert.equal(writes.length,beforeCompletedRetry)});mode.remoteTwo=false;
- mode.unavailable=true;await new Promise(r=>setTimeout(r,1700));result=await bridge('panel/api/clients/get/mirza_existing');check('missing native data is an error instead of an unlimited zero-traffic customer',()=>assert.equal(result.data.success,false));mode.unavailable=false;await new Promise(r=>setTimeout(r,1700));
+ mode.unavailable=true;await new Promise(r=>setTimeout(r,1700));
+ const outageList=await bridge('panel/api/inbounds/list');
+ check('an unavailable inbound catalog never returns a successful empty list',()=>assert.equal(outageList.data.success,false));
+ result=await bridge('panel/api/clients/get/mirza_existing');check('missing native data is an error instead of an unlimited zero-traffic customer',()=>assert.equal(result.data.success,false));mode.unavailable=false;await new Promise(r=>setTimeout(r,1700));
  const beforeDenied=writes.length;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[999]});check('attach cannot add an unassigned location',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeDenied)});
  result=await bridge('panel/api/clients/foreign_customer/attach','POST',{inboundIds:[2]});check('attach cannot mutate another reseller customer',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeDenied)});
  result=await bridge('panel/api/inbounds/add','POST',{});check('API token never grants infrastructure write permission',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeDenied)});

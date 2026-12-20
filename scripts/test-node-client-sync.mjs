@@ -95,6 +95,21 @@ test('absolute retry and subscription rotation converge after master failure', (
   assert.equal((await updateClient(auth, 'user', 'vless', change)).ok, true);
   assert.equal(master.client.totalGB, 50 * GB); assert.equal(node.client.totalGB, 50 * GB);
 }));
+test('explicitly paused exhausted account stays disabled on reset and retry', () => fixture(async ({ master, node, auth }) => {
+  for (const p of [master, node]) { p.client.enable = false; p.used = 45 * GB; }
+  let state;
+  const progress = { expectedSubId: 'same-sub', preserveExplicitDisable: true, checkpointUsage: async () => {},
+    load: async () => structuredClone(state), save: async v => { state = structuredClone(v); } };
+  assert.equal((await resetClientTraffic(auth, 'user', progress)).ok, true);
+  assert.equal(master.client.enable, false);
+  assert.equal(node.client.enable, false);
+  assert.equal((await resetClientTraffic(auth, 'user', progress)).ok, true);
+  assert.equal(master.resets, 1);
+  assert.equal(node.resets, 1);
+  assert.equal(master.client.enable, false);
+  assert.equal(node.client.enable, false);
+}));
+
 test('journal progress survives partial reset; completed node is not reset again', () => fixture(async ({ master, node, auth }) => {
   let state;
   const progress = { load: async () => structuredClone(state), save: async v => { state = structuredClone(v); } };

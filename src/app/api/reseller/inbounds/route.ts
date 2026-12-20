@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
-import { getSelectableInboundCatalog } from '@/lib/inbound-catalog';
+import { getSelectableInboundCatalog, getSelectableInboundCatalogForUi } from '@/lib/inbound-catalog';
 import { getResellerWithAccess, getAllocatedGB, getConsumedGB } from "@/lib/reseller-helpers";
 import { getQuotaState } from "@/lib/accounting-ops";
 import { PUBLIC_SERVICE_NAME, PUBLIC_SERVICE_ERROR, publicLocationLabel } from "@/lib/reseller-presentation";
@@ -10,7 +10,7 @@ import { PUBLIC_SERVICE_NAME, PUBLIC_SERVICE_ERROR, publicLocationLabel } from "
  * اینباندهای مجاز نماینده (از همه پنل‌ها) + پول ترافیک او
  * نمایش فقط با تأیید زنده؛ مجوزهای ذخیره‌شده با قطع موقت حذف نمی‌شوند.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const session = await requireReseller();
   if (!session) return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
 
@@ -21,7 +21,9 @@ export async function GET() {
   const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
   const primaryPanelId = primaryPanel?.id || "";
 
-  const panelResult = await getSelectableInboundCatalog();
+  const panelResult = new URL(req.url).searchParams.get('display') === '1'
+    ? await getSelectableInboundCatalogForUi()
+    : { ...await getSelectableInboundCatalog(), pending: false };
   const allowed = new Map(reseller.inbounds.map((i) => [`${i.panelId || primaryPanelId}::${i.inboundId}`, i]));
 
   type Row = {
@@ -62,21 +64,21 @@ export async function GET() {
     panelError = PUBLIC_SERVICE_ERROR;
   }
 
-  const allocatedGB = await getAllocatedGB(reseller.id);
-  const consumedGB = await getConsumedGB(reseller.id);
-  const quota = await getQuotaState(reseller.id, reseller);
+   const quota = await getQuotaState(reseller.id, reseller);
 
   return NextResponse.json({
     inbounds,
     panelError,
+    pending: panelResult.pending,
     observedAt: panelResult.observedAt,
     permissions: {
       multiLocation: reseller.multiLocation,
       allowIpLimit: reseller.allowIpLimit,
       trafficPoolGB: reseller.trafficPoolGB,
-      allocatedGB,
-      consumedGB,
+      allocatedGB: quota.allocated,
+      consumedGB: quota.consumed,
       remainingGB: quota.remaining,
+      reservedGB: quota.reserved,
       forfeitedGB: quota.forfeited,
     },
   }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } });

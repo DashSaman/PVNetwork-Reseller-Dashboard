@@ -9,6 +9,15 @@ import * as policy from '../src/lib/pending-reset.ts';
 const installation = 'a'.repeat(48);
 const fixture = (patch = {}) => ({ id: 'old-request', resellerId: 'owner', userId: 'customer', email: 'customer_email', type: 'RESET', status: 'RUNNING', reservedGB: 3, usageSnapshotGB: 3, accountingCommitted: false, completedPanels: '[]', failedPanels: '[]', metadata: JSON.stringify({ explicitDestructive: true, operationInstallation: installation }), ...patch });
 
+test('manual reset with a STARTED step needs review while funded renewal can prove completion', () => {
+  const started = { nodeSync: { p: { version: 1, email: 'customer_email', op: 'reset', steps: [{ status: 'STARTED' }] } } };
+  const make = more => fixture({ metadata: JSON.stringify({ explicitDestructive: true, operationInstallation: installation, ...started, ...more }) });
+  assert.equal(policy.manualResetNeedsReview(make({})), true);
+  assert.equal(policy.manualResetNeedsReview(fixture()), false);
+  assert.equal(policy.manualResetNeedsReview(make({ renewal: { trafficGB: 5, days: 30, previousGB: 3, expiryTime: 0, automatic: true } }), true), false);
+  assert.equal(policy.canCancelUnstartedReset(make({}), installation), false);
+});
+
 test('only a demonstrably unexecuted reset can be cancelled', () => {
   assert.equal(policy.canCancelUnstartedReset(fixture(), installation), true);
   const unsafe = [
