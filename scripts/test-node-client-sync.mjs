@@ -306,3 +306,27 @@ test('adding existing account locations verifies the ownership, attaches only mi
   assert.equal(calls.filter(c=>c.endsWith('/attach')).length,writes);
   assert.equal(master.client.totalGB,44*GB);assert.equal(master.used,12345);
 }));
+
+test('legacy alias of a linked native node must never race the authoritative fan-out, including newly added inbounds',()=>fixture(async({master,node,auth,calls})=>{
+  const legacy=auth.nodePeers[0];
+  legacy.nativeAliasNodeId=6;
+  auth.nodePeers.push({...legacy,key:'canonical',nativeNodeId:6,nativeAliasNodeId:undefined});
+  master.ids=[169,170];master.catalogIds=[169,170];master.catalogNodeId=6;
+  // A stale alias that still lists only inbound 142 used to write the peer first.
+  node.fail=true;
+  const r=await updateClient(auth,'user','vless',desired({totalGB:2*GB,expiryTime:2100000000000,enable:true}));
+  assert.equal(r.ok,true,r.msg);
+  assert.equal(master.client.totalGB,2*GB);
+  assert.ok(!calls.some(call=>call.startsWith('node:')));
+}));
+test('historical alias still permits reconciliation of copies detached from its native node',()=>fixture(async({master,node,auth,calls})=>{
+  const legacy=auth.nodePeers[0];
+  legacy.nativeAliasNodeId=6;
+  auth.nodePeers.push({...legacy,key:'canonical',nativeNodeId:6,nativeAliasNodeId:undefined});
+  master.ids=[169];master.catalogIds=[169];master.catalogNodeId=null;
+  node.client.enable=true;node.ids=[];node.catalogIds=[1];
+  const r=await updateClient(auth,'user','vless',desired({enable:false}));
+  assert.equal(r.ok,true,r.msg);
+  assert.equal(node.client.enable,false);
+  assert.ok(calls.some(call=>call.startsWith('node:POST')));
+}));

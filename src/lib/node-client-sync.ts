@@ -10,6 +10,8 @@ export type NodePeer = {
   masterInboundIds: number[];
   tls?: NodeTls;
   nativeNodeId?: number;
+  /** Historical endpoint for the same native node; retain its journal key. */
+  nativeAliasNodeId?: number;
 };
 type RecordData = Record<string, unknown>;
 type ClientDetail = { client: RecordData; inboundIds: number[]; usedTraffic?: unknown };
@@ -100,15 +102,18 @@ async function liveHostingNodes(auth: PanelAuth, ids: number[], request: NativeR
 
 async function peersFor(auth: PanelAuth, master: ClientDetail, request: NativeRequest): Promise<NodePeer[]> {
   const peers = auth.nodePeers || [];
-  const hosts = peers.some(peer => peer.nativeNodeId !== undefined)
+  const hosts = peers.some(peer => peer.nativeNodeId !== undefined || peer.nativeAliasNodeId !== undefined)
     ? await liveHostingNodes(auth, master.inboundIds, request) : new Map<number, number | null>();
   if (!hosts) throw Error('Current native inbound hosting could not be verified');
   // Native fan-out handles the live linked nodes. Legacy peer records without
   // a native node identity retain their explicitly provisioned mapping.
   const linked = new Set(hosts.values());
-  return peers.filter(peer => peer.nativeNodeId !== undefined
-    ? !linked.has(peer.nativeNodeId)
-    : !peer.masterInboundIds.some(id => master.inboundIds.includes(id)));
+  return peers.filter(peer => {
+    const nativeNode = peer.nativeNodeId ?? peer.nativeAliasNodeId;
+    return nativeNode !== undefined
+      ? !linked.has(nativeNode)
+      : !peer.masterInboundIds.some(id => master.inboundIds.includes(id));
+  });
 }
 function assertSame(a: RecordData, b: RecordData): void {
   if (!identity(a) || identity(a) !== identity(b)) throw new Error("شناسهٔ حساب روی نود متفاوت است؛ نیاز به بررسی مدیر دارد");

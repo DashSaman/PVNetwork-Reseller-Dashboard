@@ -19,6 +19,12 @@ const secret = require('./runtime-secret.cjs').runtimeSecret();
     if (p.nativeNodeId !== undefined) { if (!Number.isSafeInteger(p.nativeNodeId) || p.nativeNodeId <= 0 || nodeIds.has(p.nativeNodeId)) throw Error('Invalid native node coverage');nodeIds.add(p.nativeNodeId); }
     keys.add(p.key);
   }
+  for (const p of peers) {
+    if (p.nativeAliasNodeId !== undefined &&
+        (p.nativeNodeId !== undefined || !Number.isSafeInteger(p.nativeAliasNodeId) || !nodeIds.has(p.nativeAliasNodeId))) {
+      throw new Error('Invalid native node alias');
+    }
+  }
   const db = new PrismaClient();
   try {
     if (!await db.panelConfig.findUnique({ where: { id: panelId } })) throw Error('Panel not found');
