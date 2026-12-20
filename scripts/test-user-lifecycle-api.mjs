@@ -31,7 +31,7 @@ try{
   else if(url==='/panel/api/nodes/list')obj=[{id:1,enable:true,status:'online',configDirty:!!mode.get('node-pending'),xrayState:'running',lastHeartbeat:Math.floor(Date.now()/1000)},...(mode.get('unrelated-offline')?[{id:99,enable:true,status:'offline',configDirty:true}]:[])];
   else if(url==='/panel/api/server/status')obj={xray:{state:'running'}};
   else if(url==='/panel/api/clients/add'){nativeAdds++;const v=body.client;clients.set(key(p,v.email),{...v,totalGB:mode.get('bad-create-record')?v.totalGB+GB:v.totalGB,used:0,ids:new Set((mode.get('partial-add')?body.inboundIds.slice(0,1):body.inboundIds))});if(mode.get('node-pending'))obj={nodePending:true};}
-  else if(url.endsWith('/attach')){nativeAttaches++;const e=decodeURIComponent(url.split('/').at(-2));const target=clients.get(key(p,e));if(target)body.inboundIds.forEach(id=>target.ids.add(id));else{success=false;msg='client not found'}if(mode.get('node-pending'))obj={nodePending:true};}
+  else if(url.endsWith('/attach')){nativeAttaches++;const e=decodeURIComponent(url.split('/').at(-2));const target=clients.get(key(p,e));if(target){if(!mode.get('ignore-attach'))body.inboundIds.forEach(id=>target.ids.add(id));}else{success=false;msg='client not found'}if(mode.get('node-pending'))obj={nodePending:true};}
   else if(url.startsWith('/panel/api/clients/update/')){if(c){if(!m.dropUpdate)Object.assign(c,body);if(m.pendingUpdate)obj={nodePending:true};if(m.useAfterUpdate!==undefined)c.used=m.useAfterUpdate;if(m.enabledQuotas&&body.enable)m.enabledQuotas.push(c.totalGB)}else{success=false;msg='client not found'}}
   else if(url.startsWith('/panel/api/clients/del/')){nativeDeletes++;if(m.deleteAckOnly){}else if(m.badMissing){success=false;msg='API route not found'}else if(m.failB&&p==='b'){success=false;msg='temporarily unavailable'}else clients.delete(key(p,email));if(m.dirtyAfterDelete)mode.set('node-pending',true);}
   else if(url.startsWith('/panel/api/clients/resetTraffic/')){if(c){if(!m.resetAckOnly)c.used=0;m.resets=(m.resets||0)+1;if(m.dirtyAfterReset){mode.set('node-pending',true);setTimeout(()=>mode.delete('node-pending'),750)}if(m.loseResetResponse){m.loseResetResponse=false;success=false;msg='connection closed after reset'}}}
@@ -46,7 +46,37 @@ try{
  async function owner(name,pool=100){const r=await db.reseller.create({data:{username:name,password:hashPassword('test'),trafficPoolGB:pool,multiLocation:true}});for(const id of [1,2,3])await db.resellerInbound.create({data:{resellerId:r.id,panelId:panel.id,inboundId:id,inboundTag:'loc-'+id,protocol:'vless',port:4400+id}});return r}
  async function seed(r,email,used=0,extraPanel){const refs=[{panelId:panel.id,inboundId:1},...(extraPanel?[{panelId:extraPanel.id,inboundId:1}]:[])];const v={id:'uuid-'+email,email,subId:'sub-'+email,totalGB:10*GB,expiryTime:Date.now()+86400000*30,enable:true,limitIp:0,flow:'',used:used*GB,ids:new Set([1])};clients.set(key('a',email),v);if(extraPanel)clients.set(key('b',email),{...v,used:2*GB,ids:new Set([1])});await db.resellerUser.create({data:{resellerId:r.id,email,subId:v.subId,trafficGB:10,panelId:panel.id,inboundIds:JSON.stringify(refs)}});return v}
  async function api(r,route,method='GET',body){const cookie='rp_session='+signAccountSession('RESELLER',r,'dashboard',Date.now()+3600000);const response=await fetch(base+route,{method,headers:{Cookie:cookie,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()}}
- if (process.argv.includes('--features-only')) {
+ if (process.argv.includes('--membership-repair-only')) {
+  const rep = await owner('membership-repair', 10);
+  const customer = await seed(rep, 'membership-repair-customer', 2);
+  const refs = [1,2,3].map(inboundId => ({panelId:panel.id,inboundId}));
+  await db.resellerUser.update({where:{resellerId_email:{resellerId:rep.id,email:customer.email}},data:{inboundIds:JSON.stringify(refs)}});
+  const route = '/api/reseller/users/'+customer.email;
+  const before = await api(rep,'/api/reseller/bootstrap');
+  const currentId = customer.id, currentSubId = customer.subId, expiry = customer.expiryTime;
+  const attaches = nativeAttaches;
+  const repair = await api(rep,route,'PUT',{inbounds:refs});
+  check('a stored but missing membership is restored by repeating the selection',()=>{
+   assert.equal(repair.status,200,JSON.stringify(repair.data));
+   assert.deepEqual([...customer.ids].sort(),[1,2,3]);
+   assert.equal(nativeAttaches,attaches+1);
+   assert.equal(customer.id,currentId);assert.equal(customer.subId,currentSubId);
+   assert.equal(customer.expiryTime,expiry);assert.equal(customer.used,2*GB);assert.equal(customer.totalGB,10*GB);
+  });
+  const after = await api(rep,'/api/reseller/bootstrap');
+  check('the fully allocated pool is unchanged after membership repair',()=>assert.equal(after.data.permissions.remainingGB,before.data.permissions.remainingGB));
+  const repeated = await api(rep,route,'PUT',{inbounds:refs});
+  check('repeating confirmed memberships issues no further attaches',()=>{
+   assert.equal(repeated.status,200);assert.equal(nativeAttaches,attaches+1);
+  });
+  customer.ids.delete(3);mode.set('ignore-attach',true);
+  const rejected = await api(rep,route,'PUT',{inbounds:refs});
+  const journal = await db.operationJournal.findFirst({where:{resellerId:rep.id,email:customer.email,type:'UPDATE'},orderBy:{createdAt:'desc'}});
+  check('an acknowledged but missing membership never becomes a success',()=>{
+   assert.equal(rejected.status,502);assert.equal(journal.status,'PARTIAL');assert.equal(customer.ids.has(3),false);assert.equal(customer.used,2*GB);
+  });
+  mode.delete('ignore-attach');
+ } else if (process.argv.includes('--features-only')) {
   const rep = await owner('feature-owner', 100);
   const outsider = await owner('feature-outsider', 100);
   const customer = await seed(rep, 'feature-customer', 3);
@@ -782,7 +812,7 @@ try{
   result=await api(legacy,'/api/reseller/users/'+legacyClient.email,'DELETE');const legacyAfter=await db.reseller.findUniqueOrThrow({where:{id:legacy.id}});
   check('legacy deletion committed before ownership removal finishes without a second usage debit or retroactive forfeiture',()=>{assert.equal(result.status,200,JSON.stringify(result));assert.equal(legacyAfter.consumedGB,3);assert.equal(result.data.refundedGB,7);assert.equal(result.data.forfeitedGB,0)});
  }
- if(!process.argv.includes('--availability-only')&&!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')) {
+ if(!process.argv.includes('--availability-only')&&!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')) {
  const r=await owner('creator');mode.set('partial-add',true);let result=await api(r,'/api/reseller/users','POST',{name:'Partial',trafficGB:10,expiryDays:30,inbounds:[1,2,3].map(inboundId=>({panelId:panel.id,inboundId})),requestId:'partial-create-fixture'});mode.delete('partial-add');
  check('partial native add is completed before create reports ready',()=>{assert.equal(result.status,200);assert.equal(clients.get(key('a',result.data.email)).ids.size,3)});
  const stableEmail=result.data.email;result=await api(r,'/api/reseller/users','POST',{name:'Partial',trafficGB:10,expiryDays:30,inbounds:[1,2,3].map(inboundId=>({panelId:panel.id,inboundId})),requestId:'partial-create-fixture'});check('create retry with relative expiry returns same account',()=>{assert.equal(result.status,200);assert.equal(result.data.email,stableEmail)});
@@ -989,7 +1019,7 @@ try{
  result=await api(brieflyDirty,'/api/reseller/users/briefly-dirty-delete','DELETE');clearTimeout(dirtyTimer);mode.delete('node-pending');mode.delete('all-remote');const brieflyDirtyAfter=await db.reseller.findUnique({where:{id:brieflyDirty.id}});
  check('a briefly dirty healthy node settles within the original delete instead of leaving an unstarted queue',()=>{assert.equal(result.status,200);assert.equal(clients.has(key('a','briefly-dirty-delete')),false);assert.equal(brieflyDirtyAfter.consumedGB,3)});
  }
- if(!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')) {
+ if(!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')) {
   const slowOwner=await owner('slow-healthy-controller',100);await seed(slowOwner,'slow-healthy-reset',3);mode.set('slow-healthy-reset',{});mode.set('catalog-delay',4500);mode.set('options-supported',true);
  let result=await api(slowOwner,'/api/reseller/inbounds');
  check('a healthy large controller snapshot taking over four seconds retains granted choices',()=>{assert.equal(result.status,200);assert.deepEqual(result.data.inbounds.map(i=>i.inboundId),[1,2,3])});

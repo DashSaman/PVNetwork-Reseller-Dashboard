@@ -1093,6 +1093,8 @@ function UsersTab({
       trafficGB: enteredQuota === originalQuota ? undefined : Math.max(0, Math.floor(enteredQuota)),
       ipLimit: permissions.allowIpLimit && editForm.ipLimit.trim() !== "" ? Math.max(0, Math.floor(parseNumberInput(editForm.ipLimit) || 0)) : undefined,
     };
+    // Saving unchanged selections is an explicit request to confirm them.
+    if (Object.values(changes).every(value => value === undefined)) changes.inbounds = editForm.inbounds;
     const statusOnly = typeof changes.enable === "boolean" && Object.values(changes).filter(value => value !== undefined).length === 1;
     setBusy(true);
     const r = await api<{ ok: boolean; pending?: boolean; refundedGB?: number }>(`/api/reseller/users/${encodeURIComponent(editing.email)}`, {

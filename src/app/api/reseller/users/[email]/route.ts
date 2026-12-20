@@ -20,6 +20,7 @@ import {
   getClientProfile,
   attachClient,
   arePanelNodesSynchronized,
+  areLinkedClientMembershipsSaved,
   detachClient,
   deleteClient,
   addClient,
@@ -225,11 +226,35 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
 
     const newKeys = new Set(newRefs.map(refKey));
     const removed = currentRefs.filter((r) => !newKeys.has(refKey(r)));
-    const added = newRefs.filter((r) => !curKeys.has(refKey(r)));
+    const explicitSelection = body.inbounds !== undefined || body.inboundIds !== undefined;
+    // A previous edit may have stored the desired selection before the native
+    // controller actually saved it. Use its identity-scoped profile for an
+    // explicit selection, even if the request repeats the same local refs.
+    const nativeMemberships = new Map<string, Set<number>>();
+    const nativeIdentities = new Map<string, string>();
+    if (explicitSelection) {
+      const existingPanels = new Set([...currentRefs.map(r => r.panelId), ...(membership?.panels || [])]);
+      for (const panelId of new Set(newRefs.map(r => r.panelId))) {
+        if (!existingPanels.has(panelId) && !emailExistsInPanel.get(panelId)) continue;
+        const conn = await getPanelConnection(panelId);
+        if (!conn.ok) return NextResponse.json({ error: conn.msg }, { status: 502 });
+        const profile = await getClientProfile(conn.conn, email);
+        const client = profile.data?.client;
+        const identity = client?.uuid || client?.id;
+        if (!profile.ok || client?.email !== email || client.subId !== tracked.subId || !identity || !Array.isArray(profile.data?.inboundIds)) {
+          return NextResponse.json({ error: 'عضویت و هویت فعلی حساب در پنل تأیید نشد' }, { status: 502 });
+        }
+        nativeMemberships.set(panelId, new Set(profile.data.inboundIds));
+        nativeIdentities.set(panelId, identity);
+        emailExistsInPanel.set(panelId, true);
+      }
+    }
+    const added = newRefs.filter(r => !curKeys.has(refKey(r)) ||
+      (nativeMemberships.has(r.panelId) && !nativeMemberships.get(r.panelId)!.has(r.inboundId)));
     const selectable = await validateSelectableInboundSelection(added, panelResult);
     if (!selectable.ok) return NextResponse.json({ error: selectable.msg }, { status: selectable.status });
     const continuingEdit = await hasActiveOperation(reseller.id, email, ['UPDATE']);
-    const membershipOnly = (body.inbounds !== undefined || body.inboundIds !== undefined) &&
+    const membershipOnly = explicitSelection &&
       body.trafficGB === undefined && savedTrafficGB === tracked.trafficGB && ipLimit === undefined &&
       !extension && !body.expiryDate && !body.expiryDays && body.enable === undefined && body.subId === undefined;
 
@@ -271,7 +296,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         if (created.pending) pending = true;
         else if (!created.ok) errors.push(`افزودن به پنل: ${created.msg}`);
       } else {
-        const r = await attachClient(conn.conn as PanelAuth, email, inboundIds, { email, subId: tracked.subId || undefined });
+        const r = await attachClient(conn.conn as PanelAuth, email, inboundIds, { email, subId: tracked.subId || undefined, id: nativeIdentities.get(panelId) });
         if (r.pending) pending = true;
         else if (!r.ok) errors.push(`افزودن لوکیشن‌ها: ${r.msg}`);
       }
@@ -319,21 +344,29 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       }
     }
 
-    // A retry after local commit has no new refs. Check the saved selection
-    // before closing its existing pending operation without another native write.
-    if (continuingEdit && !errors.length && !pending && newRefs.length) {
-      for (const panelId of new Set(newRefs.map(ref => ref.panelId))) {
+    // Verify the exact requested selection before a successful or queued
+    // local commit. Quota confirmation alone cannot prove membership.
+    if (!errors.length && (explicitSelection || continuingEdit && !pending)) {
+      for (const panelId of new Set([...newRefs, ...removed].map(ref => ref.panelId))) {
         const conn = await getPanelConnection(panelId);
         const ids = newRefs.filter(ref => ref.panelId === panelId).map(ref => ref.inboundId);
-        if (!conn.ok || !await arePanelNodesSynchronized(conn.conn, true, ids)) {
-          pending = true;
+        const removedIds = removedByPanel.get(panelId) || [];
+        if (!conn.ok) {
+          errors.push('تأیید نهایی لوکیشن‌های ذخیره‌شده ممکن نشد');
           break;
         }
         const profile = await getClientProfile(conn.conn, email);
+        const identity = profile.data?.client.uuid || profile.data?.client.id;
         if (!profile.ok || profile.data?.client.email !== email || profile.data.client.subId !== (body.subId ?? tracked.subId) ||
-            !ids.every(id => profile.data!.inboundIds.includes(id))) {
+            !identity || nativeIdentities.has(panelId) && nativeIdentities.get(panelId) !== identity ||
+            !Array.isArray(profile.data.inboundIds) || !ids.every(id => profile.data!.inboundIds.includes(id)) ||
+            removedIds.some(id => profile.data!.inboundIds.includes(id))) {
           errors.push('تأیید نهایی لوکیشن‌های ذخیره‌شده ممکن نشد');
           break;
+        }
+        if (!pending && ids.length) {
+          pending = !await arePanelNodesSynchronized(conn.conn, true, ids) ||
+            !await areLinkedClientMembershipsSaved(conn.conn, email, profile.data.client.subId, identity, ids);
         }
       }
     }

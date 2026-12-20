@@ -8,7 +8,7 @@
 import { clearDisplayCache, sharedDisplayCache } from "./display-cache";
 import { privateNodeRequest, type NodeTls } from './private-node-http';
 import { nodesSynchronized } from './queued-update';
-import { inboundAvailable } from './inbound-availability';
+import { inboundAvailable, matchesLocalInbound } from './inbound-availability';
 import type { InboundRuntimeHealth } from './inbound-availability';
 import { syncNodeClientUpdate, updateMasterClient, mutateWithNodePeers, ensureClientMembership, verifyClientCreationRecord, verifiedClientUsage, verifyClientDeletion, revokeClientMemberships, type MembershipRevokeProgress, type NodePeer, type NodeMutationProgress, type UsageVerification } from "./node-client-sync";
 
@@ -515,11 +515,37 @@ export async function readClientCreation(auth: PanelAuth, inboundIds: number[], 
   return verifyClientCreationRecord(auth, expected.email || '', inboundIds, expected, (a, p, init) => panelRequest(a, p, { ...init, timeoutMs: 4000, signal }));
 }
 
+/** Read-only confirmation of memberships on independently provisioned linked
+ * nodes. A clean controller heartbeat alone does not prove client membership. */
+export async function areLinkedClientMembershipsSaved(auth: PanelAuth, email: string, subId: string, identity: string, ids: number[], signal?: AbortSignal): Promise<boolean> {
+  const peers = (auth.nodePeers || []).filter(peer => peer.nativeNodeId !== undefined);
+  if (!peers.length || !ids.length) return true;
+  const catalog = await getInboundOptions(auth, signal);
+  if (!catalog.ok || !catalog.data) return false;
+  const selected = catalog.data.filter(inbound => ids.includes(inbound.id));
+  if (new Set(selected.map(inbound => inbound.id)).size !== new Set(ids).size) return false;
+  const checks = await Promise.all(peers.map(async peer => {
+    const targets = selected.filter(inbound => inbound.nodeId === peer.nativeNodeId);
+    if (!targets.length) return true;
+    const [direct, profile] = await Promise.all([
+      getInboundOptions(peer, signal),
+      getClientProfile(peer, email, { timeoutMs: 4000, signal }),
+    ]);
+    const client = profile.data?.client;
+    if (!direct.ok || !direct.data || !profile.ok || client?.email !== email ||
+        client.subId !== subId || (client.uuid || client.id) !== identity || !Array.isArray(profile.data?.inboundIds)) return false;
+    return targets.every(inbound => matchesLocalInbound(inbound, direct.data!) &&
+      direct.data!.some(local => matchesLocalInbound(inbound, [local]) && profile.data!.inboundIds.includes(local.id)));
+  }));
+  return checks.every(Boolean);
+}
+
 export async function isQueuedClientSaved(auth: PanelAuth, email: string, quotaBytes: number, subId: string, inboundIds: number[], signal?: AbortSignal): Promise<boolean> {
   if (!subId || !inboundIds.length) return false;
   const result = await panelRequest<{ client: { email?: string; uuid?: string; id?: string; subId?: string; totalGB?: number }; inboundIds?: number[] }>(auth, `/panel/api/clients/get/${encodeURIComponent(email)}`, { timeoutMs: 4000, signal });
   const client = result.data?.client, ids = result.data?.inboundIds;
   if (!result.ok || !client || client.email !== email || !(client.uuid || client.id) || client.subId !== subId || client.totalGB !== quotaBytes || !Array.isArray(ids) || !inboundIds.every(id => ids.includes(id))) return false;
+  if (!await areLinkedClientMembershipsSaved(auth, email, subId, (client.uuid || client.id)!, inboundIds, signal)) return false;
   const usage = await verifiedClientUsage(auth, email, (a, path, init) => panelRequest(a, path, { ...init, timeoutMs: 4000, signal }), quotaBytes);
   return usage.ok && usage.data !== undefined;
 }

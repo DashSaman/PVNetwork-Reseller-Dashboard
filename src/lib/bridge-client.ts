@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db } from './db';
 import { getAllPanelInbounds, getAllPanelInboundsFresh, getPanelConnection, getPrimaryPanel, type AllPanelsResult } from './panel-manager';
-import { attachClient, arePanelNodesSynchronized, getLastOnline, type PanelClient } from './panel';
+import { attachClient, arePanelNodesSynchronized, areLinkedClientMembershipsSaved, getClientProfile, getLastOnline, type PanelClient } from './panel';
 import { canonicalUserUsage, getResellerWithAccess, parseInboundRefs, refKey, stringifyInboundRefs, validateInboundSelection, type InboundRef, type ResellerWithInbounds } from './reseller-helpers';
 import { validateSelectableInboundSelection } from './inbound-catalog';
 import { updateUserByJournal } from './accounting-ops';
@@ -79,7 +79,21 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
   const combined = [...new Map([...current, ...requested].map(r => [refKey(r), r])).values()];
   const permission = await validateInboundSelection(reseller, combined);
   if (!permission.ok) return { ok: false as const, error: permission.msg };
-  const missing = requested.filter(r => !snapshot.panels.find(p => p.panelId === r.panelId)?.inbounds.find(i => i.id === r.inboundId)?.clients.some(c => c.email === email && (!tracked.subId || c.subId === tracked.subId)));
+  const identities = new Map<string, string>();
+  const missing: InboundRef[] = [];
+  for (const panelId of new Set(requested.map(r => r.panelId))) {
+    const connection = await getPanelConnection(panelId);
+    if (!connection.ok) return { ok: false as const, error: unavailable };
+    const observed = await getClientProfile(connection.conn, email);
+    const profile = observed.data?.client;
+    const identity = profile?.uuid || profile?.id;
+    if (!observed.ok || profile?.email !== email || profile.subId !== tracked.subId || !identity ||
+        profile.totalGB !== tracked.trafficGB * 1073741824 || !Array.isArray(observed.data?.inboundIds)) {
+      return { ok: false as const, error: 'حساب موجود و سهمیهٔ آن در مقصد قابل تأیید نیست' };
+    }
+    identities.set(panelId, identity);
+    missing.push(...requested.filter(r => r.panelId === panelId && !observed.data!.inboundIds.includes(r.inboundId)));
+  }
   const currentKeys = new Set(current.map(refKey));
   const selected = requested.filter(r => !currentKeys.has(refKey(r)) || missing.some(m => refKey(m) === refKey(r)));
   // A committed attach can still have a PARTIAL journal until nodes catch up.
@@ -89,14 +103,6 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
   } })) return { ok: true as const, pending: false };
   const availability = await validateSelectableInboundSelection(selected, snapshot);
   if (!availability.ok) return { ok: false as const, error: availability.msg };
-  const identities = new Map<string, string>();
-  for (const panelId of new Set(requested.map(r => r.panelId))) {
-    const profile = snapshot.panels.find(p => p.panelId === panelId)?.inbounds.flatMap(i => i.clients).find(c => c.email === email && (!tracked.subId || c.subId === tracked.subId));
-    if (!profile || profile.totalGB !== tracked.trafficGB * 1073741824) return { ok: false as const, error: 'حساب موجود و سهمیهٔ آن در مقصد قابل تأیید نیست' };
-    const identity = profile.id || profile.password;
-    if (!identity) return { ok: false as const, error: unavailable };
-    identities.set(panelId, identity);
-  }
   const intent = 'BRIDGE_ATTACH:' + createHash('sha256').update(JSON.stringify(combined.map(refKey).sort())).digest('hex');
   const result = await updateUserByJournal(reseller.id, email, { trafficGB: tracked.trafficGB, snapshotStartedAt, intent, inboundRefs: combined, expectedInboundIds: tracked.inboundIds, expectedAccount: { id: tracked.id, subId: tracked.subId } }, async () => {
     const owner = await getResellerWithAccess(reseller.id);
@@ -106,21 +112,33 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
     const live = await getAllPanelInboundsFresh();
     const selectable = await validateSelectableInboundSelection(selected, live);
     if (!selectable.ok) return { errors: [selectable.msg], pending: false };
-    for (const [panelId, identity] of identities) {
-      const profile = live.panels.find(p => p.panelId === panelId)?.inbounds.flatMap(i => i.clients).find(c => c.email === email);
-      if (!profile || (profile.id || profile.password) !== identity || tracked.subId && profile.subId !== tracked.subId || profile.totalGB !== tracked.trafficGB * 1073741824) return { errors: [unavailable], pending: false };
-    }
     const errors: string[] = [];let pending = false;
-    for (const panelId of new Set(requested.map(r => r.panelId))) {
+    for (const [panelId, identity] of identities) {
       const connection = await getPanelConnection(panelId);
       if (!connection.ok) { errors.push(unavailable);continue; }
-      const ids = missing.filter(r => r.panelId === panelId).map(r => r.inboundId);
-      if (ids.length) {
-        const attached = await attachClient(connection.conn, email, ids, { id: identities.get(panelId), email, subId: tracked.subId || undefined });
-        if (!attached.ok && !attached.pending) errors.push(attached.msg || unavailable);
+      const before = await getClientProfile(connection.conn, email);
+      const profile = before.data?.client;
+      if (!before.ok || profile?.email !== email || (profile.uuid || profile.id) !== identity || profile.subId !== tracked.subId ||
+          profile.totalGB !== tracked.trafficGB * 1073741824 || !Array.isArray(before.data?.inboundIds)) {
+        errors.push(unavailable);continue;
+      }
+      const ids = requested.filter(r => r.panelId === panelId).map(r => r.inboundId);
+      const absent = ids.filter(id => !before.data!.inboundIds.includes(id));
+      if (absent.length) {
+        const available = await validateSelectableInboundSelection(requested.filter(r => r.panelId === panelId && absent.includes(r.inboundId)), live);
+        if (!available.ok) { errors.push(available.msg);continue; }
+        const attached = await attachClient(connection.conn, email, absent, { id: identity, email, subId: tracked.subId || undefined });
+        if (!attached.ok && !attached.pending) { errors.push(attached.msg || unavailable);continue; }
         pending ||= attached.pending === true;
-        if (attached.ok) pending ||= !await arePanelNodesSynchronized(connection.conn, true, ids);
-      } else pending ||= !await arePanelNodesSynchronized(connection.conn, true, combined.filter(r => r.panelId === panelId).map(r => r.inboundId));
+      }
+      const after = await getClientProfile(connection.conn, email);
+      const saved = after.data?.client;
+      if (!after.ok || saved?.email !== email || (saved.uuid || saved.id) !== identity || saved.subId !== tracked.subId ||
+          !Array.isArray(after.data?.inboundIds) || !ids.every(id => after.data!.inboundIds.includes(id))) {
+        errors.push('تأیید نهایی لوکیشن‌های ذخیره‌شده ممکن نشد');continue;
+      }
+      pending ||= !await arePanelNodesSynchronized(connection.conn, true, ids) ||
+        !await areLinkedClientMembershipsSaved(connection.conn, email, saved.subId, identity, ids);
     }
     return { errors, pending };
   }, async tx => {
