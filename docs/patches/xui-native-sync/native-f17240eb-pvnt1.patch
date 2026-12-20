@@ -1,0 +1,325 @@
+diff --git a/internal/web/service/inbound_node.go b/internal/web/service/inbound_node.go
+index 1b650491..59628e70 100644
+--- a/internal/web/service/inbound_node.go
++++ b/internal/web/service/inbound_node.go
+@@ -883,8 +883,28 @@ func (s *InboundService) setRemoteTrafficObserved(ctx context.Context, nodeID in
+ 			return false, err
+ 		}
+ 		authority.metrics = metrics
+-		if authority.matchesCleanPhase(lockedScope) {
+-			authority.observedFresh(currentScope)
++		if authority.matchesCleanPhase(lockedScope) && authority.matchesCleanPhase(currentScope) && authority.phase != nil && authority.phase.awaitingObservation {
++			unconfirmed, verifyErr := postApplyUnconfirmedInbounds(db.WithContext(ctx), currentScope, snap)
++			if verifyErr != nil {
++				// Usage has committed; retry the observation rather than replaying
++				// accounting or treating a failed verification as acknowledgment.
++				logger.Warningf("setRemoteTraffic: node %d post-apply confirmation failed: %v", nodeID, verifyErr)
++			} else if len(unconfirmed) == 0 {
++				authority.observedFresh(currentScope)
++			} else {
++				if mgr := runtime.GetManager(); mgr != nil {
++					if rt, rtErr := mgr.RuntimeFor(&nodeID); rtErr == nil {
++						if rem, ok := rt.(*runtime.Remote); ok {
++							for _, tag := range unconfirmed {
++								rem.ForgetPushedInbound(tag)
++							}
++						}
++					}
++				}
++				if err := (&NodeService{}).MarkNodeDirty(nodeID); err != nil {
++					logger.Warningf("setRemoteTraffic: node %d post-apply re-push failed: %v", nodeID, err)
++				}
++			}
+ 		}
+ 		return false, nil
+ 	}
+@@ -1269,7 +1289,7 @@ func (s *InboundService) setRemoteTrafficObserved(ctx context.Context, nodeID in
+ 	structuralChange := false
+ 	activatedEmails := make(map[string]struct{})
+ 	adoptedSettingsChanged := false
+-	lifecycleLifted := false
++	var lifecycleLiftedTags []string
+ 	var sweptTags []string
+ 
+ 	var adoptedInbounds []*model.Inbound
+@@ -1971,7 +1991,9 @@ func (s *InboundService) setRemoteTrafficObserved(ctx context.Context, nodeID in
+ 				detached[id] = struct{}{}
+ 			}
+ 			adoptedSettingsChanged = adoptedSettingsChanged || settingsChanged
+-			lifecycleLifted = lifecycleLifted || liftChanged
++			if liftChanged {
++				lifecycleLiftedTags = append(lifecycleLiftedTags, c.Tag)
++			}
+ 			// Stamp the un-lifted wire blob so reconciliation can push lifecycle lifts.
+ 			if adopt && !isNew && (liftChanged || c.Settings != p.wireSettings || adoptedWireConfigChanged(c, snapIb)) {
+ 				adoptedInbounds = append(adoptedInbounds, adoptedWireInbound(c, snapIb, p.wireSettings))
+@@ -2111,7 +2133,20 @@ func (s *InboundService) setRemoteTrafficObserved(ctx context.Context, nodeID in
+ 		}
+ 	}
+ 
+-	if lifecycleLifted && !dirty {
++	if len(lifecycleLiftedTags) > 0 && !dirty {
++		// The observed node payload has stale lifecycle fields. The desired
++		// payload may still match the last successful push fingerprint. Forget
++		// that receipt before marking the node dirty: the authority check below
++		// then returns early, without recording the node's observed wire blob.
++		if mgr := runtime.GetManager(); mgr != nil {
++			if rt, rtErr := mgr.RuntimeFor(&nodeID); rtErr == nil {
++				if rem, ok := rt.(*runtime.Remote); ok {
++					for _, tag := range lifecycleLiftedTags {
++						rem.ForgetPushedInbound(tag)
++					}
++				}
++			}
++		}
+ 		var already model.Node
+ 		if err := database.GetDB().Select("config_dirty").Where("id = ?", nodeID).First(&already).Error; err == nil && already.ConfigDirty {
+ 			logger.Debugf("setRemoteTraffic: node %d lifecycle lift; already dirty", nodeID)
+diff --git a/internal/web/service/node_snapshot_fenced_usage.go b/internal/web/service/node_snapshot_fenced_usage.go
+index 3cb2c294..8573070b 100644
+--- a/internal/web/service/node_snapshot_fenced_usage.go
++++ b/internal/web/service/node_snapshot_fenced_usage.go
+@@ -431,3 +431,62 @@ func fencedUsageInbounds(tx *gorm.DB, nodeID int, nodeGuid string, snap *runtime
+ 	}
+ 	return matches, nil
+ }
++
++// postApplyUnconfirmedInbounds checks the complete desired membership and quota
++// after a configuration push, before a node snapshot is allowed to adopt those
++// fields back into the controller. Traffic accounting has already committed.
++func postApplyUnconfirmedInbounds(db *gorm.DB, node model.Node, snap *runtime.TrafficSnapshot) ([]string, error) {
++	fences, err := readNodeMoveFences(db, node.Id)
++	if err != nil {
++		return nil, err
++	}
++	matches, err := fencedUsageInbounds(db, node.Id, node.Guid, snap, fences)
++	if err != nil {
++		return nil, err
++	}
++	var rows []struct {
++		InboundID int
++		Tag       string
++		Port      int
++		Protocol  model.Protocol
++		Listen    string
++		Email     string
++		TotalGB   int64
++	}
++	if err := db.Table("client_inbounds ci").
++		Select("ci.inbound_id, ib.tag, ib.port, ib.protocol, ib.listen, c.email, c.total_gb").
++		Joins("JOIN clients c ON c.id = ci.client_id").
++		Joins("JOIN inbounds ib ON ib.id = ci.inbound_id").
++		Where("ib.node_id = ?", node.Id).Scan(&rows).Error; err != nil {
++		return nil, err
++	}
++	observed := make(map[int]map[string]int64, len(matches))
++	for id, match := range matches {
++		clients, parseErr := ParseInboundSettingsClients(match.remote.Settings)
++		if parseErr != nil {
++			continue
++		}
++		quotas := make(map[string]int64, len(clients))
++		for _, client := range clients {
++			quotas[strings.ToLower(client.Email)] = client.TotalGB
++		}
++		observed[id] = quotas
++	}
++	missing := make(map[string]bool)
++	for _, row := range rows {
++		ib := &model.Inbound{Id: row.InboundID, Tag: row.Tag, Port: row.Port, Protocol: row.Protocol, Listen: row.Listen}
++		if fences.protectsInbound(ib) {
++			continue
++		}
++		quota, present := observed[row.InboundID][strings.ToLower(row.Email)]
++		if !present || quota != row.TotalGB {
++			missing[row.Tag] = true
++		}
++	}
++	tags := make([]string, 0, len(missing))
++	for tag := range missing {
++		tags = append(tags, tag)
++	}
++	slices.Sort(tags)
++	return tags, nil
++}
+diff --git a/internal/web/service/node_lifecycle_reconcile_regression_test.go b/internal/web/service/node_lifecycle_reconcile_regression_test.go
+new file mode 100644
+index 00000000..3b8ad16d
+--- /dev/null
++++ b/internal/web/service/node_lifecycle_reconcile_regression_test.go
+@@ -0,0 +1,175 @@
++package service
++
++import (
++	"fmt"
++	"net/url"
++	"path/filepath"
++	"strconv"
++	"testing"
++	"time"
++
++	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
++	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
++	"github.com/mhsanaei/3x-ui/v3/internal/xray"
++)
++
++// A successful older push may be cached, while a node reports an outdated
++// lifecycle for the same client. Marking the node dirty alone must not make
++// the next reconciliation skip the desired payload.
++func TestScheduledLifecycleLiftForcesRepushOfCachedInbound(t *testing.T) {
++	db, node, inbounds := scheduledSharedFixture(t, filepath.Join(t.TempDir(), "cached-lifecycle.db"))
++	server, _ := fakeNodePanel(t, map[string]int{"one": 40, "two": 41})
++	u, err := url.Parse(server.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++	port, err := strconv.Atoi(u.Port())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = db.Model(node).Updates(map[string]any{"scheme": "http", "address": u.Hostname(), "port": port, "base_path": "/", "api_token": "fixture", "allow_private_address": true}).Error; err != nil {
++		t.Fatal(err)
++	}
++	if err = db.First(node, node.Id).Error; err != nil {
++		t.Fatal(err)
++	}
++	mgr := useTestRuntimeManager(t)
++	remote, err := ScheduledRemote(t.Context(), mgr, node)
++	if err != nil {
++		t.Fatal(err)
++	}
++	future := time.Now().Add(48 * time.Hour).UnixMilli()
++	expired := time.Now().Add(-time.Hour).UnixMilli()
++	stale := fmt.Sprintf(`{"clients":[{"email":%q,"id":%q,"enable":false,"expiryTime":%d,"totalGB":50}]}`, scheduledSharedEmail, scheduledSharedUUID, expired)
++	desired, changed := liftClientLifecycleInSettingsCached(stale, map[string]*xray.ClientTraffic{scheduledSharedEmail: {Email: scheduledSharedEmail, Enable: true, ExpiryTime: future, Total: 50}}, &nodeSettingsCache{})
++	if !changed {
++		t.Fatal("fixture did not lift lifecycle")
++	}
++	for _, inbound := range inbounds {
++		if err = db.Model(inbound).Update("settings", desired).Error; err != nil {
++			t.Fatal(err)
++		}
++		inbound.Settings = desired
++	}
++	if err = db.Model(&model.ClientRecord{}).Where("email = ?", scheduledSharedEmail).Updates(map[string]any{"enable": true, "expiry_time": future, "total_gb": 50}).Error; err != nil {
++		t.Fatal(err)
++	}
++	if err = db.Model(&xray.ClientTraffic{}).Where("email = ?", scheduledSharedEmail).Updates(map[string]any{"enable": true, "expiry_time": future, "total": 50, "up": 0, "down": 0}).Error; err != nil {
++		t.Fatal(err)
++	}
++	remote.RecordAdoptedInbound(inbounds[0])
++	if pushed, err := remote.ReconcileInbound(t.Context(), inbounds[0], true); pushed || err != nil {
++		t.Fatalf("fixture did not cache desired payload: pushed=%v err=%v", pushed, err)
++	}
++	fence := &NodeConfigFence{}
++	authority, err := fence.Capture(t.Context(), node)
++	if err != nil {
++		t.Fatal(err)
++	}
++	move, err := ReadNodeMovePollStamp(t.Context(), node.Id)
++	if err != nil {
++		t.Fatal(err)
++	}
++	snap := &runtime.TrafficSnapshot{StructuralRevision: "lifecycle-cache-fixture"}
++	for i, inbound := range inbounds {
++		copy := *inbound
++		copy.Id = 40 + i
++		if i == 0 {
++			copy.Settings = stale
++		}
++		copy.ClientStats = []xray.ClientTraffic{{Email: scheduledSharedEmail, Enable: true, Total: 50, ExpiryTime: future}}
++		if i == 0 {
++			copy.ClientStats[0].Enable = false
++			copy.ClientStats[0].ExpiryTime = expired
++		}
++		snap.Inbounds = append(snap.Inbounds, &copy)
++	}
++	svc := &InboundService{}
++	if _, err := svc.MergeScheduledNodeTraffic(t.Context(), node, snap, svc.BeginNodeOnlinePoll(node.Id), time.Now(), move, authority, true, nil); err != nil {
++		t.Fatal(err)
++	}
++	var n model.Node
++	if err := db.First(&n, node.Id).Error; err != nil || !n.ConfigDirty {
++		t.Fatalf("expected dirty after stale lifecycle: %t %v", n.ConfigDirty, err)
++	}
++	var desiredRow model.Inbound
++	if err := db.First(&desiredRow, inbounds[0].Id).Error; err != nil {
++		t.Fatal(err)
++	}
++	if pushed, err := remote.ReconcileInbound(t.Context(), &desiredRow, true); err != nil || !pushed {
++		t.Fatalf("stale lifecycle did not force a new push: pushed=%t error=%v", pushed, err)
++	}
++}
++
++func TestPostApplyObservationRejectsIncompleteMembershipAndQuota(t *testing.T) {
++	for _, variant := range []string{"membership", "quota"} {
++		t.Run(variant, func(t *testing.T) {
++			db, node, inbounds := scheduledSharedFixture(t, filepath.Join(t.TempDir(), "post-apply.db"))
++			other := model.ClientRecord{Email: "other@fixture", UUID: "22222222-2222-4222-8222-222222222222", Enable: true, TotalGB: 50}
++			if err := db.Create(&other).Error; err != nil {
++				t.Fatal(err)
++			}
++			if err := db.Create(&model.ClientInbound{InboundId: inbounds[1].Id, ClientId: other.Id}).Error; err != nil {
++				t.Fatal(err)
++			}
++			if err := db.Create(&xray.ClientTraffic{InboundId: inbounds[1].Id, Email: other.Email, Enable: true, Total: 50}).Error; err != nil {
++				t.Fatal(err)
++			}
++			if err := db.Model(&model.ClientRecord{}).Where("email = ?", scheduledSharedEmail).Update("total_gb", 50).Error; err != nil {
++				t.Fatal(err)
++			}
++			shared := fmt.Sprintf(`{"email":%q,"id":%q,"enable":true,"totalGB":50}`, scheduledSharedEmail, scheduledSharedUUID)
++			extra := fmt.Sprintf(`{"email":%q,"id":%q,"enable":true,"totalGB":50}`, other.Email, other.UUID)
++			desired := []string{`{"clients":[` + shared + `]}`, `{"clients":[` + shared + "," + extra + `]}`}
++			for i, ib := range inbounds {
++				if err := db.Model(ib).Update("settings", desired[i]).Error; err != nil {
++					t.Fatal(err)
++				}
++				ib.Settings = desired[i]
++			}
++			fence := &NodeConfigFence{}
++			fence.phase.Store(&nodeConfigPhase{awaitingObservation: true})
++			stamp, err := fence.Capture(t.Context(), node)
++			if err != nil {
++				t.Fatal(err)
++			}
++			move, err := ReadNodeMovePollStamp(t.Context(), node.Id)
++			if err != nil {
++				t.Fatal(err)
++			}
++			snap := &runtime.TrafficSnapshot{StructuralRevision: "post-apply-fixture"}
++			for i, ib := range inbounds {
++				copy := *ib
++				copy.Id = 40 + i
++				copy.ClientStats = []xray.ClientTraffic{{Email: scheduledSharedEmail, Enable: true, Total: 50}}
++				if i == 1 {
++					copy.ClientStats = append(copy.ClientStats, xray.ClientTraffic{Email: other.Email, Enable: true, Total: 50})
++					if variant == "membership" {
++						copy.Settings = `{"clients":[` + extra + `]}`
++						copy.ClientStats = copy.ClientStats[1:]
++					} else {
++						oldQuota := fmt.Sprintf(`{"email":%q,"id":%q,"enable":true,"totalGB":1}`, scheduledSharedEmail, scheduledSharedUUID)
++						copy.Settings = `{"clients":[` + oldQuota + "," + extra + `]}`
++						copy.ClientStats[0].Total = 1
++					}
++				}
++				snap.Inbounds = append(snap.Inbounds, &copy)
++			}
++			svc := &InboundService{}
++			if _, err := svc.MergeScheduledNodeTraffic(t.Context(), node, snap, svc.BeginNodeOnlinePoll(node.Id), time.Now(), move, stamp, true, nil); err != nil {
++				t.Fatal(err)
++			}
++			var current model.Node
++			if err := db.First(&current, node.Id).Error; err != nil {
++				t.Fatal(err)
++			}
++			if !current.ConfigDirty || fence.IsObservedClean() {
++				t.Fatalf("incomplete post-apply observation cleared fence: dirty=%v observedClean=%v", current.ConfigDirty, fence.IsObservedClean())
++			}
++			var count int64
++			if err := db.Model(&model.ClientInbound{}).Joins("JOIN clients c ON c.id=client_inbounds.client_id").Where("c.email = ?", scheduledSharedEmail).Count(&count).Error; err != nil || count != 2 {
++				t.Fatalf("master membership changed: %d %v", count, err)
++			}
++		})
++	}
++}

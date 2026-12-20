@@ -1,0 +1,110 @@
+--- node-ownership-api-v2.py
++++ node-ownership-api-v2-updated.py
+@@ -4,7 +4,9 @@
+ from cryptography import x509
+ from cryptography.hazmat.primitives import serialization
+ 
+-FILTER_ROUTES={'inbounds/list','clients/onlines','clients/onlinesByGuid','clients/lastOnline','server/clientIps','clients/clientIpsByGuid'}
++SNAPSHOT_ROUTE='inbounds/trafficSnapshot'
++OWNER_PROOF_PATH=pathlib.Path(os.environ['PVN_NODE_OWNER_PROOF_FILE'])
++FILTER_ROUTES={SNAPSHOT_ROUTE,'inbounds/list','clients/onlines','clients/onlinesByGuid','clients/lastOnline','server/clientIps','clients/clientIpsByGuid'}
+ 
+ def remaining(deadline=None,maximum=None):
+     seconds=maximum if deadline is None else deadline-time.monotonic()
+@@ -146,6 +148,23 @@
+             if not isinstance(stats,list):continue
+             kept=[s for s in stats if not isinstance(s,dict) or s.get('email') not in foreign]
+             removed+=len(stats)-len(kept);inbound['clientStats']=kept
++    elif route==SNAPSHOT_ROUTE:
++        if not isinstance(obj,dict) or not isinstance(obj.get('clients'),list) or not isinstance(obj.get('inboundTraffic'),list):
++            raise ValueError('Invalid ownership traffic snapshot')
++        stats=obj['clients']
++        kept=[row for row in stats if isinstance(row,dict) and row.get('email') not in foreign]
++        removed+=len(stats)-len(kept);obj['clients']=kept
++        if isinstance(obj.get('onlineEmails'),list):
++            values=obj['onlineEmails'];kept=[email for email in values if email not in foreign]
++            removed+=len(values)-len(kept);obj['onlineEmails']=kept
++        if isinstance(obj.get('onlineTree'),dict):
++            for guid,values in obj['onlineTree'].items():
++                if isinstance(values,list):
++                    kept=[email for email in values if email not in foreign]
++                    removed+=len(values)-len(kept);obj['onlineTree'][guid]=kept
++        if isinstance(obj.get('lastOnlineMap'),dict):
++            values=obj['lastOnlineMap'];kept={email:value for email,value in values.items() if email not in foreign}
++            removed+=len(values)-len(kept);obj['lastOnlineMap']=kept
+     elif route=='clients/onlines' and isinstance(obj,list):
+         kept=[e for e in obj if e not in foreign];removed=len(obj)-len(kept);body['obj']=kept
+     elif route=='clients/onlinesByGuid' and isinstance(obj,dict):
+@@ -162,6 +181,14 @@
+             if isinstance(emails,dict):
+                 kept={e:v for e,v in emails.items() if e not in foreign};removed+=len(emails)-len(kept);obj[guid]=kept
+     return body,removed
++
++def policy_signature(foreign):
++    return hashlib.sha256(json.dumps(sorted(foreign),ensure_ascii=False,separators=(',',':')).encode()).digest()
++
++def fresh_snapshot_path(parsed):
++    query=[(key,value) for key,value in urllib.parse.parse_qsl(parsed.query,keep_blank_values=True) if key not in ('revision','structureRevision')]
++    query.extend([('revision',''),('structureRevision','0')])
++    return urllib.parse.urlunsplit(('', '', parsed.path, urllib.parse.urlencode(query), ''))
+ 
+ class PolicyDB:
+     def __init__(self,node_id):
+@@ -261,6 +288,11 @@
+         self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(payload)));self.send_header('Connection','close');self.end_headers();self.wfile.write(payload);self.close_connection=True
+     def do_GET(self):self.forward()
+     def do_POST(self):self.forward()
++    def do_DELETE(self):
++        parsed=urllib.parse.urlsplit(self.path)
++        if parsed.scheme or parsed.netloc or parsed.path != self.server.state.base_path+'clients/del':
++            return self.error(404,'Unknown API path')
++        self.forward()
+     def forward(self):
+         state=self.server.state
+         started=time.monotonic();phase='admission'
+@@ -287,19 +319,43 @@
+             self.connection.settimeout(remaining(deadline,3))
+             body=self.rfile.read(length) if length else None
+             if length and len(body)!=length:return self.error(400,'Incomplete request')
+-            excluded_request={'host','content-length','accept-encoding','connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade'}
++            excluded_request={'host','content-length','accept-encoding','connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade','x-pvn-node-owner-proof'}
+             headers={k:v for k,v in self.headers.items() if k.lower() not in excluded_request}
+             # Preserve the node protocol's Content-Encoding, integrity hash and
+             # master-push marker while leaving compressed request bytes intact.
+             headers['Authorization']='Bearer '+token;headers['Accept-Encoding']='gzip, deflate'
++            # Bind native writes to this authenticated, pinned management path.
++            if self.command not in ('GET','HEAD','OPTIONS') and any(k.lower()=='x-3x-master-push' and v for k,v in headers.items()):
++                proof=OWNER_PROOF_PATH.read_text(encoding='utf8').strip()
++                if len(proof)<32:raise RuntimeError('Node owner proof unavailable')
++                headers['X-PVN-Node-Owner-Proof']=proof
++            upstream_path=self.path;snapshot_policy=None
++            if filtered_route:
++                # The policy bridge operates on JSON. Negotiate JSON even when
++                # a newer controller requests the binary Protobuf representation.
++                headers={k:v for k,v in headers.items() if k.lower()!='accept'}
++                headers['Accept']='application/json'
++            if route==SNAPSHOT_ROUTE:
++                snapshot_policy=policy_signature(state.db.foreign(deadline=deadline))
++                with state.lock:
++                    if getattr(state,'snapshot_policy',None)!=snapshot_policy:
++                        upstream_path=fresh_snapshot_path(parsed)
+             phase='upstream';upstream_started=time.monotonic()
+-            status,response_headers,payload=upstream_request(state,self.command,self.path,body,headers,deadline)
++            status,response_headers,payload=upstream_request(state,self.command,upstream_path,body,headers,deadline)
+             upstream_ms=round((time.monotonic()-upstream_started)*1000,1)
+             removed=0
+             phase='ownership_policy'
+             if filtered_route and status==200:
+                 foreign=state.db.foreign(deadline=deadline)  # No stale policy cache for incoming counters.
+                 decoded,removed=filter_response(route,json.loads(payload),foreign)
++                if route==SNAPSHOT_ROUTE and decoded.get('success') is True:
++                    current_policy=policy_signature(foreign)
++                    if current_policy!=snapshot_policy and not decoded['obj'].get('structure'):
++                        # The controller must receive a full attachment roster
++                        # whenever its ownership-filtered counter roster changes.
++                        with state.lock:state.snapshot_policy=None
++                        return self.error(503,'Node ownership changed during snapshot; retry')
++                    with state.lock:state.snapshot_policy=current_policy
+                 payload=json.dumps(decoded,ensure_ascii=False,separators=(',',':')).encode()
+             phase='downstream'
+             self.connection.settimeout(remaining(deadline,1))

@@ -1,0 +1,145 @@
+diff --git a/internal/web/controller/api.go b/internal/web/controller/api.go
+index 526e0d82..07af2270 100644
+--- a/internal/web/controller/api.go
++++ b/internal/web/controller/api.go
+@@ -66,6 +66,9 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
+ 	matchedScope := ""
+ 	if after, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer "); ok {
+ 		if row, matched := a.apiTokenService.MatchToken(after); matched {
++			if rejectPVNTNativeOwnerWrite(c, row) {
++				return
++			}
+ 			matchedScope = row.Scope
+ 			if isMovePeerScope(row.Scope) && strings.Contains(c.FullPath(), runtime.InboundMovePeerPath+"/") {
+ 				c.Set(inboundMoveCredentialKey, moveBearerFingerprint(after))
+diff --git a/internal/web/controller/pvnt_native_owner.go b/internal/web/controller/pvnt_native_owner.go
+new file mode 100644
+index 00000000..9e1ca75d
+--- /dev/null
++++ b/internal/web/controller/pvnt_native_owner.go
+@@ -0,0 +1,74 @@
++package controller
++
++import (
++	"crypto/subtle"
++	"errors"
++	"net/http"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"sync/atomic"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
++	"github.com/mhsanaei/3x-ui/v3/internal/logger"
++	"github.com/mhsanaei/3x-ui/v3/internal/util/wirecodec"
++)
++
++const pvntOwnerProofHeader = "X-PVN-Node-Owner-Proof"
++const pvntOwnerPolicyDir = "/etc/x-ui"
++
++var lastPVNTOwnerRejection atomic.Int64
++
++// A node may be reached through several management paths. Only the chosen
++// controller may send native mutations using its provisioned owner token.
++// Reads, direct operator requests, and other tokens retain their normal scope.
++func pvntOwnerMutation(method, path string) bool {
++	switch method {
++	case http.MethodGet, http.MethodHead, http.MethodOptions:
++		return false
++	case http.MethodPost:
++		for _, read := range []string{"/clients/clientIpsByGuid", "/clients/onlinesByGuid", "/clients/lastOnline", "/server/clientIps"} {
++			if strings.HasSuffix(path, read) {
++				return false
++			}
++		}
++	}
++	return true
++}
++
++func pvntOwnerProofAllowed(dir string, tokenID int, masterPush bool, method, path, provided string) bool {
++	if tokenID <= 0 || !masterPush || !pvntOwnerMutation(method, path) {
++		return true
++	}
++	prefix := filepath.Join(dir, "pvnt-native-owner-token-"+strconv.Itoa(tokenID))
++	_, markerErr := os.Stat(prefix + ".required")
++	raw, proofErr := os.ReadFile(prefix + ".proof")
++	if errors.Is(markerErr, os.ErrNotExist) && errors.Is(proofErr, os.ErrNotExist) {
++		return true
++	}
++	if proofErr != nil {
++		return false
++	}
++	expected := strings.TrimSpace(string(raw))
++	if len(expected) < 32 {
++		return false
++	}
++	return subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) == 1
++}
++
++func rejectPVNTNativeOwnerWrite(c *gin.Context, token *model.ApiToken) bool {
++	masterPush := model.IsNodeSyncApiScope(token.Scope) || c.GetHeader(wirecodec.MasterPushHeader) != ""
++	if pvntOwnerProofAllowed(pvntOwnerPolicyDir, token.Id, masterPush, c.Request.Method, c.Request.URL.Path, c.GetHeader(pvntOwnerProofHeader)) {
++		return false
++	}
++	now := time.Now().Unix()
++	last := lastPVNTOwnerRejection.Load()
++	if now-last >= 30 && lastPVNTOwnerRejection.CompareAndSwap(last, now) {
++		logger.Warningf("pvnt native owner rejected master write: token_id=%d", token.Id)
++	}
++	c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "Node configuration owner proof required"})
++	return true
++}
+diff --git a/internal/web/controller/pvnt_native_owner_test.go b/internal/web/controller/pvnt_native_owner_test.go
+new file mode 100644
+index 00000000..db9bf58b
+--- /dev/null
++++ b/internal/web/controller/pvnt_native_owner_test.go
+@@ -0,0 +1,45 @@
++package controller
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestPVNTNativeOwnerProofScopeAndFailClosed(t *testing.T) {
++	dir := t.TempDir()
++	proof := "fixture-proof-not-a-real-secret-0123456789"
++	prefix := filepath.Join(dir, "pvnt-native-owner-token-33")
++	if !pvntOwnerProofAllowed(dir, 33, true, "POST", "/panel/api/inbounds/update/19", "") {
++		t.Fatal("unconfigured token denied")
++	}
++	if err := os.WriteFile(prefix+".required", []byte("required"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if pvntOwnerProofAllowed(dir, 33, true, "POST", "/panel/api/inbounds/update/19", proof) {
++		t.Fatal("missing proof file accepted")
++	}
++	if err := os.WriteFile(prefix+".proof", []byte(proof+"\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	for _, x := range []struct {
++		id                     int
++		master                 bool
++		method, path, provided string
++		want                   bool
++	}{
++		{33, true, "POST", "/panel/api/inbounds/update/19", proof, true},
++		{33, true, "POST", "/panel/api/inbounds/update/20", "", false},
++		{33, true, "DELETE", "/panel/api/clients/del?guid=fixture", "wrong", false},
++		{33, true, "POST", "/panel/api/inbounds/pushClientTraffics", "", false},
++		{33, true, "GET", "/panel/api/inbounds/trafficSnapshot", "", true},
++		{33, true, "POST", "/panel/api/clients/clientIpsByGuid", "", true},
++		{33, false, "POST", "/panel/api/clients/update/fixture", "", true},
++		{38, true, "POST", "/panel/api/inbounds/update/19", "", true},
++	} {
++		got := pvntOwnerProofAllowed(dir, x.id, x.master, x.method, x.path, x.provided)
++		if got != x.want {
++			t.Fatalf("owner proof case %+v: %v", x, got)
++		}
++	}
++}
