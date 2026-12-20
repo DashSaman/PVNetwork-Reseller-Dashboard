@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { getPanelConnection, getAllPanelInboundsFresh, buildSubLink, type AllPanelsResult } from "./panel-manager";
 import { addClient, resumeClientCreation, readClientCreation, arePanelNodesSynchronized, getPanelNodeSyncSnapshot, type PanelAuth, type PanelClient, type PanelNodeSyncSnapshot } from "./panel";
 import { creationMetadata, isSavedQueuedCreation, type CreationMetadata } from './queued-create';
-import { validateAvailableInboundSelection } from './inbound-catalog';
+import { validateSelectableInboundSelection } from './inbound-catalog';
 import { checkResellerPlan, readResellerPlan } from './reseller-plans';
 import { expiryFromInput } from './customer-model';
 import { randomHex, randomUuid } from "./crypto";
@@ -142,7 +142,7 @@ async function resumeCreateFromJournal(
       if (existing.ok) {
         remoteComplete++;pending ||= !await arePanelNodesSynchronized(conn.conn, true, inboundIds);continue;
       }
-      const selectable = await validateAvailableInboundSelection(meta.refs, panelResult, true);
+      const selectable = await validateSelectableInboundSelection(meta.refs, panelResult);
       if (!selectable.ok) return { ok: false, status: selectable.status, error: selectable.msg };
       await ensureReservation();
     }
@@ -390,7 +390,7 @@ async function createResellerUserCoreInner(
   }
 
   // ---- شناسه‌ها (قبل از هر اثر ماندگار/ریموت — همهٔ validation سبک اینجا تمام می‌شود) ----
-  const selectable = await validateAvailableInboundSelection(refs, panelResult, true);
+  const selectable = await validateSelectableInboundSelection(refs, panelResult);
   if (!selectable.ok) return { ok: false, status: selectable.status, error: selectable.msg };
   // پل 3x-ui (ربات میرزا): ایمیل دقیق و subId دلخواه ربات؛ در داشبورد: پسوند تصادفی
   let email: string;

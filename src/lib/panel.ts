@@ -433,17 +433,12 @@ export async function updateClient(
 export async function attachClient(
   auth: PanelAuth,
   email: string,
-  inboundIds: number[]
+  inboundIds: number[],
+  expected?: Partial<PanelClient>
 ): Promise<PanelApiResult> {
-  const result = await panelRequest(auth, `/panel/api/clients/${encodeURIComponent(email)}/attach`, {
-    method: "POST",
-    json: { inboundIds },
-  });
-  if (!result.ok) return result;
-  const verified = await ensureClientMembership(auth, email, inboundIds, panelRequest);
-  if (!verified.ok) return verified;
-  if ((result.data as { nodePending?: boolean } | undefined)?.nodePending) return { ok: false, pending: true, msg: "همگام‌سازی لوکیشن‌ها هنوز کامل نشده است" };
-  return verified;
+  // Read first. A retry of an already saved membership must not issue another
+  // native attach or queue a second fan-out.
+  return ensureClientMembership(auth, email, inboundIds, panelRequest, expected, 2);
 }
 
 /** جدا کردن کلاینت از اینباندها */

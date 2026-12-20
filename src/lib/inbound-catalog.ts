@@ -84,7 +84,7 @@ export async function getSelectableInboundCatalogForUi(): Promise<Catalog & { pe
 }
 
 /** Call after the grant check, before any reservation or native write. */
-export async function validateAvailableInboundSelection(refs: InboundRef[], snapshot: AllPanelsResult, allowSyncing = false): Promise<{ ok: true; syncing: Set<string> } | { ok: false; status: number; msg: string }> {
+export async function validateSelectableInboundSelection(refs: InboundRef[], snapshot: AllPanelsResult): Promise<{ ok: true; syncing: Set<string> } | { ok: false; status: number; msg: string }> {
   const syncing = new Set<string>();
   if (!refs.length) return { ok: true, syncing };
   if (snapshot.pending || snapshot.stale || !snapshot.ok) return { ok: false, status: 409, msg: UNAVAILABLE };
@@ -95,9 +95,7 @@ export async function validateAvailableInboundSelection(refs: InboundRef[], snap
     const health = await getInboundRuntimeHealth(connection.conn);
     const selected = bundle.inbounds.filter(inbound => refs.some(ref => ref.panelId === panelId && ref.inboundId === inbound.id));
     for (const inbound of selected) if (inboundAvailable(inbound, health)) available.add(key(panelId, inbound.id));
-    if (allowSyncing) {
-      for (const id of await verifiedSyncingInbounds(connection.conn, selected, health)) syncing.add(key(panelId, id));
-    }
+    for (const id of await verifiedSyncingInbounds(connection.conn, selected, health)) syncing.add(key(panelId, id));
   }));
   return refs.every(r => available.has(key(r.panelId, r.inboundId)) || syncing.has(key(r.panelId, r.inboundId)))
     ? { ok: true, syncing } : { ok: false, status: 409, msg: UNAVAILABLE };

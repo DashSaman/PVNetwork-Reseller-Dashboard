@@ -982,6 +982,7 @@ export async function updateUserByJournal(
 
     const required = await getRequiredUserPanelIds(loaded.tracked);
     if (!required.ok) return { ok: false, status: 409, msg: required.msg };
+    const finalPanelIds = [...new Set([...required.panelIds, ...(desired.inboundRefs || []).map(ref => ref.panelId)])];
     const previousGB = loaded.tracked.trafficGB;
     const disablingOnly = desired.statusOnly && desired.enable === false && desired.trafficGB === previousGB && !existingJournal;
     const live = disablingOnly ? null : await getAllPanelInboundsFresh();
@@ -1024,13 +1025,12 @@ export async function updateUserByJournal(
     // resume همان ژورنال یا ایجاد یکتا
     let journal = existingJournal;
     if (!journal) {
-      const req = await getRequiredUserPanelIds(loaded.tracked);
       journal = await db.operationJournal.create({
         data: {
           idempotencyKey: opKey("update", loaded.tracked.id),
           resellerId, userId: loaded.tracked.id, email, type: "UPDATE", status: "RUNNING",
           reservedGB: delta,
-          targetPanels: JSON.stringify(req.ok ? req.panelIds : []),
+          targetPanels: JSON.stringify(finalPanelIds),
           metadata: JSON.stringify({ newTrafficGB: desired.trafficGB, note: desired.note, intent: desired.intent, newSubId: desired.newSubId }),
         },
       });
@@ -1043,8 +1043,8 @@ export async function updateUserByJournal(
     const errors = Array.isArray(remote) ? remote : remote.errors;
     const pending = !Array.isArray(remote) && remote.pending;
     let finalUsedBytes = 0;
-    // A route must not silently skip a required target and then release allocation.
-    for (const panelId of required.panelIds) {
+    // A route must not silently skip a required or newly added target and then release allocation.
+    for (const panelId of finalPanelIds) {
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) { errors.push("تأیید پنل مرتبط ممکن نشد"); continue; }
       const usage = await getVerifiedClientUsage(conn.conn, email, targetBytes, { resetState: previousStates[panelId], renewalSubId: desired.newSubId ?? loaded.tracked.subId ?? undefined });

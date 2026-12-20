@@ -1862,7 +1862,7 @@ function UsersTab({
                             <button
                               key={`${g.panelId}-${i.inboundId}`}
                               type="button"
-                              disabled={i.unavailable || i.syncing && !selected}
+                              disabled={i.unavailable}
                               onClick={() => {
                                 const k = refKey({ panelId: g.panelId, inboundId: i.inboundId });
                                 if (!permissions.multiLocation) {

@@ -3,7 +3,7 @@ import { db } from './db';
 import { getAllPanelInbounds, getAllPanelInboundsFresh, getPanelConnection, getPrimaryPanel, type AllPanelsResult } from './panel-manager';
 import { attachClient, arePanelNodesSynchronized, getLastOnline, type PanelClient } from './panel';
 import { canonicalUserUsage, getResellerWithAccess, parseInboundRefs, refKey, stringifyInboundRefs, validateInboundSelection, type InboundRef, type ResellerWithInbounds } from './reseller-helpers';
-import { validateAvailableInboundSelection } from './inbound-catalog';
+import { validateSelectableInboundSelection } from './inbound-catalog';
 import { updateUserByJournal } from './accounting-ops';
 import { onlineTimestamp } from './customer-model';
 import { readMembershipState } from './membership-state';
@@ -87,7 +87,7 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
   if (!selected.length && !await db.operationJournal.findFirst({ where: {
     resellerId: reseller.id, email, type: 'UPDATE', status: { in: ['PENDING', 'RUNNING', 'PARTIAL'] },
   } })) return { ok: true as const, pending: false };
-  const availability = await validateAvailableInboundSelection(selected, snapshot);
+  const availability = await validateSelectableInboundSelection(selected, snapshot);
   if (!availability.ok) return { ok: false as const, error: availability.msg };
   const identities = new Map<string, string>();
   for (const panelId of new Set(requested.map(r => r.panelId))) {
@@ -104,7 +104,7 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
     const access = await validateInboundSelection(owner, combined);
     if (!access.ok) return { errors: [access.msg], pending: false };
     const live = await getAllPanelInboundsFresh();
-    const selectable = await validateAvailableInboundSelection(selected, live);
+    const selectable = await validateSelectableInboundSelection(selected, live);
     if (!selectable.ok) return { errors: [selectable.msg], pending: false };
     for (const [panelId, identity] of identities) {
       const profile = live.panels.find(p => p.panelId === panelId)?.inbounds.flatMap(i => i.clients).find(c => c.email === email);
@@ -116,9 +116,10 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
       if (!connection.ok) { errors.push(unavailable);continue; }
       const ids = missing.filter(r => r.panelId === panelId).map(r => r.inboundId);
       if (ids.length) {
-        const attached = await attachClient(connection.conn, email, ids);
+        const attached = await attachClient(connection.conn, email, ids, { id: identities.get(panelId), email, subId: tracked.subId || undefined });
         if (!attached.ok && !attached.pending) errors.push(attached.msg || unavailable);
         pending ||= attached.pending === true;
+        if (attached.ok) pending ||= !await arePanelNodesSynchronized(connection.conn, true, ids);
       } else pending ||= !await arePanelNodesSynchronized(connection.conn, true, combined.filter(r => r.panelId === panelId).map(r => r.inboundId));
     }
     return { errors, pending };

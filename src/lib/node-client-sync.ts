@@ -42,22 +42,24 @@ async function detail(request: NativeRequest, auth: PanelAuth, email: string): P
 }
 
 /** A successful write is not evidence that every requested location was saved. */
-export async function ensureClientMembership(auth: PanelAuth, email: string, inboundIds: number[], request: NativeRequest, expected?: Partial<PanelClient>): Promise<PanelApiResult> {
+export async function ensureClientMembership(auth: PanelAuth, email: string, inboundIds: number[], request: NativeRequest, expected?: Partial<PanelClient>, attempts = 1): Promise<PanelApiResult> {
   try {
     let current = await detail(request, auth, email);
     let pending = false;
     if (!current) return failure("حساب ساخته‌شده در پنل تأیید نشد");
     if (expected?.subId && current.client.subId !== expected.subId) return failure("شناسهٔ اشتراک با درخواست ساخت مطابقت ندارد");
     if (expected?.id && identity(current.client) !== expected.id) return failure("هویت حساب با درخواست ساخت مطابقت ندارد");
-    const missingIds = [...new Set(inboundIds)].filter(id => !current!.inboundIds.includes(id));
-    if (missingIds.length) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const missingIds = [...new Set(inboundIds)].filter(id => !current!.inboundIds.includes(id));
+      if (!missingIds.length) break;
       const attached = await request(auth, `/panel/api/clients/${encodeURIComponent(email)}/attach`, { method: "POST", json: { inboundIds: missingIds } });
       if (!attached.ok) return failure("تکمیل اینباندهای انتخابی موفق نبود");
-      pending = (attached.data as { nodePending?: boolean } | undefined)?.nodePending === true;
+      pending ||= (attached.data as { nodePending?: boolean } | undefined)?.nodePending === true;
       const before = current;
       current = await detail(request, auth, email);
       if (!current) return failure("تأیید اینباندها ممکن نشد");
       assertSame(before.client, current.client);
+      if (expected?.subId && current.client.subId !== expected.subId) return failure("شناسهٔ اشتراک پس از اتصال تغییر کرد");
     }
     if (!inboundIds.every(id => current!.inboundIds.includes(id))) return failure("همهٔ اینباندهای انتخابی هنوز ثبت نشده‌اند");
     if (expected && !creationFieldsMatch(current.client, expected)) return failure("مشخصات ثبت‌شدهٔ حساب با درخواست ساخت یکسان نیست");

@@ -3,7 +3,7 @@ import http from 'node:http';
 import { test } from 'node:test';
 import { registerHooks } from 'node:module';
 const hooks = registerHooks({ resolve(s, c, next) { return next(s.startsWith('./') && c.parentURL?.includes('/src/lib/') && !s.endsWith('.ts') ? s + '.ts' : s, c); } });
-const { updateClient, resetClientTraffic, deleteClient, getVerifiedClientUsage } = await import('../src/lib/panel.ts');
+const { updateClient, resetClientTraffic, deleteClient, getVerifiedClientUsage, attachClient } = await import('../src/lib/panel.ts');
 hooks.deregister();
 const GB = 1073741824;
 const original = () => ({ email: 'user', uuid: 'same-uuid', id: 123, totalGB: 44 * GB, expiryTime: 2000000000000, enable: true, subId: 'same-sub', password: 'keep-secret', limitIp: 3, reset: 7, tgId: '42', flow: 'xtls-rprx-vision', allowedIPs: '', keepAlive: 0 });
@@ -23,6 +23,11 @@ async function fixture(fn) {
       } else if (req.url.includes('/update/')) {
         if (name === 'node') assert.equal(body.limitIp, 3);
         if (!p.ignorePatch) p.client = { ...p.client, ...body, id: 123 };
+        if (p.pending) obj = { nodePending: true };
+      } else if (req.url.endsWith('/attach')) {
+        const ids = p.partialAttach ? body.inboundIds.slice(0, 1) : body.inboundIds;
+        p.partialAttach = false;
+        p.ids = [...new Set([...p.ids, ...ids])];
         if (p.pending) obj = { nodePending: true };
       } else if (req.url.includes('/resetTraffic/')) { p.resets++; p.used=0; if(p.loseReset){p.loseReset=false;success=false;msg='response lost after reset';} }
       else if (req.url === '/panel/api/inbounds/list') obj=p.catalogIds
@@ -287,4 +292,17 @@ test('a removed native membership is detected even if an old static mapping stil
   const r=await updateClient(auth,'user','vless',desired({enable:false}));
   assert.equal(r.ok,true,r.msg);assert.equal(master.client.enable,false);assert.equal(node.client.enable,false);
   assert.ok(calls.some(call=>call.startsWith('node:POST')));
+}));
+
+test('adding existing account locations verifies the ownership, attaches only missing IDs and never replays a saved attach',()=>fixture(async({master,auth,calls})=>{
+  master.pending=true;master.partialAttach=true;
+  const expected={email:'user',id:'same-uuid',subId:'same-sub'};
+  const r=await attachClient(auth,'user',[21,147,148,149,151],expected);
+  assert.equal(r.pending,true,r.msg);assert.deepEqual(master.ids,[21,147,148,149,151]);
+  const writes=calls.filter(c=>c.endsWith('/attach')).length;assert.equal(writes,2);
+  assert.equal((await attachClient(auth,'user',[21,147,148,149,151],expected)).ok,true);
+  assert.equal(calls.filter(c=>c.endsWith('/attach')).length,writes);
+  assert.equal((await attachClient(auth,'user',[152],{...expected,subId:'foreign'})).ok,false);
+  assert.equal(calls.filter(c=>c.endsWith('/attach')).length,writes);
+  assert.equal(master.client.totalGB,44*GB);assert.equal(master.used,12345);
 }));

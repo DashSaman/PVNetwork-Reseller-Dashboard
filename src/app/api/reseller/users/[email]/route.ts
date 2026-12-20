@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
 import { getPanelConnection, getAllPanelInboundsFresh, buildSubLink } from "@/lib/panel-manager";
-import { validateAvailableInboundSelection } from '@/lib/inbound-catalog';
+import { validateSelectableInboundSelection } from '@/lib/inbound-catalog';
 import {
   getResellerWithAccess,
   validateInboundSelection,
@@ -19,6 +19,7 @@ import {
   updateClient,
   getClientProfile,
   attachClient,
+  arePanelNodesSynchronized,
   detachClient,
   deleteClient,
   addClient,
@@ -225,8 +226,12 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     const newKeys = new Set(newRefs.map(refKey));
     const removed = currentRefs.filter((r) => !newKeys.has(refKey(r)));
     const added = newRefs.filter((r) => !curKeys.has(refKey(r)));
-    const selectable = await validateAvailableInboundSelection(added, panelResult);
+    const selectable = await validateSelectableInboundSelection(added, panelResult);
     if (!selectable.ok) return NextResponse.json({ error: selectable.msg }, { status: selectable.status });
+    const continuingEdit = await hasActiveOperation(reseller.id, email, ['UPDATE']);
+    const membershipOnly = (body.inbounds !== undefined || body.inboundIds !== undefined) &&
+      body.trafficGB === undefined && savedTrafficGB === tracked.trafficGB && ipLimit === undefined &&
+      !extension && !body.expiryDate && !body.expiryDays && body.enable === undefined && body.subId === undefined;
 
     const applyRemote = async (): Promise<{ errors: string[]; pending: boolean }> => {
     const errors: string[] = [];
@@ -246,15 +251,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       addedByPanel.set(r.panelId, arr);
     }
 
-    // ۱) جدا کردن از اینباندهای حذف‌شده
-    for (const [panelId, inboundIds] of removedByPanel) {
-      const conn = await getPanelConnection(panelId);
-      if (!conn.ok) { errors.push(`اتصال پنل: ${conn.msg}`); continue; }
-      const r = await detachClient(conn.conn as PanelAuth, email, inboundIds);
-      if (!r.ok) errors.push(`جدا کردن لوکیشن‌ها: ${r.msg}`);
-    }
-
-    // ۲) اتصال به اینباندهای جدید (اگر رکورد کاربر در آن پنل نیست، اول بساز)
+    // ۱) اتصال به اینباندهای جدید (اگر رکورد کاربر در آن پنل نیست، اول بساز)
     for (const [panelId, inboundIds] of addedByPanel) {
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) { errors.push(`اتصال پنل: ${conn.msg}`); continue; }
@@ -271,11 +268,29 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
           enable,
           subId: body.subId !== undefined ? body.subId : current.subId,
         });
-        if (!created.ok) errors.push(`افزودن به پنل: ${created.msg}`);
-        continue;
+        if (created.pending) pending = true;
+        else if (!created.ok) errors.push(`افزودن به پنل: ${created.msg}`);
+      } else {
+        const r = await attachClient(conn.conn as PanelAuth, email, inboundIds, { email, subId: tracked.subId || undefined });
+        if (r.pending) pending = true;
+        else if (!r.ok) errors.push(`افزودن لوکیشن‌ها: ${r.msg}`);
       }
-      const r = await attachClient(conn.conn as PanelAuth, email, inboundIds);
-      if (!r.ok) errors.push(`افزودن لوکیشن‌ها: ${r.msg}`);
+      if (!errors.length) pending ||= !await arePanelNodesSynchronized(conn.conn, true, inboundIds);
+    }
+
+    // Preserve existing serving memberships until the new selection is ready.
+    // The durable edit can be resumed without reattaching a saved target.
+    if (errors.length || pending && removed.length) {
+      if (!errors.length) errors.push('لوکیشن‌های جدید ثبت شدند؛ پس از آماده‌شدن آن‌ها، ویرایش را برای حذف لوکیشن‌های قبلی ادامه دهید.');
+      return { errors, pending };
+    }
+
+    // ۲) جدا کردن از اینباندهای حذف‌شده
+    for (const [panelId, inboundIds] of removedByPanel) {
+      const conn = await getPanelConnection(panelId);
+      if (!conn.ok) { errors.push(`اتصال پنل: ${conn.msg}`); continue; }
+      const r = await detachClient(conn.conn as PanelAuth, email, inboundIds);
+      if (!r.ok) errors.push(`جدا کردن لوکیشن‌ها: ${r.msg}`);
     }
 
     // ۳) به‌روزرسانی مشخصات روی همه پنل‌هایی که کاربر را دارند (قدیم + جدید)
@@ -285,7 +300,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       ...(membership?.panels || []),
     ]);
     for (const panelId of panelsToUpdate) {
-      if (!emailExistsInPanel.get(panelId)) continue;
+      if (membershipOnly || !emailExistsInPanel.get(panelId)) continue;
       const conn = await getPanelConnection(panelId);
       if (!conn.ok) { errors.push(`اتصال پنل: ${conn.msg}`); continue; }
       const proto = inboundIndex.get(refKey({ panelId, inboundId: newRefs[0]?.inboundId ?? -1 }))?.protocol || current.protocol;
@@ -301,6 +316,25 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       if (!upd.ok) {
         if (upd.pending) pending = true;
         else errors.push(`ویرایش: ${upd.msg}`);
+      }
+    }
+
+    // A retry after local commit has no new refs. Check the saved selection
+    // before closing its existing pending operation without another native write.
+    if (continuingEdit && !errors.length && !pending && newRefs.length) {
+      for (const panelId of new Set(newRefs.map(ref => ref.panelId))) {
+        const conn = await getPanelConnection(panelId);
+        const ids = newRefs.filter(ref => ref.panelId === panelId).map(ref => ref.inboundId);
+        if (!conn.ok || !await arePanelNodesSynchronized(conn.conn, true, ids)) {
+          pending = true;
+          break;
+        }
+        const profile = await getClientProfile(conn.conn, email);
+        if (!profile.ok || profile.data?.client.email !== email || profile.data.client.subId !== (body.subId ?? tracked.subId) ||
+            !ids.every(id => profile.data!.inboundIds.includes(id))) {
+          errors.push('تأیید نهایی لوکیشن‌های ذخیره‌شده ممکن نشد');
+          break;
+        }
       }
     }
 
