@@ -1,0 +1,92 @@
+// Real HTTP handlers and isolated SQLite; native calls go only to this loopback fixture.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import {spawn} from 'node:child_process';
+import {mkdirSync,writeFileSync,createWriteStream} from 'node:fs';
+import path from 'node:path';
+const root=process.cwd(),dir=path.join(root,'.local-dev','usage-pool-'+Date.now());mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,'test.db'),'');
+process.env.DATABASE_URL='file:../.local-dev/'+path.basename(dir)+'/test.db';process.env.APP_SECRET='isolated-usage-pool-secret';process.env.CI='1';process.env.__NEXT_AGENT_UPGRADE='security';
+const {PrismaClient}=await import('@prisma/client');const {encryptSecret,hashPassword,signAccountSession}=await import('../src/lib/crypto.ts');
+const GB=1024**3,clients=new Map(),writes=[],mode={};let db,server,app;
+async function child(args){await new Promise((resolve,reject)=>{const p=spawn(process.execPath,args,{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});p.on('error',reject);p.on('exit',code=>code===0?resolve():reject(Error('child '+code)))})}
+async function stopApp(){const current=app;if(!current)return;app=null;if(current.exitCode!==null)return;const exited=new Promise(resolve=>current.once('exit',resolve));if(process.platform==='win32')await new Promise(resolve=>{const p=spawn('taskkill.exe',['/PID',String(current.pid),'/T','/F'],{windowsHide:true});p.on('exit',resolve)});else current.kill('SIGTERM');await exited}
+try{
+ await child(['node_modules/prisma/build/index.js','db','push','--skip-generate']);db=new PrismaClient();
+ server=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;const body=JSON.parse(raw||'{}'),second=req.url.startsWith('/b/'),prefix=second?'b:':'',url=second?req.url.slice(2):req.url,email=decodeURIComponent(url.split('/').at(-1));let success=true,msg='',obj;const c=clients.get(prefix+email),visible=[...clients.entries()].filter(([key])=>second?key.startsWith('b:'):!key.startsWith('b:')).map(([,c])=>c);
+  if(req.method==='POST')writes.push({url:req.url,body});
+  if(url==='/panel/api/inbounds/list'){if(mode.catalogGate){const gate=mode.catalogGate;mode.catalogGate=null;gate.started();await gate.wait;}obj=[1,2,3].map(id=>({id,enable:true,tag:'loc-'+id,remark:'loc-'+id,port:4400+id,protocol:'vless',settings:JSON.stringify({clients:visible.filter(c=>c.ids.has(id)).map(({ids,used,...c})=>c)}),clientStats:visible.filter(c=>c.ids.has(id)).map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,expiryTime:c.expiryTime,enable:c.enable})),streamSettings:'{}'}));}
+  else if(url==='/panel/api/inbounds/options')obj=[1,2,3].map(id=>({id,enable:true,tag:'loc-'+id,port:4400+id,protocol:'vless'}));
+  else if(url==='/panel/api/nodes/list')obj=[];
+  else if(url==='/panel/api/server/status')obj={xray:{state:'running'}};
+  else if(url.startsWith('/panel/api/clients/get/')){if(c)obj={client:{...c,uuid:c.id,ids:undefined,used:undefined},inboundIds:[...c.ids],usedTraffic:c.used};else{success=false;msg='Obtain (record not found)'}}
+  else if(url.startsWith('/panel/api/clients/traffic/')){if(c)obj={up:c.used,down:0,total:c.totalGB};else{success=false;msg='Obtain (record not found)'}}
+  else if(url.endsWith('/detach')){const target=clients.get(prefix+decodeURIComponent(url.split('/').at(-2)));if(mode.failDetach){success=false;msg='fixture node unavailable'}else if(target){body.inboundIds.forEach(id=>target.ids.delete(id));if(mode.lostDetach){mode.lostDetach=false;success=false;msg='lost acknowledgement'}}else{success=false;msg='Obtain (record not found)'}}
+  else if(url.endsWith('/attach')){const target=clients.get(prefix+decodeURIComponent(url.split('/').at(-2)));if(target)body.inboundIds.forEach(id=>target.ids.add(id));else{success=false;msg='Obtain (record not found)'}}
+  else if(url.startsWith('/panel/api/clients/update/')){if(c)Object.assign(c,body);else{success=false;msg='Obtain (record not found)'}}
+  else if(url.startsWith('/panel/api/clients/del/')){if(second&&mode.failDeleteB){success=false;msg='fixture delete unavailable'}else clients.delete(prefix+email);}
+  else if(url==='/panel/api/clients/onlines')obj=[];
+  else if(url==='/panel/api/clients/bulkDisable'){assert.deepEqual(Object.keys(body),['emails']);if(!(second&&mode.failSecondary))for(const e of body.emails)clients.get(prefix+e).enable=false;obj={};}
+  else{success=false;msg='unsupported fixture endpoint'}
+  res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({success,msg,obj}));
+ });await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const panel=await db.panelConfig.create({data:{name:'mock',baseUrl:'http://127.0.0.1:'+server.address().port,username:'fixture',password:encryptSecret('fixture'),apiToken:encryptSecret('fixture')}});
+ const admin=await db.adminUser.create({data:{username:'admin',password:hashPassword('fixture')}}),owner=await db.reseller.create({data:{username:'reseller',password:hashPassword('fixture'),active:true,multiLocation:true,trafficPoolGB:100}}),foreign=await db.reseller.create({data:{username:'foreign',password:hashPassword('fixture'),active:true,multiLocation:true,trafficPoolGB:100}});
+ for(const id of [1,2,3])await db.resellerInbound.create({data:{resellerId:owner.id,panelId:panel.id,inboundId:id,inboundTag:'loc-'+id,protocol:'vless',port:4400+id}});
+ async function seed(who,email,ids,used=3){const c={id:'uuid-'+email,email,subId:'sub-'+email,totalGB:10*GB,expiryTime:Date.now()+30*86400000,enable:true,limitIp:2,used:used*GB,ids:new Set(ids)};clients.set(email,c);await db.resellerUser.create({data:{resellerId:who.id,email,subId:c.subId,trafficGB:10,panelId:panel.id,inboundIds:JSON.stringify(ids.map(inboundId=>({panelId:panel.id,inboundId})))}});return c}
+ const sibling=await seed(owner,'sibling',[1],0);
+ const customer=await seed(owner,'original',[1,2]),other=await seed(foreign,'other',[1]),originalId=customer.id,originalExpiry=customer.expiryTime,originalForeign=JSON.stringify({...other,ids:[...other.ids]});
+ const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));const base='http://127.0.0.1:'+port;
+ async function startApp(){const log=createWriteStream(path.join(dir,'next.log'),{flags:'a'});app=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--webpack','--hostname','127.0.0.1','--port',String(port)],{cwd:root,env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',PORT:String(port),HOSTNAME:'127.0.0.1'},windowsHide:true});app.stdout.pipe(log);app.stderr.pipe(log);
+ for(let i=0;i<150;i++){if(app.exitCode!==null)throw Error('Next exited; inspect '+dir);try{if((await fetch(base,{signal:AbortSignal.timeout(3000)})).ok)break}catch{}await new Promise(r=>setTimeout(r,500));if(i===149)throw Error('startup timeout')}}await startApp();
+ async function api(who,route,method='GET',body){const cookie='rp_session='+signAccountSession(who===admin?'ADMIN':'RESELLER',who,'dashboard',Date.now()+3600000);const r=await fetch(base+route,{method,headers:{Cookie:cookie,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return{status:r.status,data:await r.json().catch(()=>({}))}}
+ const grants=ids=>({inbounds:ids.map(inboundId=>({panelId:panel.id,inboundId}))}),pathOwner='/api/admin/resellers/'+owner.id;
+
+ const setMode=body=>api(admin,pathOwner,'PUT',body);
+ const readMeter=async()=>JSON.parse((await db.setting.findUniqueOrThrow({where:{key:'usageBilling:'+owner.id}})).value);
+ async function until(fn){ for(let i=0;i<80;i++){if(await fn())return;await new Promise(r=>setTimeout(r,500))}throw Error('metering timed out');}
+ assert.equal((await api(owner,pathOwner,'PUT',{usageBilling:true})).status,401);
+ assert.equal((await setMode({usageBilling:true,trafficPoolGB:0})).status,400);
+ const saved=await setMode({usageBilling:true,trafficPoolGB:1000});
+ assert.equal(saved.status,200,JSON.stringify(saved.data));
+ await until(async()=> (await readMeter()).sampledAt>0);
+ const start=await readMeter();
+ assert.equal(start.bytes,3*GB);assert.equal(start.stopped,false);
+ let cap;await until(async()=>{ cap=await api(owner,'/api/reseller/bootstrap'); return cap.data.permissions.remainingGB===997; });
+
+ assert.equal(cap.data.permissions.remainingGB,997);
+ assert.equal(cap.data.permissions.usageBilling,true);
+ assert.equal(cap.data.permissions.usageBlocked,false);
+ const ordinary=await api(foreign,'/api/reseller/users/other','PUT',{trafficGB:1500});
+ assert.equal(ordinary.status,403);assert.equal(other.totalGB,10*GB);
+ console.log('PASS allocation limit remains active for the other owner');
+ console.log('PASS admin-only mode and identity-scoped duplicate counters');
+ const over=await api(owner,'/api/reseller/users/original','PUT',{trafficGB:1500});
+
+ assert.equal(over.status,200);
+ assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,997);
+ console.log('PASS 1500 GiB sold with 1000 GiB credit, only 3 GiB consumed');
+ assert.equal((await api(owner,'/api/reseller/users/sibling','PUT',{trafficGB:1000})).status,200);
+ customer.used=750*GB;sibling.used=250*GB-1;
+ await until(async()=> (await readMeter()).bytes===1000*GB-1);
+ assert.equal(customer.enable,true);assert.equal(sibling.enable,true);
+ console.log('PASS both subscriptions stay enabled one byte below the shared threshold');
+ sibling.used=250*GB;
+ await until(async()=> (await readMeter()).stopped && !customer.enable && !sibling.enable);
+ assert.equal(other.enable,true);
+ assert.equal(customer.used,750*GB);assert.equal(sibling.used,250*GB);
+ const denied=await api(owner,'/api/reseller/users/original','PUT',{enable:true});
+ assert.ok(denied.status>=400);assert.equal(customer.enable,false);
+ assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,0);
+ console.log('PASS cutoff at 1000, no manual bypass, other tenant untouched');
+ assert.equal((await setMode({trafficPoolGB:1100})).status,200);
+ await until(async()=>!(await readMeter()).stopped);
+ assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,100);
+ assert.equal(customer.enable,false);assert.equal(sibling.enable,false);
+ console.log('PASS top-up preserves history and manual statuses');
+ assert.equal((await api(owner,'/api/reseller/users/sibling','PUT',{enable:true})).status,200);
+ assert.equal(sibling.enable,true);assert.equal(customer.enable,false);
+ assert.equal(other.enable,true);
+ console.log('PASS targeted reactivation after top-up');
+} catch(e){console.error(e);process.exitCode=1;}
+finally { await stopApp(); if(server){server.closeAllConnections();server.close()} if(db)await db.$disconnect();}

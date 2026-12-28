@@ -19,6 +19,9 @@ export type InboundInfo = {
 export type InboundRefForm = { panelId: string; inboundId: number };
 
 export type ResellerInfo = {
+  usageBilling?: boolean;
+  usageStopped?: boolean;
+  meteredGB?: number | null;
   id: string;
   username: string;
   name: string | null;
@@ -57,6 +60,8 @@ export type ResellerUserRow = {
 };
 
 export type ResellerPermissions = {
+  usageBilling?: boolean;
+  usageBlocked?: boolean;
   multiLocation: boolean;
   allowIpLimit: boolean;
   trafficPoolGB: number;

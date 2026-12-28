@@ -1,3 +1,4 @@
+import { billingKey, parseMeter } from './usage-billing';
 import { randomUUID } from 'node:crypto';
 import type { OperationJournal, ResellerUser } from '@prisma/client';
 import { getRequiredUserPanelIds } from './accounting-ops';
@@ -87,10 +88,16 @@ async function observePanel(auth: PanelAuth, subjects: Planned[], signal: AbortS
   return Promise.all([auth, ...(auth.nodePeers || [])].map(target => observe(target, subjects, signal)));
 }
 
-export async function deactivateResellerAccounts(resellerId: string, username: string, actor: string, after: string) {
+export async function deactivateResellerAccounts(resellerId: string, username: string, actor: string, after: string, stoppedPolicy?: string) {
   return withResellerLock(resellerId, async () => {
     const reseller = await db.reseller.findUnique({ where: { id: resellerId }, select: { username: true } });
     if (!reseller || reseller.username !== username) return null;
+    if (stoppedPolicy !== undefined) {
+      const { isAdminManagedReseller } = await import('./reseller-ownership');
+      if (await isAdminManagedReseller(resellerId)) return null;
+      const current = await db.setting.findUnique({ where: { key: billingKey(resellerId) } });
+      if (current?.value !== stoppedPolicy || !parseMeter(current.value)?.stopped) return null;
+    }
     const [tracked, legacy] = await Promise.all([
       db.resellerUser.findMany({ where: { resellerId } }),
       db.operationJournal.findMany({ where: { resellerId, type: 'CREATE', status: 'NEEDS_REPAIR', accountingCommitted: false }, orderBy: { createdAt: 'asc' } }),
@@ -218,7 +225,7 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
       }
     });
     const disabled = [...results.values()].filter(r => r.status === 'disabled').length;
-    if (disabled) await logActivity({ actorType: 'ADMIN', actorName: actor, resellerId, action: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', detail: 'حساب تأییدشده: ' + disabled });
+    if (disabled && !stoppedPolicy) await logActivity({ actorType: 'ADMIN', actorName: actor, resellerId, action: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', detail: 'حساب تأییدشده: ' + disabled });
     return { results: [...results.values()], next };
   });
 }

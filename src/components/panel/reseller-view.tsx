@@ -944,7 +944,7 @@ function UsersTab({
   const [name, setName] = useState("");
   const poolLimited = permissions.trafficPoolGB > 0;
   const [trafficGB, setTrafficGB] = useState("0");
-  const pool = resellerPoolView(permissions, currentUsageGB);
+  const pool = resellerPoolView(permissions.usageBilling ? { ...permissions, forfeitedGB: 0 } : permissions, currentUsageGB);
   const [expiryDate, setExpiryDate] = useState("");
   const [expiryMode, setExpiryMode] = useState<'from-now' | 'first-use'>('from-now');
   const [firstUseDays, setFirstUseDays] = useState('30');
@@ -1327,7 +1327,7 @@ function UsersTab({
           </Badge>
           {permissions.trafficPoolGB > 0 && (
             <Badge variant="outline" className="border-[var(--brand)]/40 text-[var(--brand-deep)] text-xs">
-              قابل تخصیص: {faNum(permissions.remainingGB)} گیگ
+              {permissions.usageBilling ? "ماندهٔ مصرفی" : "قابل تخصیص"}: {faNum(permissions.remainingGB)} گیگ
             </Badge>
           )}
         </div>
@@ -1533,15 +1533,17 @@ function UsersTab({
             {poolLimited ? (
               <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-3 py-2.5 text-sm space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium">قابل تخصیص از کل:</span>
+                  <span className="font-medium">{permissions.usageBilling ? "ماندهٔ مصرفی از کل" : "قابل تخصیص از کل"}:</span>
                   <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                   <span>مصرف واقعی: {pool.used === null ? 'در انتظار آمار' : faNum(pool.used) + ' گیگ'}</span>
                   <span>مانده بر اساس مصرف: {pool.balance === null ? '—' : faNum(pool.balance) + ' گیگ'}</span>
-                  <span>رزرو مصرف‌نشده: {pool.unused === null ? '—' : faNum(pool.unused) + ' گیگ'}</span>
+                  {!permissions.usageBilling && <span>رزرو مصرف‌نشده: {pool.unused === null ? '—' : faNum(pool.unused) + ' گیگ'}</span>}
                 </div>
-                <p className="text-[11px] text-muted-foreground">حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود.</p>
+                <p className="text-[11px] text-muted-foreground">{permissions.usageBilling
+                  ? permissions.usageBlocked ? "فروش متوقف است. اعتبار مصرفی یا وضعیت دریافت آمار را بررسی کنید." : "فروش بیشتر از مانده مجاز است. با اتمام اعتبار مصرفی، همهٔ اشتراک‌های شما قطع می‌شوند."
+                  : "حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود."}</p>
                 {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم رزروشده برای عملیات باز: {faNum(Math.round(permissions.reservedGB! * 100) / 100)} گیگ · جزئیات در پیگیری عملیات</div>}
                 {permissions.consumedGB > 0 && (
                   <div className="text-[11px] text-muted-foreground">
@@ -1611,14 +1613,14 @@ function UsersTab({
               )}
               <div aria-label="انتخاب سریع حجم" className="col-span-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 overscroll-x-contain" tabIndex={0} role="group">
                 {[5, 10, 15, 20, 30, 40, 50, 100]
-                  .filter((g) => !poolLimited || g <= permissions.remainingGB)
+                  .filter((g) => !poolLimited || permissions.usageBilling || g <= permissions.remainingGB)
                   .map((g) => (
                     <Button key={g} type="button" className="shrink-0 h-9 px-3" aria-pressed={parseNumberInput(trafficGB) === g} size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
                       {faNum(g)} گیگ
                     </Button>
                   ))}
               </div>
-              {poolLimited && (
+              {poolLimited && !permissions.usageBilling && (
                 <p className="col-span-2 text-xs text-muted-foreground">قابل تخصیص: {faNum(permissions.remainingGB)} گیگ</p>
               )}
             </div>
@@ -1689,7 +1691,7 @@ function UsersTab({
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>انصراف</Button>
-            <Button onClick={createUser} disabled={busy || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
+            <Button onClick={createUser} disabled={busy || permissions.usageBlocked || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? `ساخت ${faNum(parseNumberInput(count))} کاربر` : "ساخت کاربر"}
             </Button>
           </DialogFooter>
@@ -1838,7 +1840,7 @@ function UsersTab({
                       </Button>
                     ))}
                   </div>
-                  {poolLimited && (
+                  {poolLimited && !permissions.usageBilling && (
                     <p className="text-xs text-muted-foreground">
                       سهمیه فعلی این کاربر: {faNum(editing?.trafficGB || 0)} گیگ — حداکثر سهمیه با احتساب حجم فعلی: {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} گیگ
                     </p>

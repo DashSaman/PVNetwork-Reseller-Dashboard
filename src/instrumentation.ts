@@ -4,6 +4,8 @@ export async function register() {
     initializeInboundGrantRecovery();
     const { initializeCustomerRenewal } = await import('./lib/auto-renewal');
     initializeCustomerRenewal();
+    const { initializePoolMonitor } = await import('./lib/pool-monitor');
+    initializePoolMonitor();
     const { initializeEventWebhooks } = await import('./lib/event-webhooks');
     initializeEventWebhooks();
   }

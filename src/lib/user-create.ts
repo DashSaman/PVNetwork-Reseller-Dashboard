@@ -110,7 +110,7 @@ async function resumeCreateFromJournal(
   if (tracked && !saved) return { ok: false, status: 409, error: 'وضعیت ساخت حساب نیاز به بررسی مدیر دارد' };
   const funded = tracked ? meta.trafficGB : journal.status === "FAILED" ? 0 : journal.reservedGB;
   const needed = Math.max(0, meta.trafficGB - funded);
-  if (!quota.unlimited && needed > quota.remaining) return { ok: false, status: 403, error: "موجودی برای ادامهٔ ساخت کافی نیست" };
+  if (quota.usageBlocked || !quota.unlimited && !quota.usageBilling && needed > quota.remaining) return { ok: false, status: 403, error: "موجودی برای ادامهٔ ساخت کافی نیست" };
   let reservationReady = !!tracked || journal.status !== 'FAILED' && journal.reservedGB >= meta.trafficGB;
   const ensureReservation = async () => {
     if (!reservationReady) {
@@ -364,7 +364,8 @@ async function createResellerUserCoreInner(
     const quota = await getQuotaState(reseller.id, reseller);
     const vq = validateRequestedUserQuota(quota, params.trafficGB);
     if (!vq.ok) return { ok: false, error: vq.msg, status: 403 };
-    if (!quota.unlimited && params.trafficGB > quota.remaining) {
+    if (quota.usageBlocked) return { ok: false, error: "اعتبار مصرفی تمام شده یا آمار مصرف در دسترس نیست", status: 403 };
+    if (!quota.unlimited && !quota.usageBilling && params.trafficGB > quota.remaining) {
       return { ok: false, error: `پول ترافیک کافی نیست — باقیماندهٔ مؤثر شما: ${Math.round(quota.remaining * 100) / 100} گیگ (شامل رزروهای فعال)`, status: 403 };
     }
   }

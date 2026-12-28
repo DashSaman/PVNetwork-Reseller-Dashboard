@@ -19,6 +19,9 @@ export async function GET() {
       users: { select: { id: true, trafficGB: true } },
     },
   });
+  const { billingKey, parseMeter, billingPrefix } = await import('@/lib/usage-billing');
+  const meters = new Map((await db.setting.findMany({ where: { key: { startsWith: billingPrefix } } }))
+    .map(row => [row.key, parseMeter(row.value)]));
   return NextResponse.json({
     resellers: resellers.map((r) => ({
       id: r.id,
@@ -27,6 +30,9 @@ export async function GET() {
       active: r.active,
       multiLocation: r.multiLocation,
       trafficPoolGB: r.trafficPoolGB,
+      usageBilling: meters.has(billingKey(r.id)),
+      usageStopped: !!meters.get(billingKey(r.id))?.stopped,
+      meteredGB: (meters.get(billingKey(r.id))?.bytes ?? 0) / 1073741824,
       allocatedGB: r.users.reduce((s, u) => s + (u.trafficGB || 0), 0),
       consumedGB: Number(r.consumedGB || 0),
       usersCount: r.users.length,

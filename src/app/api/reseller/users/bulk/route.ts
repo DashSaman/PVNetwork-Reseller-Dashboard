@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
       const funded = requestId ? await db.operationJournal.findMany({ where: { resellerId: reseller.id, type: "CREATE", idempotencyKey: { in: Array.from({ length: count }, (_, i) => `create-req:${reseller.id}:${requestId}:${i + 1}`) } } }) : [];
       const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id, id: { in: funded.flatMap(j => j.userId ? [j.userId] : []) } } });
       const need = trafficGB * count - funded.reduce((sum, j) => sum + (j.status === "SUCCESS" || tracked.some(u => isSavedQueuedCreation(u, j)) ? trafficGB : Math.min(trafficGB, j.reservedGB)), 0);
-      if (need > quota.remaining) {
+      if (quota.usageBlocked || !quota.usageBilling && need > quota.remaining) {
         return NextResponse.json(
           { error: `ظرفیت پول کافی نیست — برای ${count} کاربر × ${trafficGB} گیگ، ${need} گیگ لازم است اما فقط ${Math.max(0, Math.floor(quota.remaining))} گیگ باقی مانده` },
           { status: 403 }

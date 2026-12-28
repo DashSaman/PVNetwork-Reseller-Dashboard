@@ -54,6 +54,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       active?: boolean;
       multiLocation?: boolean;
       trafficPoolGB?: number;
+      usageBilling?: boolean;
       allowIpLimit?: boolean;
       allowWhitelabel?: boolean;
       disable2fa?: boolean;
@@ -68,8 +69,30 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     if (await isAdminManagedReseller(id)) return NextResponse.json({ error: "این نماینده به مدیریت ادمین منتقل شده و قابل فعال‌سازی نیست" }, { status: 409 });
 
     // اگر پول کوچک‌تر از تعهدات قطعی (تخصیص + رزروهای فعال + مصرف) شود، اجازه داده نمی‌شود
-    if (body.trafficPoolGB !== undefined) {
-      const newPool = Math.max(0, Math.round(Number(body.trafficPoolGB) || 0));
+    const { billingKey, parseMeter } = await import('@/lib/usage-billing');
+    const key = billingKey(id);
+    const previous = parseMeter((await db.setting.findUnique({ where: { key } }))?.value);
+    if (body.usageBilling !== undefined && typeof body.usageBilling !== 'boolean') {
+      return NextResponse.json({ error: 'روش محاسبه معتبر نیست' }, { status: 400 });
+    }
+    const metered = body.usageBilling ?? !!previous;
+    const pool = body.trafficPoolGB === undefined ? current.trafficPoolGB : Math.round(Number(body.trafficPoolGB));
+    if (metered && (!Number.isSafeInteger(pool) || pool <= 0 || !Number.isSafeInteger(pool * 1073741824))) {
+      return NextResponse.json({ error: 'برای فروش بر اساس مصرف، حجم خریداری‌شده باید مثبت باشد.' }, { status: 400 });
+    }
+    if (metered && !previous && await db.resellerUser.count({ where: { resellerId: id, trafficGB: 0 } })) {
+      return NextResponse.json({ error: 'ابتدا برای اشتراک‌های نامحدود سقف تعیین کنید.' }, { status: 409 });
+    }
+    const updateMeter = async (tx: import('@prisma/client').Prisma.TransactionClient) => {
+      if (metered && !previous) {
+        const value = JSON.stringify({ bytes: Math.round(current.consumedGB * 1073741824), sampledAt: 0, stopped: false });
+        await tx.setting.create({ data: { key, value } });
+      } else if (!metered && previous) {
+        await tx.setting.delete({ where: { key } });
+      }
+    };
+    if (!metered && (body.trafficPoolGB !== undefined || previous)) {
+      const newPool = Math.max(0, pool || 0);
       if (newPool > 0) {
         const { getQuotaState } = await import("@/lib/accounting-ops");
         const q = await getQuotaState(id, current);
@@ -147,19 +170,23 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         });
       }
       await tx.reseller.update({ where: { id }, data });
+      await updateMeter(tx);
       await markInboundGrantChange(tx, id);
       scheduled = await scheduleInboundRevocations(tx, id, primary, panelResult.panels);
       });
       after(async () => { await runInboundRevocationWorker(id); });
     } else {
-      await db.reseller.update({ where: { id }, data });
+      await db.$transaction(async tx => {
+        await tx.reseller.update({ where: { id }, data });
+        await updateMeter(tx);
+      });
     }
 
     await logActivity({
       actorType: "ADMIN",
       actorName: admin.username,
       action: "ویرایش نماینده",
-      detail: `نماینده ${current.username} به‌روزرسانی شد${data.trafficPoolGB !== undefined ? ` — پول جدید: ${data.trafficPoolGB as number} گیگ` : ""}`,
+      detail: `نماینده ${current.username} به‌روزرسانی شد | روش محاسبه: ${metered ? "مصرف واقعی" : "تخصیص"}${data.trafficPoolGB !== undefined ? ` — پول جدید: ${data.trafficPoolGB as number} گیگ` : ""}`,
       resellerId: id,
     });
     return NextResponse.json({ ok: true, revocationsScheduled: scheduled });
@@ -190,7 +217,11 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
     );
   }
 
-  await db.reseller.delete({ where: { id } });
+  const { billingKey } = await import('@/lib/usage-billing');
+  await db.$transaction([
+    db.setting.deleteMany({ where: { key: billingKey(id) } }),
+    db.reseller.delete({ where: { id } }),
+  ]);
   await logActivity({
     actorType: "ADMIN",
     actorName: admin.username,

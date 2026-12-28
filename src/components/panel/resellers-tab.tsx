@@ -33,6 +33,7 @@ type FormState = {
   password: string;
   name: string;
   active: boolean;
+  usageBilling: boolean;
   multiLocation: boolean;
   trafficPoolGB: string; // رشته‌ای برای تایپ روان در موبایل — هنگام ذخیره به عدد تبدیل می‌شود
   allowIpLimit: boolean;
@@ -45,6 +46,7 @@ const emptyForm: FormState = {
   password: "",
   name: "",
   active: true,
+  usageBilling: false,
   multiLocation: false,
   trafficPoolGB: "2048",
   allowIpLimit: true,
@@ -123,6 +125,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
       password: "",
       name: r.name || "",
       active: r.active,
+      usageBilling: !!r.usageBilling,
       multiLocation: r.multiLocation,
       trafficPoolGB: String(r.trafficPoolGB),
       allowIpLimit: r.allowIpLimit,
@@ -247,7 +250,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <TableBody>
                   {resellers.map((r) => {
                     const traffic = trafficLedger?.resellers.find((row) => row.id === r.id);
-                    const remaining = r.trafficPoolGB <= 0 ? "نامحدود" : traffic?.unsoldGB == null ? "نامشخص" : `${faNum(traffic.unsoldGB)} GB`;
+                    const remaining = r.usageBilling ? (r.usageStopped ? "اعتبار تمام شده" : faNum(Math.max(0, r.trafficPoolGB - (r.meteredGB || 0))) + " GB مصرفی") : r.trafficPoolGB <= 0 ? "نامحدود" : traffic?.unsoldGB == null ? "نامشخص" : `${faNum(traffic.unsoldGB)} GB`;
                     const sold = `${faNum(traffic?.soldGB ?? r.allocatedGB)} GB${traffic?.unlimitedUsers ? " + نامحدود" : ""}`;
                     const used = traffic?.actualUsedGB == null ? (trafficPending ? "در حال دریافت" : "نامشخص") : `${faNum(traffic.actualUsedGB)} GB`;
                     const unused = traffic?.unlimitedUsers ? "شامل نامحدود" : traffic?.soldButUnusedGB == null ? (trafficPending ? "در حال دریافت" : "نامشخص") : `${faNum(traffic.soldButUnusedGB)} GB`;
@@ -457,6 +460,16 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً: فروشگاه تهران" />
             </div>
 
+            {editing && <div className="space-y-2 rounded-xl border p-3">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="usage-pool">فروش بیشتر از اعتبار بر اساس مصرف واقعی</Label>
+                <Switch id="usage-pool" checked={form.usageBilling} onCheckedChange={v => setForm({ ...form, usageBilling: v })} />
+              </div>
+              {form.usageBilling && <p className="text-xs leading-6 text-muted-foreground">
+                حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، اشتراک‌های قطع‌شده را دستی فعال کنید.
+              </p>}
+              {editing.usageBilling && <p className="text-xs">مصرف ثبت‌شده: {faNum(editing.meteredGB || 0)} گیگ {editing.usageStopped && ' · اعتبار تمام شده'}</p>}
+            </div>}
             {/* پول ترافیک */}
             <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] p-4 space-y-2">
               <Label className="text-sm font-bold">پول ترافیک نماینده (گیگابایت)</Label>

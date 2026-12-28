@@ -1,3 +1,4 @@
+import { USAGE_BLOCK, billingKey, parseMeter, meteredBalance } from './usage-billing';
 import { db } from "@/lib/db";
 import { withResellerLock, canonicalUserUsage, parseInboundRefs, validateInboundSelection, type ResellerWithInbounds, type InboundRef } from "./reseller-helpers";
 import { readMembershipState } from './membership-state';
@@ -61,7 +62,7 @@ export function validateRequestedUserQuota(
 
 export type QuotaState = {
   pool: number; allocated: number; consumed: number; reserved: number; forfeited: number;
-  remaining: number; unlimited: boolean;
+  remaining: number; unlimited: boolean; usageBilling?: boolean; usageBlocked?: boolean;
 };
 
 /**
@@ -72,12 +73,19 @@ export async function getQuotaState(resellerId: string, reseller?: { trafficPool
   const row = reseller ?? (await db.reseller.findUnique({ where: { id: resellerId }, select: { trafficPoolGB: true } }));
   const pool = row?.trafficPoolGB ?? 0;
   const { getAllocatedGB, getConsumedGB } = await import("./reseller-helpers");
-  const [allocated, consumed, reserved, forfeited] = await Promise.all([
+  const [allocated, consumed, reserved, forfeited, policy] = await Promise.all([
     getAllocatedGB(resellerId),
     getConsumedGB(resellerId),
     getActiveReservationsGB(resellerId),
     getForfeitedGB(resellerId),
+    pool > 0 ? db.setting.findUnique({ where: { key: billingKey(resellerId) } }) : null,
   ]);
+  const meter = parseMeter(policy?.value);
+  if (meter) {
+    const balance = meteredBalance(pool, consumed, meter);
+    return { pool, allocated, consumed, reserved, forfeited, unlimited: false,
+      remaining: balance.remaining, usageBilling: true, usageBlocked: balance.blocked };
+  }
   return {
     pool, allocated, consumed, reserved, forfeited,
     unlimited: pool <= 0,
@@ -256,7 +264,8 @@ function nodeProgress(journalId: string, panelId: string): NodeMutationProgress 
       const additional = usage + (renewal ? renewal.trafficGB - renewal.previousGB : 0);
       if (row.type === "RESET" && !row.accountingCommitted) {
         const q = await getQuotaState(row.resellerId);
-        if (!q.unlimited && additional > q.pool - q.allocated - q.consumed - q.forfeited - Math.max(0, q.reserved - row.reservedGB)) throw new Error("Insufficient pool for reset");
+        if (q.usageBlocked) throw new Error("Usage balance unavailable or exhausted");
+        if (!q.unlimited && !q.usageBilling && additional > q.pool - q.allocated - q.consumed - q.forfeited - Math.max(0, q.reserved - row.reservedGB)) throw new Error("Insufficient pool for reset");
       }
       await db.operationJournal.update({ where: { id: journalId }, data: { metadata: JSON.stringify({ ...m, usageByPanel: byPanel }), usageSnapshotGB: usage, ...(row.type === "RESET" && !row.accountingCommitted ? { reservedGB: Math.max(0, additional) } : {}) } });
     },
@@ -660,7 +669,8 @@ export async function resetUserByJournal(resellerId: string, email: string, expe
     const quota = await getQuotaState(resellerId);
     const own = journal ? await db.operationJournal.findUniqueOrThrow({ where: { id: journal.id } }) : null;
     if (own && updateMetadata(own.metadata).renewal) return { ok: false, status: 409, msg: "شروع دورهٔ جدید این حساب در جریان است" };
-    if (!own?.accountingCommitted && !quota.unlimited && usageGB > quota.pool - quota.allocated - quota.consumed - quota.forfeited - Math.max(0, quota.reserved - (own?.reservedGB || 0))) {
+    if (!own?.accountingCommitted && quota.usageBlocked) return { ok: false, status: 409, msg: USAGE_BLOCK };
+    if (!own?.accountingCommitted && !quota.unlimited && !quota.usageBilling && usageGB > quota.pool - quota.allocated - quota.consumed - quota.forfeited - Math.max(0, quota.reserved - (own?.reservedGB || 0))) {
       return { ok: false, status: 403, msg: "برای ریست ترافیک، موجودی آزاد کافی نیست؛ مصرف قبلی باید از پول نماینده پرداخت شود" };
     }
 
@@ -799,7 +809,7 @@ export async function renewUserByJournal(
       }
       const quota = await getQuotaState(resellerId);
       const additional = usage + plan.trafficGB - tracked.trafficGB;
-      if (!quota.unlimited && additional > quota.pool - quota.allocated - quota.reserved - quota.consumed - quota.forfeited) {
+      if (quota.usageBlocked || !quota.unlimited && !quota.usageBilling && additional > quota.pool - quota.allocated - quota.reserved - quota.consumed - quota.forfeited) {
         if (autoPlan) {
           const key = renewalStatusKey(tracked.id), value = JSON.stringify({ cycleId: autoPlan.cycleId, reason: 'balance' });
           await db.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
@@ -989,6 +999,7 @@ export async function updateUserByJournal(
     const finalPanelIds = [...new Set([...required.panelIds, ...(desired.inboundRefs || []).map(ref => ref.panelId)])];
     const previousGB = loaded.tracked.trafficGB;
     const disablingOnly = desired.statusOnly && desired.enable === false && desired.trafficGB === previousGB && !existingJournal;
+    if (quotaBefore.usageBlocked && !disablingOnly) return { ok: false, status: 409, msg: USAGE_BLOCK };
     const live = disablingOnly ? null : await getAllPanelInboundsFresh();
     if (live) {
       const readable = assertRequiredPanelsReadable(live, required.panelIds);
@@ -1018,7 +1029,7 @@ export async function updateUserByJournal(
 
     // C2: دلتای افزایش سهمیه باید قبل از اولین اثر ریموت رزرو شود
     const delta = Math.max(0, desired.trafficGB - previousGB);
-    if (!quotaBefore.unlimited && delta > 0) {
+    if (!quotaBefore.unlimited && !quotaBefore.usageBilling && delta > 0) {
       const reservedOthers = Math.max(0, quotaBefore.reserved - ownReserved);
       const available = quotaBefore.pool - quotaBefore.allocated - reservedOthers - quotaBefore.consumed - quotaBefore.forfeited;
       if (delta > available) {

@@ -17,7 +17,7 @@ export function validateExtensionInput(input: ExtensionInput) {
 }
 
 /** Pure preflight: calculate fixed absolute targets before any remote mutation. */
-export function planExtension(sources: ExtensionSource[], input: ExtensionInput, quota: { unlimited: boolean; remaining: number }): ExtensionPlan {
+export function planExtension(sources: ExtensionSource[], input: ExtensionInput, quota: { unlimited: boolean; remaining: number; usageBilling?: boolean; usageBlocked?: boolean }): ExtensionPlan {
   validateExtensionInput(input);
   if (sources.length === 0) throw new Error("این نماینده کاربری ندارد");
   const users: ExtensionUser[] = [];
@@ -41,7 +41,8 @@ export function planExtension(sources: ExtensionSource[], input: ExtensionInput,
       users.push({ id: s.id, email: s.email, oldTrafficGB: s.trafficGB, newTrafficGB, targets });
     }
   }
-  if (!quota.unlimited && requiredGB > quota.remaining) throw new Error(`پول ترافیک کافی نیست — ${requiredGB} گیگ لازم است؛ موجودی ${Math.round(quota.remaining * 100) / 100} گیگ`);
+  if (quota.usageBlocked) throw new Error('اعتبار مصرفی تمام شده یا آمار مصرف در دسترس نیست');
+  if (!quota.unlimited && !quota.usageBilling && requiredGB > quota.remaining) throw new Error(`پول ترافیک کافی نیست — ${requiredGB} گیگ لازم است؛ موجودی ${Math.round(quota.remaining * 100) / 100} گیگ`);
   return { users, total: sources.length, unchanged: sources.length - users.length, requiredGB, input };
 }
 
