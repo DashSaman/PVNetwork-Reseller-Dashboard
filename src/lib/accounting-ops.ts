@@ -745,6 +745,10 @@ export async function renewUserByJournal(
     if (conflict) return conflict;
     let journal = await db.operationJournal.findFirst({ where: { resellerId, email, type: 'RESET', status: { in: ['PENDING','RUNNING','PARTIAL','NEEDS_REPAIR'] } } });
     if (request.journalId && journal?.id !== request.journalId) return { ok: true, debitedGB: 0 };
+    // A resumed renewal can already have an accounting journal. The credit
+    // guard must cover those retries as well as manual and automatic orders.
+    const renewalQuota = await getQuotaState(resellerId);
+    if (renewalQuota.usageBlocked) return { ok: false, status: 409, msg: USAGE_BLOCK };
     const installation = operationInstallation(!!requestedPlan);
     if (!installation) return { ok: false, status: 409, msg: 'شناسهٔ نصب برای تمدید در دسترس نیست' };
     let metadata = updateMetadata(journal?.metadata ?? null);
@@ -807,7 +811,7 @@ export async function renewUserByJournal(
           : `${Math.ceil(left / 1024).toLocaleString('fa-IR')} کیلوبایت از دورهٔ فعلی باقی مانده`;
         return { ok: false, status: 409, msg: `${remaining}. بستهٔ جدید پس از اتمام حجم یا انقضا قابل شروع است.` };
       }
-      const quota = await getQuotaState(resellerId);
+      const quota = renewalQuota;
       const additional = usage + plan.trafficGB - tracked.trafficGB;
       if (quota.usageBlocked || !quota.unlimited && !quota.usageBilling && additional > quota.pool - quota.allocated - quota.reserved - quota.consumed - quota.forfeited) {
         if (autoPlan) {
@@ -872,6 +876,7 @@ export async function renewUserByJournal(
         await tx.resellerUser.update({ where: { id: tracked.id }, data: { trafficGB } });
       });
     }
+    if (renewalQuota.usageBilling && (await getQuotaState(resellerId)).usageBlocked) return pending(USAGE_BLOCK);
     for (const target of targets) {
       const activated = await updateClient(target.conn, email, '', { id: target.identity, subId: tracked.subId, enable: true, totalGB: renewal.trafficGB * 1073741824, expiryTime: renewal.expiryTime });
       if (!activated.ok) return pending('دورهٔ جدید ثبت شده؛ فعال‌سازی لوکیشن‌ها در انتظار تأیید است');

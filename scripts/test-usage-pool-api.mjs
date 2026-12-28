@@ -26,7 +26,7 @@ try{
   else if(url.startsWith('/panel/api/clients/update/')){if(c)Object.assign(c,body);else{success=false;msg='Obtain (record not found)'}}
   else if(url.startsWith('/panel/api/clients/del/')){if(second&&mode.failDeleteB){success=false;msg='fixture delete unavailable'}else clients.delete(prefix+email);}
   else if(url==='/panel/api/clients/onlines')obj=[];
-  else if(url==='/panel/api/clients/bulkDisable'){assert.deepEqual(Object.keys(body),['emails']);if(!(second&&mode.failSecondary))for(const e of body.emails)clients.get(prefix+e).enable=false;obj={};}
+  else if(url==='/panel/api/clients/bulkDisable'){assert.deepEqual(Object.keys(body),['emails']);if(!(second&&mode.failSecondary))for(const e of body.emails)if(!mode.holdSibling||e!=='sibling')clients.get(prefix+e).enable=false;obj={};}
   else{success=false;msg='unsupported fixture endpoint'}
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({success,msg,obj}));
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -43,6 +43,25 @@ try{
  const grants=ids=>({inbounds:ids.map(inboundId=>({panelId:panel.id,inboundId}))}),pathOwner='/api/admin/resellers/'+owner.id;
 
  const setMode=body=>api(admin,pathOwner,'PUT',body);
+ const addReseller=(username,trafficPoolGB,usageBilling)=>api(admin,'/api/admin/resellers','POST',
+   {username,password:'isolated-test-only',trafficPoolGB,usageBilling,...grants([1])});
+ const auto=await addReseller('meterdefault',1000);
+ assert.equal(auto.status,200,JSON.stringify(auto.data));
+ const autoOwner=await db.reseller.findUniqueOrThrow({where:{id:auto.data.id}});
+ const autoQuota=(await api(autoOwner,'/api/reseller/bootstrap')).data.permissions;
+ assert.equal(autoQuota.usageBilling,true);
+ assert.equal(autoQuota.remainingGB,1000);
+ assert.equal(autoQuota.usageBlocked,false);
+ console.log('PASS new finite reseller has an immediately usable consumption pool without a mode parameter');
+ for (const [label,credit,mode] of [['oldmode',1000,false],['nobudget',0,true]]) {
+   const added=await addReseller(label,credit,mode);
+   assert.equal(added.status,200);
+   assert.equal(await db.setting.count({where:{key:'usageBilling:'+added.data.id}}),0);
+ }
+ assert.equal((await addReseller('wrongflag',1000,'off')).status,400);
+ assert.equal(await db.reseller.count({where:{username:'wrongflag'}}),0);
+ console.log('PASS allocation override, unlimited account and invalid mode isolation');
+
  const readMeter=async()=>JSON.parse((await db.setting.findUniqueOrThrow({where:{key:'usageBilling:'+owner.id}})).value);
  async function until(fn){ for(let i=0;i<80;i++){if(await fn())return;await new Promise(r=>setTimeout(r,500))}throw Error('metering timed out');}
  assert.equal((await api(owner,pathOwner,'PUT',{usageBilling:true})).status,401);
@@ -71,10 +90,24 @@ try{
  await until(async()=> (await readMeter()).bytes===1000*GB-1);
  assert.equal(customer.enable,true);assert.equal(sibling.enable,true);
  console.log('PASS both subscriptions stay enabled one byte below the shared threshold');
+ mode.holdSibling=true;
  sibling.used=250*GB;
+ await until(async()=> (await readMeter()).stopped && !customer.enable);
+ assert.equal(sibling.enable,true);
+ assert.notEqual((await readMeter()).confirmed,true);
+ mode.holdSibling=false;
  await until(async()=> (await readMeter()).stopped && !customer.enable && !sibling.enable);
  assert.equal(other.enable,true);
  assert.equal(customer.used,750*GB);assert.equal(sibling.used,250*GB);
+ await until(async()=> (await readMeter()).confirmed);
+ console.log('PASS missed native disable retries and requires readback before confirmation');
+ const saleBlocked=await api(owner,'/api/reseller/users','POST',{name:'aftercap',trafficGB:3,expiryDays:2,...grants([1])});
+ assert.ok([403,409].includes(saleBlocked.status));assert.equal(clients.has('aftercap'),false);
+ const noReset=await api(owner,'/api/reseller/users/original/renew','POST',{trafficGB:15,days:30,requestId:'meter-blocked-renewal'});
+ assert.equal(noReset.status,409);assert.equal(customer.used,750*GB);
+ const noEdit=await api(owner,'/api/reseller/users/sibling','PUT',{trafficGB:2200});
+ assert.equal(noEdit.status,409);
+ console.log('PASS creation, renewal and quota increase blocked with no remaining consumption credit');
  const denied=await api(owner,'/api/reseller/users/original','PUT',{enable:true});
  assert.ok(denied.status>=400);assert.equal(customer.enable,false);
  assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,0);

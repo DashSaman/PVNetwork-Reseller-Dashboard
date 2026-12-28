@@ -46,7 +46,7 @@ const emptyForm: FormState = {
   password: "",
   name: "",
   active: true,
-  usageBilling: false,
+  usageBilling: true,
   multiLocation: false,
   trafficPoolGB: "2048",
   allowIpLimit: true,
@@ -162,7 +162,8 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
       return;
     }
     setSaving(true);
-    const payload = { ...form, trafficPoolGB: Math.max(0, Math.floor(parseNumberInput(form.trafficPoolGB))) };
+    const trafficPoolGB = Math.max(0, Math.floor(parseNumberInput(form.trafficPoolGB)));
+    const payload = { ...form, trafficPoolGB, usageBilling: trafficPoolGB > 0 && form.usageBilling };
     const r = editing
       ? await api(`/api/admin/resellers/${editing.id}`, { method: "PUT", body: JSON.stringify(payload) })
       : await api("/api/admin/resellers", { method: "POST", body: JSON.stringify(payload) });
@@ -460,16 +461,17 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً: فروشگاه تهران" />
             </div>
 
-            {editing && <div className="space-y-2 rounded-xl border p-3">
+            <div className="space-y-2 rounded-xl border p-3">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="usage-pool">فروش بیشتر از اعتبار بر اساس مصرف واقعی</Label>
                 <Switch id="usage-pool" checked={form.usageBilling} onCheckedChange={v => setForm({ ...form, usageBilling: v })} />
               </div>
-              {form.usageBilling && <p className="text-xs leading-6 text-muted-foreground">
+              {form.usageBilling && parseNumberInput(form.trafficPoolGB) > 0 && <p className="text-xs leading-6 text-muted-foreground">
                 حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، اشتراک‌های قطع‌شده را دستی فعال کنید.
               </p>}
-              {editing.usageBilling && <p className="text-xs">مصرف ثبت‌شده: {faNum(editing.meteredGB || 0)} گیگ {editing.usageStopped && ' · اعتبار تمام شده'}</p>}
-            </div>}
+              {editing?.usageBilling && <p className="text-xs">مصرف ثبت‌شده: {faNum(editing.meteredGB || 0)} گیگ {editing.usageStopped && ' · اعتبار تمام شده'}</p>}
+              {parseNumberInput(form.trafficPoolGB) === 0 && <p className="text-xs">اعتبار صفر یعنی نامحدود و بدون قطع بر اساس مصرف.</p>}
+            </div>
             {/* پول ترافیک */}
             <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] p-4 space-y-2">
               <Label className="text-sm font-bold">پول ترافیک نماینده (گیگابایت)</Label>

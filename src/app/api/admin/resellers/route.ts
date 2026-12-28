@@ -1,3 +1,4 @@
+import { billingKey, parseMeter, billingPrefix } from '@/lib/usage-billing';
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/session";
@@ -19,7 +20,6 @@ export async function GET() {
       users: { select: { id: true, trafficGB: true } },
     },
   });
-  const { billingKey, parseMeter, billingPrefix } = await import('@/lib/usage-billing');
   const meters = new Map((await db.setting.findMany({ where: { key: { startsWith: billingPrefix } } }))
     .map(row => [row.key, parseMeter(row.value)]));
   return NextResponse.json({
@@ -64,6 +64,7 @@ export async function POST(req: NextRequest) {
       name?: string;
       multiLocation?: boolean;
       trafficPoolGB?: number;
+      usageBilling?: boolean;
       allowIpLimit?: boolean;
       allowWhitelabel?: boolean;
       inbounds?: InboundRef[]; // فرمت جدید: {panelId, inboundId}
@@ -110,40 +111,56 @@ export async function POST(req: NextRequest) {
 
     const trafficPoolGB = Math.max(0, Math.round(Number(body.trafficPoolGB) || 0));
 
-    const reseller = await db.reseller.create({
-      data: {
-        username,
-        password: hashPassword(body.password),
-        name: body.name?.trim() || null,
-        multiLocation: !!body.multiLocation,
-        trafficPoolGB,
-        allowIpLimit: body.allowIpLimit ?? true,
-        allowWhitelabel: body.allowWhitelabel ?? true,
-        maxUsers: 0,
-        maxTrafficGB: 0,
-        maxExpiryDays: 0,
-        maxIpLimit: 0,
-        inbounds: {
-          create: refs.map((r) => {
-            const meta = metaMap.get(`${r.panelId}::${r.inboundId}`);
-            return {
-              panelId: r.panelId,
-              inboundId: r.inboundId,
-              inboundTag: meta?.tag || `inbound-${r.inboundId}`,
-              protocol: meta?.protocol || "-",
-              port: meta?.port || 0,
-              remark: meta?.remark || null,
-            };
-          }),
+    if (body.usageBilling !== undefined && typeof body.usageBilling !== 'boolean') {
+      return NextResponse.json({ error: 'روش محاسبه معتبر نیست' }, { status: 400 });
+    }
+    const metered = trafficPoolGB > 0 && body.usageBilling !== false;
+    if (metered && !Number.isSafeInteger(trafficPoolGB * 1073741824)) {
+      return NextResponse.json({ error: 'حجم خریداری‌شده معتبر نیست.' }, { status: 400 });
+    }
+    const password = hashPassword(body.password);
+    const reseller = await db.$transaction(async tx => {
+      const reseller = await tx.reseller.create({
+        data: {
+          username,
+          password,
+          name: body.name?.trim() || null,
+          multiLocation: !!body.multiLocation,
+          trafficPoolGB,
+          allowIpLimit: body.allowIpLimit ?? true,
+          allowWhitelabel: body.allowWhitelabel ?? true,
+          maxUsers: 0,
+          maxTrafficGB: 0,
+          maxExpiryDays: 0,
+          maxIpLimit: 0,
+          inbounds: {
+            create: refs.map((r) => {
+              const meta = metaMap.get(`${r.panelId}::${r.inboundId}`);
+              return {
+                panelId: r.panelId,
+                inboundId: r.inboundId,
+                inboundTag: meta?.tag || `inbound-${r.inboundId}`,
+                protocol: meta?.protocol || "-",
+                port: meta?.port || 0,
+                remark: meta?.remark || null,
+              };
+            }),
+          },
         },
-      },
+      });
+      if (metered) {
+        // This account has no existing subscriptions or historical usage.
+        const value = JSON.stringify({ bytes: 0, sampledAt: Date.now(), stopped: false });
+        await tx.setting.create({ data: { key: billingKey(reseller.id), value } });
+      }
+      return reseller;
     });
 
     await logActivity({
       actorType: "ADMIN",
       actorName: admin.username,
       action: "ایجاد نماینده",
-      detail: `نماینده ${username} — پول: ${trafficPoolGB > 0 ? `${trafficPoolGB} گیگ` : "نامحدود"} — ${refs.length} اینباند`,
+      detail: `نماینده ${username} — پول: ${trafficPoolGB > 0 ? `${trafficPoolGB} گیگ` : "نامحدود"} — ${metered ? "مصرف واقعی" : "تخصیص"} — ${refs.length} اینباند`,
       resellerId: reseller.id,
     });
     return NextResponse.json({ ok: true, id: reseller.id });
