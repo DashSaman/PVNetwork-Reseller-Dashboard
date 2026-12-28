@@ -40,8 +40,7 @@ export function SavedPlanPicker({ onApply, draft, disabled }: {
     setBusy(false);
   }
 
-  return <section className="space-y-2 rounded-lg border p-3">
-    <h3 className="font-semibold text-sm">بسته‌های آماده</h3>
+  return <section className="space-y-2 pt-2 min-w-0">
     {plans.length > 0 && <div className="flex flex-wrap gap-2">
       <select aria-label="انتخاب بستهٔ آماده" className="min-w-32 grow rounded-md border bg-background p-2 text-sm" value={selected} disabled={disabled || busy} onChange={e => {
         const plan = plans.find(item => item.id === e.target.value);

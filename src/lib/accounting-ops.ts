@@ -6,7 +6,7 @@ import { scopeBridgeBundles } from './bridge-snapshot';
 import { getAllPanelInboundsFresh, getPanelConnection, type PanelBundle } from "./panel-manager";
 import { deleteClient, resetClientTraffic, getClientProfile, updateClient, getVerifiedClientUsage, arePanelNodesSynchronized, getPanelNodeSyncSnapshot, isQueuedClientSaved, readClientCreation, readClientDeletion, type PanelAuth, type PanelNodeSyncSnapshot } from "./panel";
 import { isSavedQueuedCreation, creationMetadata } from './queued-create';
-import { isSavedQueuedUpdate, updateMetadata } from './queued-update';
+import { isSavedQueuedUpdate, updateMetadata, pendingReductionGB, QUOTA_SYNC_WAIT } from './queued-update';
 import { logActivity } from "./logger";
 import type { NodeMutationState, NodeMutationProgress } from "./node-client-sync";
 import type { Prisma } from '@prisma/client';
@@ -924,7 +924,7 @@ export async function cancelUnstartedOperation(resellerId: string, email: string
 export async function updateUserByJournal(
   resellerId: string,
   email: string,
-  desired: { trafficGB: number; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; expectedAccount?: { id: string; subId: string | null }; newSubId?: string; statusOnly?: { userId: string; subId: string } },
+  desired: { trafficGB: number; quotaOnly?: boolean; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; expectedAccount?: { id: string; subId: string | null }; newSubId?: string; statusOnly?: { userId: string; subId: string } },
   applyRemote: () => Promise<string[] | { errors: string[]; pending: boolean }>,
   commitLocal: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>
 ): Promise<{ ok: true; pending?: boolean; refundedGB: number } | OpFailure> {
@@ -965,6 +965,10 @@ export async function updateUserByJournal(
       if (meta.kind === "SUBSCRIPTION_ROTATION") return { ok: false, status: 409, msg: "تغییر لینک اشتراک در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
       if (meta.kind === "CUSTOMER_STATUS") return { ok: false, status: 409, msg: "تغییر گروهی وضعیت در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
       if (meta.bulkJobId) return { ok: false, status: 409, msg: "افزایش گروهی این کاربر در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
+      if (existingRow && pendingReductionGB({ ...loaded.tracked, subId: loaded.tracked.subId ?? null, resellerId }, existingRow) !== undefined) {
+        if (desired.quotaOnly && desired.trafficGB === meta.newTrafficGB) return { ok: true, pending: true, refundedGB: 0 };
+        return { ok: false, status: 409, msg: 'کاهش قبلی در حال بررسی است. پس از تأیید خودکار حجم روی همهٔ لوکیشن‌ها، صفحه را تازه و سهمیهٔ جدید را ثبت کنید.' };
+      }
       if (meta.newTrafficGB !== undefined && meta.newTrafficGB !== desired.trafficGB && !(savedQueue && loaded.tracked.trafficGB > 0 && desired.trafficGB > loaded.tracked.trafficGB)) return { ok: false, status: 409, msg: `ویرایش قبلی با سهمیهٔ ${meta.newTrafficGB} گیگ هنوز در جریان است؛ کاهش سهمیه تا پایان همگام‌سازی مجاز نیست` };
     }
     const ownReserved = existingRow?.reservedGB ?? 0;
@@ -1055,12 +1059,23 @@ export async function updateUserByJournal(
       errors.push("مصرف در زمان ویرایش تغییر کرده و کسر درخواستی بیشتر از حجم باقی‌مانده است؛ سهمیه‌ای به موجودی برنگشت");
     }
     // A queued decrease must keep the larger allocation until every node confirms.
-    if (pending && (desired.trafficGB < loaded.tracked.trafficGB || loaded.tracked.trafficGB === 0 && desired.trafficGB > 0)) errors.push("کاهش سهمیه تا پایان همگام‌سازی لوکیشن‌ها ثبت نهایی نمی‌شود");
+    if (pending && (desired.trafficGB < loaded.tracked.trafficGB || loaded.tracked.trafficGB === 0 && desired.trafficGB > 0)) errors.push(QUOTA_SYNC_WAIT);
     if (errors.length > 0) {
+      const waitingOnly = errors.length === 1 && errors[0] === QUOTA_SYNC_WAIT;
+      const quotaOnly = waitingOnly && desired.quotaOnly && reductionGB > 0 && desired.trafficGB > 0 &&
+        !existingJournal && !!loaded.tracked.subId && !desired.intent && desired.enable === undefined && desired.newSubId === undefined;
       await db.operationJournal.update({
         where: { id: journal.id },
-        data: { status: "PARTIAL", lastError: errors.join(" | ") },
+        data: { status: "PARTIAL", lastError: errors.join(" | "),
+          ...(quotaOnly ? { metadata: JSON.stringify({
+                quotaOnly: true, newTrafficGB: desired.trafficGB, oldTrafficGB: previousGB,
+                expectedSubId: loaded.tracked.subId, expectedRefs: loaded.tracked.inboundIds,
+              }) } : waitingOnly ? { metadata: JSON.stringify({ ...meta, newTrafficGB: desired.trafficGB, quotaOnly: false }) } : {}),
+        },
       });
+      if (quotaOnly) {
+        return { ok: true, pending: true, refundedGB: 0 };
+      }
       return { ok: false, status: 502, partial: true, msg: "ویرایش ناقص بود: " + errors.join(" | ") };
     }
 
@@ -1096,13 +1111,13 @@ export async function pendingUpdateQuota(resellerId: string, email: string, fall
   } catch { return fallback; }
 }
 
-/** Settle only already-paid queues after read-only native confirmation.
+/** Confirm saved updates and quota-only decreases by readback, never by replaying writes.
  * The collector passes locked=true because it already owns this reseller lock.
  */
-export async function confirmQueuedUserUpdates(resellerId: string, locked = false, budgetMs?: number): Promise<number> {
+export async function confirmQueuedUserUpdates(resellerId: string, locked = false, budgetMs?: number, onlyEmail?: string): Promise<number> {
   const confirm = async () => {
     const signal = budgetMs ? AbortSignal.timeout(budgetMs) : undefined;
-    const journals = await db.operationJournal.findMany({ where: { resellerId, type: 'UPDATE', status: 'PARTIAL', reservedGB: 0 }, take: 2000 });
+    const journals = await db.operationJournal.findMany({ where: { resellerId, email: onlyEmail, type: 'UPDATE', status: 'PARTIAL', reservedGB: 0 }, take: 2000 });
     if (!journals.length) return 0;
     const users = await db.resellerUser.findMany({ where: { resellerId, id: { in: journals.flatMap(j => j.userId ? [j.userId] : []) } } });
     const connections = new Map<string, PanelAuth | null>();
@@ -1111,11 +1126,18 @@ export async function confirmQueuedUserUpdates(resellerId: string, locked = fals
     for (const journal of journals) {
       if (signal?.aborted) break;
       const user = users.find(u => u.id === journal.userId);
-      if (!user || !isSavedQueuedUpdate(user, journal)) continue;
+      if (!user) continue;
+      const reduction = pendingReductionGB(user, journal);
+      if (onlyEmail && reduction === undefined) continue;
+      if (reduction === undefined && !isSavedQueuedUpdate(user, journal)) continue;
       if (await db.operationJournal.count({ where: { resellerId, email: user.email, id: { not: journal.id }, status: { in: ['PENDING', 'RUNNING', 'PARTIAL', 'NEEDS_REPAIR'] } } })) continue;
       const required = await getRequiredUserPanelIds(user);
       if (!required.ok) continue;
       const refs = parseInboundRefs(user.inboundIds, user.panelId);
+      // Detached billing periods require their own manual verification.
+      if (reduction !== undefined && (required.panelIds.length !== 1 || !user.panelId || required.panelIds[0] !== user.panelId || !refs.length ||
+          refs.some(ref => ref.panelId !== required.panelIds[0]) ||
+          JSON.stringify([...(new Set(parseArr(journal.targetPanels)))].sort()) !== JSON.stringify([...required.panelIds].sort()))) continue;
       let ready = true;
       for (const id of required.panelIds) {
         if (!connections.has(id)) {
@@ -1127,9 +1149,37 @@ export async function confirmQueuedUserUpdates(resellerId: string, locked = fals
         if (!auth) { ready = false; break; }
         let snapshot = snapshots.get(id);
         if (!snapshot || Date.now() - snapshot.health.observedAt > 5000) { snapshot = await getPanelNodeSyncSnapshot(auth, signal);snapshots.set(id, snapshot); }
-        if (signal?.aborted || !await arePanelNodesSynchronized(auth, true, ids, snapshot) || !await isQueuedClientSaved(auth, user.email, user.trafficGB * 1073741824, user.subId || '', ids, signal)) { ready = false; break; }
+        if (signal?.aborted || !await arePanelNodesSynchronized(auth, true, ids, snapshot)) { ready = false; break; }
+        if (reduction !== undefined) {
+          const hosts = snapshot.inbounds?.filter(i => ids.includes(i.id));
+          if (!hosts || hosts.some(i => i.nodeId != null && auth.nodePeers?.filter(p => p.nativeNodeId === i.nodeId).length !== 1)) { ready = false; break; }
+        }
+        if (!await isQueuedClientSaved(auth, user.email, (reduction ?? user.trafficGB) * BYTES_PER_GIB, user.subId || '', ids, signal, reduction !== undefined)) { ready = false; break; }
       }
-      if (!ready) continue;
+      if (!ready || signal?.aborted) continue;
+      if (reduction !== undefined) {
+        const settled = await db.$transaction(async tx => {
+          const current = await tx.resellerUser.findUnique({ where: { id: user.id } });
+          const owner = await tx.reseller.findUnique({ where: { id: resellerId }, select: { trafficPoolGB: true } });
+          if (!owner || !current || current.trafficGB !== user.trafficGB || current.subId !== user.subId ||
+              current.panelId !== user.panelId || current.inboundIds !== user.inboundIds ||
+              pendingReductionGB(current, journal) !== reduction || await tx.operationJournal.count({ where: {
+                resellerId, email: user.email, id: { not: journal.id }, status: { in: ['PENDING', 'RUNNING', 'PARTIAL', 'NEEDS_REPAIR'] },
+              } })) return 0;
+          const claimed = await tx.operationJournal.updateMany({
+            where: { id: journal.id, status: 'PARTIAL', updatedAt: journal.updatedAt, metadata: journal.metadata, reservedGB: 0, accountingCommitted: false, lastError: QUOTA_SYNC_WAIT },
+            data: { status: 'SUCCESS', completedPanels: journal.targetPanels, failedPanels: '[]', lastError: null,
+              accountingCommitted: true, metadata: JSON.stringify({ newTrafficGB: reduction, localCommitted: true, nativePending: false, confirmedByReadback: true }) },
+          });
+          if (claimed.count !== 1) return 0;
+          await tx.resellerUser.update({ where: { id: user.id }, data: { trafficGB: reduction } });
+          if (owner.trafficPoolGB > 0) await queueAccountingEvents(tx, { id: journal.id, resellerId, customerId: user.id },
+            [{ event: 'quota.refunded', data: { refundedGB: user.trafficGB - reduction } }]);
+          return 1;
+        });
+        confirmed += settled;
+        continue;
+      }
       const result = await db.operationJournal.updateMany({ where: { id: journal.id, status: journal.status, updatedAt: journal.updatedAt, reservedGB: 0, metadata: journal.metadata }, data: { status: 'SUCCESS', completedPanels: journal.targetPanels, failedPanels: '[]', lastError: null, metadata: JSON.stringify({ ...updateMetadata(journal.metadata), nativePending: false }) } });
       confirmed += result.count;
     }

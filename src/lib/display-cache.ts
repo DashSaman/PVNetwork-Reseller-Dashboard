@@ -14,7 +14,7 @@ export function clearDisplayCache<T>(cache: DisplayCache<T>) {
 }
 export async function readDisplayEntry<T>(
   cache: DisplayCache<T>, key: string, loader: (signal: AbortSignal) => Promise<T>,
-  options: { deadlineMs: number; freshMs: number; maxAgeMs: number; retryMs: number },
+  options: { deadlineMs: number; freshMs: number; maxAgeMs: number; retryMs: number; awaitRefresh?: boolean },
 ) {
   let entry = cache.entries.get(key);
   if (!entry) { entry = { at: 0, retryAt: 0 }; cache.entries.set(key, entry); }
@@ -35,7 +35,7 @@ export async function readDisplayEntry<T>(
   }
   // A cold request has a small display deadline; the shared bounded fetch keeps
   // running so a slow response can complete rather than being discarded forever.
-  if (current.value === undefined && current.flight) {
+  if (current.flight && (current.value === undefined || options.awaitRefresh && now - current.at > options.freshMs)) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try { await Promise.race([current.flight, new Promise<void>(resolve => { timer = setTimeout(resolve, options.deadlineMs); })]); }
     finally { if (timer) clearTimeout(timer); }

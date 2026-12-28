@@ -30,6 +30,8 @@ import { RenewalDialog } from "./renewal-dialog";
 import { EditRenewal } from "./edit-renewal";
 import { TrafficQuotaChart } from "./traffic-quota-chart";
 import { MirzaSetupGuide } from './mirza-setup-guide';
+import { randomCustomerName, resellerPoolView } from '@/lib/reseller-create-view';
+import { Dices } from 'lucide-react';
 import { getCreateAttempt, finishCreateAttempt } from '@/lib/create-attempt';
 import { buildV2BoxSubscriptionLink } from '@/lib/v2box-subscription';
 import type { AdminTrafficLedger } from "@/lib/admin-traffic-ledger";
@@ -129,6 +131,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const [alerts, setAlerts] = useState<UserAlert[]>([]);
   const [inbounds, setInbounds] = useState<InboundInfo[]>([]);
   const [inboundsLoaded, setInboundsLoaded] = useState(false);
+  const [currentUsageGB, setCurrentUsageGB] = useState<number | null>(null);
   const [catalogPending, setCatalogPending] = useState(false);
   const catalogInFlight = useRef(false);
   const lastCatalogAt = useRef(0);
@@ -154,17 +157,26 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     try {
       const r = await api<{ inbounds: InboundInfo[]; permissions: ResellerPermissions; pending?: boolean }>('/api/reseller/inbounds?display=1', { signal: AbortSignal.timeout(8000) });
       if (r.ok && r.data) {
-        setInbounds(r.data.inbounds);setPermissions(r.data.permissions);
-        setCatalogPending(!!r.data.pending);
-        setInboundsLoaded(!r.data.pending);
-        if (!r.data.pending) lastCatalogAt.current = Date.now();
-      } else { setInbounds([]); setInboundsLoaded(true); setCatalogPending(false); }
-    } catch { setInbounds([]); setInboundsLoaded(true); setCatalogPending(false); }
+        setPermissions(r.data.permissions);
+        setCatalogPending(!!r.data.pending || r.data.inbounds.some(i => i.unavailable && i.syncing));
+        // A refresh in flight is not a revocation. Keep choices visible, but
+        // allow a submission only with a newly verified catalog.
+        if (r.data.pending) { setInboundsLoaded(false); return; }
+        setInbounds(r.data.inbounds);
+        setInboundsLoaded(true);
+        lastCatalogAt.current = Date.now();
+      } else {
+        if (r.status === 401 || r.status === 403) setInbounds([]);
+        setInboundsLoaded(false);
+        setCatalogPending(true);
+      }
+    } catch { setInboundsLoaded(false); setCatalogPending(true); }
     finally { catalogInFlight.current = false; }
   }, []);
 
   // اولین صفحه فقط بوت‌استرپ (یک snapshot پنل‌ها) — آمار/نمودارِ تب دیگر on-demand بار می‌شود
   const load = useCallback(async () => {
+    setCurrentUsageGB(null);
     setLiveLoaded(false); // اجازه live refresh
     setLoading(true);
     const b = await api<{
@@ -205,12 +217,14 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         users: { email: string; subId: string | null; liveFresh: boolean; usedGB: number | null; totalGB: number | null; expiryTime: number | null; enable: boolean | null; lastSubFetch?: number | null }[];
         panelConnected: boolean;
         dataComplete: boolean;
+        currentUsageGB?: number | null;
         pending: boolean;
         stale: boolean;
         panelErrors?: { panelName: string; msg: string }[];
       }>('/api/reseller/live-users', { signal: AbortSignal.timeout(8000) });
       if (r.ok && r.data) {
         if (version !== statusVersion.current) return;
+        setCurrentUsageGB(r.data.currentUsageGB ?? null);
         const byEmail = new Map(r.data.users.map(user => [user.email, user]));
         setUsers((prev) => prev.map((u) => {
           const live = byEmail.get(u.email);
@@ -232,10 +246,11 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         else if (r.data.panelConnected && r.data.dataComplete) setPanelError('');
         else setPanelError('آمار زنده موقتاً در دسترس نیست؛ دوباره تلاش می‌شود. مقدار دریافت‌نشده، صفر یا نامحدود نیست.');
       } else {
+        setCurrentUsageGB(null);
         setUsers(prev => prev.map(u => ({ ...u, liveFresh: false })));
         setLiveLoaded(true); setLivePending(false); setPanelError(r.error || 'دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.');
       }
-    } catch { /* silently */ } finally {
+    } catch { setCurrentUsageGB(null); } finally {
       liveInFlight.current = false;
     }
   }, []);
@@ -247,10 +262,10 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'visible' || tab !== 'users') return;
-      if (Date.now() - lastCatalogAt.current > 20000) setInbounds([]);
+      if (Date.now() - lastCatalogAt.current > 10000) setInboundsLoaded(false);
       void refreshInboundCatalog();
     };
-    const timer = setInterval(refresh, catalogPending ? 2500 : 8000);
+    const timer = setInterval(refresh, catalogPending ? 1500 : 6000);
     document.addEventListener('visibilitychange', refresh);window.addEventListener('focus', refresh);window.addEventListener('online', refresh);
     return () => { clearInterval(timer);document.removeEventListener('visibilitychange', refresh);window.removeEventListener('focus', refresh);window.removeEventListener('online', refresh); };
   }, [refreshInboundCatalog, catalogPending, tab]);
@@ -398,7 +413,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       </nav>
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
-        {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
+        {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} currentUsageGB={currentUsageGB} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
         {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}>تلاش مجدد</Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
@@ -810,6 +825,7 @@ function UsersTab({
   users,
   inbounds,
   inboundsLoaded,
+  currentUsageGB,
   refreshInbounds,
   permissions,
   loading,
@@ -824,6 +840,7 @@ function UsersTab({
   users: ResellerUserRow[];
   inbounds: InboundInfo[];
   inboundsLoaded: boolean;
+  currentUsageGB: number | null;
   refreshInbounds: () => Promise<void>;
   permissions: ResellerPermissions;
   loading: boolean;
@@ -926,24 +943,25 @@ function UsersTab({
   // فرم ساخت کاربر — مقادیر عددی به‌صورت رشته نگه‌داری می‌شوند تا تایپ در موبایل درست کار کند
   const [name, setName] = useState("");
   const poolLimited = permissions.trafficPoolGB > 0;
-  const [trafficGB, setTrafficGB] = useState(() => {
-    if (poolLimited) return String(Math.max(1, Math.min(20, permissions.remainingGB)));
-    return "20";
-  });
+  const [trafficGB, setTrafficGB] = useState("0");
+  const pool = resellerPoolView(permissions, currentUsageGB);
   const [expiryDate, setExpiryDate] = useState("");
   const [expiryMode, setExpiryMode] = useState<'from-now' | 'first-use'>('from-now');
   const [firstUseDays, setFirstUseDays] = useState('30');
-  const [ipLimit, setIpLimit] = useState(permissions.allowIpLimit ? "2" : "0");
+  const [ipLimit, setIpLimit] = useState("0");
   const [selectedInbounds, setSelectedInbounds] = useState<InboundRefForm[]>([]);
 
   // فرم ویرایش
   const [editForm, setEditForm] = useState<EditForm | null>(null);
 
+  const pickedLocation = useRef(false);
   useEffect(() => {
-    if (createOpen && selectedInbounds.length === 0 && inbounds.length > 0) {
-      setSelectedInbounds([{ panelId: inbounds[0].panelId, inboundId: inbounds[0].inboundId }]);
+    const first = inbounds.find(i => !i.unavailable);
+    if (createOpen && inboundsLoaded && !pickedLocation.current && selectedInbounds.length === 0 && first) {
+      pickedLocation.current = true;
+      setSelectedInbounds([{ panelId: first.panelId, inboundId: first.inboundId }]);
     }
-  }, [createOpen, inbounds, selectedInbounds]);
+  }, [createOpen, inbounds, inboundsLoaded, selectedInbounds]);
 
   // نظرسنجی لحظه‌ای کاربران آنلاین (هر ۳۰ ثانیه)
   useEffect(() => {
@@ -985,10 +1003,12 @@ function UsersTab({
   const createAttempt = useRef<{ payload: string; requestId: string } | null>(null);
   const createSubmitting = useRef(false);
   const selectableKeys = new Set(inbounds.map(i => refKey({ panelId: i.panelId, inboundId: i.inboundId })));
-  const missingSelection = selectedInbounds.some(r => !selectableKeys.has(refKey(r)));
+  const waitingKeys = new Set(inbounds.filter(i => i.unavailable).map(i => refKey(i)));
+  const waitingSelection = selectedInbounds.some(r => waitingKeys.has(refKey(r)));
+  const missingSelection = inboundsLoaded && selectedInbounds.some(r => !selectableKeys.has(refKey(r)));
   const expiryCalendarDays = expiryDate ? Math.round((Date.parse(expiryDate) - Date.parse(localDateValue(new Date()))) / 86400000) : 0;
   async function createUser() {
-    if (createSubmitting.current) return;
+    if (createSubmitting.current || !inboundsLoaded || waitingSelection) return;
     if (missingSelection) { toast({ title: 'انتخاب لوکیشن تغییر کرده', description: 'گزینه‌های ناموجود را از انتخاب حذف و دوباره بررسی کنید.', variant: 'destructive' });void refreshInbounds();return; }
     if (!name.trim()) {
       toast({ title: "خطا", description: "نام کاربر را وارد کنید", variant: "destructive" });
@@ -1041,7 +1061,7 @@ function UsersTab({
           setCreateOpen(false); createAttempt.current = null;
         }
         setBulkResult({ created: rb.data.created || [], failed: rb.data.failed || [] });
-        if (!rb.data.failedCount) { setName(""); setExpiryDate(""); setSelectedInbounds([]); }
+        if (!rb.data.failedCount) { setName(""); setExpiryDate(""); setSelectedInbounds([]); setTrafficGB("0"); setIpLimit("0"); pickedLocation.current = false; }
         reload();
       } else {
         toast({ title: "خطا", description: rb.error, variant: "destructive" });void refreshInbounds();
@@ -1067,6 +1087,7 @@ function UsersTab({
       setName("");
       setExpiryDate("");
       setSelectedInbounds([]);
+      setTrafficGB("0"); setIpLimit("0"); pickedLocation.current = false;
       reload();
       // باز کردن خودکار پنجره لینک‌ها برای کاربر تازه‌ساخته
       if (!r.data.pending) void openLinks(r.data.email, name);
@@ -1093,8 +1114,10 @@ function UsersTab({
       trafficGB: enteredQuota === originalQuota ? undefined : Math.max(0, Math.floor(enteredQuota)),
       ipLimit: permissions.allowIpLimit && editForm.ipLimit.trim() !== "" ? Math.max(0, Math.floor(parseNumberInput(editForm.ipLimit) || 0)) : undefined,
     };
-    // Saving unchanged selections is an explicit request to confirm them.
-    if (Object.values(changes).every(value => value === undefined)) changes.inbounds = editForm.inbounds;
+    // Only resume an unfinished edit with its intended memberships.
+    if (tools.data.get(editing.email)?.pendingUpdate && Object.values(changes).every(value => value === undefined)) {
+      changes.inbounds = editForm.inbounds;
+    }
     const statusOnly = typeof changes.enable === "boolean" && Object.values(changes).filter(value => value !== undefined).length === 1;
     setBusy(true);
     const r = await api<{ ok: boolean; pending?: boolean; refundedGB?: number }>(`/api/reseller/users/${encodeURIComponent(editing.email)}`, {
@@ -1239,6 +1262,7 @@ function UsersTab({
   }
 
   function toggleInboundSelection(panelId: string, inboundId: number) {
+    pickedLocation.current = true;
     const key = refKey({ panelId, inboundId });
     if (!permissions.multiLocation) {
       setSelectedInbounds([{ panelId, inboundId }]);
@@ -1303,7 +1327,7 @@ function UsersTab({
           </Badge>
           {permissions.trafficPoolGB > 0 && (
             <Badge variant="outline" className="border-[var(--brand)]/40 text-[var(--brand-deep)] text-xs">
-              باقیمانده پول: {faNum(permissions.remainingGB)} گیگ
+              قابل تخصیص: {faNum(permissions.remainingGB)} گیگ
             </Badge>
           )}
         </div>
@@ -1322,7 +1346,7 @@ function UsersTab({
             <Download className="h-4 w-4" /> <span className="hidden sm:inline">CSV</span>
           </Button>
           <Button variant="outline" onClick={() => setExtensionOpen(true)}>افزایش گروهی حجم و زمان</Button>
-          <Button onClick={() => setCreateOpen(true)} className="brand-gradient text-white hover:opacity-90 font-bold">
+          <Button onClick={() => { setCreateOpen(true); void refreshInbounds(); }} className="brand-gradient text-white hover:opacity-90 font-bold">
             <Plus className="h-4 w-4" /> کاربر جدید
           </Button>
         </div>
@@ -1495,7 +1519,7 @@ function UsersTab({
 
       {/* دیالوگ ساخت کاربر */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100%-1rem)] max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden p-3 sm:p-6">
           <DialogHeader>
             <DialogTitle>ساخت کاربر جدید</DialogTitle>
             <DialogDescription>
@@ -1504,14 +1528,20 @@ function UsersTab({
                 : "حساب شما تک‌لوکیشن است — برای هر کاربر یک لوکیشن انتخاب کنید."}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-2">
+          <div className="grid min-w-0 grid-cols-1 gap-3 py-2">
             {/* پول ترافیک */}
             {poolLimited ? (
               <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-3 py-2.5 text-sm space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium">باقیمانده پول ترافیک شما:</span>
+                  <span className="font-medium">قابل تخصیص از کل:</span>
                   <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
                 </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  <span>مصرف واقعی: {pool.used === null ? 'در انتظار آمار' : faNum(pool.used) + ' گیگ'}</span>
+                  <span>مانده بر اساس مصرف: {pool.balance === null ? '—' : faNum(pool.balance) + ' گیگ'}</span>
+                  <span>رزرو مصرف‌نشده: {pool.unused === null ? '—' : faNum(pool.unused) + ' گیگ'}</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود.</p>
                 {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم رزروشده برای عملیات باز: {faNum(Math.round(permissions.reservedGB! * 100) / 100)} گیگ · جزئیات در پیگیری عملیات</div>}
                 {permissions.consumedGB > 0 && (
                   <div className="text-[11px] text-muted-foreground">
@@ -1525,19 +1555,22 @@ function UsersTab({
                 پول ترافیک شما نامحدود است — هر سهمیه‌ای بخواهید بدهید.
               </div>
             )}
-            <SavedPlanPicker disabled={busy} draft={{ trafficGB: parseNumberInput(trafficGB),
-              days: expiryMode === 'first-use' ? parseNumberInput(firstUseDays) : expiryCalendarDays,
-              expiryMode, ipLimit: parseNumberInput(ipLimit) || 0, refs: selectedInbounds,
-            }} onApply={plan => {
-              setTrafficGB(String(plan.trafficGB));
-              setExpiryMode(plan.expiryMode);
-              setFirstUseDays(String(plan.days));
-              setIpLimit(permissions.allowIpLimit ? String(plan.ipLimit) : '0');
-              setSelectedInbounds(plan.refs);
-              const date = new Date();
-              date.setDate(date.getDate() + plan.days);
-              setExpiryDate(plan.expiryMode === 'from-now' ? localDateValue(date) : '');
-            }} />
+            <details className="min-w-0 rounded-lg border px-3 py-2">
+              <summary className="cursor-pointer text-sm font-medium">بسته‌های آماده</summary>
+              <SavedPlanPicker disabled={busy} draft={{ trafficGB: parseNumberInput(trafficGB),
+                days: expiryMode === 'first-use' ? parseNumberInput(firstUseDays) : expiryCalendarDays,
+                expiryMode, ipLimit: parseNumberInput(ipLimit) || 0, refs: selectedInbounds,
+              }} onApply={plan => {
+                setTrafficGB(String(plan.trafficGB));
+                setExpiryMode(plan.expiryMode);
+                setFirstUseDays(String(plan.days));
+                setIpLimit(permissions.allowIpLimit ? String(plan.ipLimit) : '0');
+                setSelectedInbounds(plan.refs);
+                const date = new Date();
+                date.setDate(date.getDate() + plan.days);
+                setExpiryDate(plan.expiryMode === 'from-now' ? localDateValue(date) : '');
+              }} />
+            </details>
             <div className="space-y-2">
               <Label>تعداد — بیشتر از ۱ یعنی ساخت گروهی (تا ۵۰)</Label>
               <NumberInput
@@ -1552,41 +1585,41 @@ function UsersTab({
             </div>
             <div className="space-y-2">
               <Label>{parseNumberInput(count) > 1 ? "پیشوند نام کاربرها (حروف انگلیسی)" : "نام کاربر (حروف انگلیسی، عدد، - و _)"}</Label>
-              <Input
-                dir="ltr"
-                className="latin-input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ali-Shop"
-              />
+              <div className="flex min-w-0 gap-2">
+                <Input dir="ltr" className="latin-input min-w-0 flex-1" aria-label="نام کاربر جدید"
+                  value={name} onChange={(e) => setName(e.target.value)} placeholder="Ali-Shop" />
+                <Button type="button" variant="outline" size="icon" className="shrink-0" disabled={busy}
+                  title="ساخت نام تصادفی شش‌رقمی" aria-label="ساخت نام تصادفی شش‌رقمی"
+                  onClick={() => setName(randomCustomerName(name))}><Dices aria-hidden className="size-5" /></Button>
+              </div>
               <p className="text-xs text-muted-foreground">حروف بزرگ و کوچک انگلیسی، عدد، خط تیره و آندرلاین مجاز است</p>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>سهمیه ترافیک (گیگ) {poolLimited ? "— الزامی" : "— ۰ = نامحدود"}</Label>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 min-w-0">
+              <div className="min-w-0 space-y-2">
+                <Label>حجم (گیگ) {poolLimited ? "— الزامی" : "— ۰ = نامحدود"}</Label>
                 <NumberInput
                   placeholder="مثلاً ۳۰"
                   value={trafficGB}
                   onValueChange={setTrafficGB}
                 />
-                <div className="flex flex-wrap gap-1.5">
-                  {[5, 10, 15, 20, 30, 40, 50, 100]
-                    .filter((g) => !poolLimited || g <= permissions.remainingGB)
-                    .map((g) => (
-                      <Button key={g} type="button" size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
-                        {faNum(g)} گیگ
-                      </Button>
-                    ))}
-                </div>
-                {poolLimited && (
-                  <p className="text-xs text-muted-foreground">حداکثر مجاز: {faNum(permissions.remainingGB)} گیگ (باقیمانده پول شما)</p>
-                )}
               </div>
               {permissions.allowIpLimit && (
                 <div className="space-y-2">
-                  <Label>تعداد دستگاه — ۰ = نامحدود</Label>
+                  <Label>دستگاه (۰ = نامحدود)</Label>
                   <NumberInput value={ipLimit} onValueChange={setIpLimit} />
                 </div>
+              )}
+              <div aria-label="انتخاب سریع حجم" className="col-span-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 overscroll-x-contain" tabIndex={0} role="group">
+                {[5, 10, 15, 20, 30, 40, 50, 100]
+                  .filter((g) => !poolLimited || g <= permissions.remainingGB)
+                  .map((g) => (
+                    <Button key={g} type="button" className="shrink-0 h-9 px-3" aria-pressed={parseNumberInput(trafficGB) === g} size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
+                      {faNum(g)} گیگ
+                    </Button>
+                  ))}
+              </div>
+              {poolLimited && (
+                <p className="col-span-2 text-xs text-muted-foreground">قابل تخصیص: {faNum(permissions.remainingGB)} گیگ</p>
               )}
             </div>
             <div className="space-y-2">
@@ -1615,9 +1648,11 @@ function UsersTab({
             </div>
             <div className="space-y-2">
               <Label>اینباندها (لوکیشن‌ها) {permissions.multiLocation ? "— چندگانه" : ""}</Label>
+              {!inboundsLoaded && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>در حال بررسی لوکیشن‌ها… انتخاب‌ها محفوظ است.</span><Button type="button" size="sm" variant="outline" onClick={() => void refreshInbounds()}>بازخوانی</Button></div>}
+              {waitingSelection && inboundsLoaded && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">این انتخاب در حال همگام‌سازی است. کمی صبر کنید یا لوکیشن دیگری انتخاب کنید.</p>}
               {missingSelection && <div role="status" className="rounded-lg border border-amber-500/30 p-2 text-xs space-y-2"><p>بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند. انتخاب شما بدون تأیید تغییر نمی‌کند.</p><Button type="button" size="sm" variant="outline" onClick={() => setSelectedInbounds(previous => previous.filter(r => selectableKeys.has(refKey(r))))}>حذف گزینه‌های ناموجود از انتخاب</Button></div>}
               {inbounds.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{inboundsLoaded ? 'فعلاً لوکیشن آنلاین و قابل استفاده‌ای در دسترس نیست؛ فهرست خودکار به‌روز می‌شود.' : 'در حال بررسی لوکیشن‌های قابل استفاده…'}</p>
+                inboundsLoaded && <p className="text-sm text-muted-foreground">فعلاً لوکیشن آنلاین و قابل استفاده‌ای در دسترس نیست؛ فهرست خودکار به‌روز می‌شود.</p>
               ) : (
                 <div className="space-y-3 max-h-52 overflow-y-auto rounded-xl border border-border p-2.5">
                   {groupByPanel(inbounds).map((g) => (
@@ -1630,7 +1665,7 @@ function UsersTab({
                             <button
                               key={`${g.panelId}-${i.inboundId}`}
                               type="button"
-                              disabled={i.unavailable}
+                              disabled={!inboundsLoaded || i.unavailable && !selected}
                               aria-pressed={selected}
                               onClick={() => toggleInboundSelection(g.panelId, i.inboundId)}
                               className={`rounded-lg border p-2 text-right transition-colors disabled:opacity-40 ${
@@ -1654,7 +1689,7 @@ function UsersTab({
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>انصراف</Button>
-            <Button onClick={createUser} disabled={busy || missingSelection || !inboundsLoaded || !inbounds.length} className="brand-gradient text-white hover:opacity-90 font-bold">
+            <Button onClick={createUser} disabled={busy || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? `ساخت ${faNum(parseNumberInput(count))} کاربر` : "ساخت کاربر"}
             </Button>
           </DialogFooter>
@@ -1805,7 +1840,7 @@ function UsersTab({
                   </div>
                   {poolLimited && (
                     <p className="text-xs text-muted-foreground">
-                      سهمیه فعلی این کاربر: {faNum(editing?.trafficGB || 0)} گیگ — باقیمانده پول بدون این کاربر: {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} گیگ
+                      سهمیه فعلی این کاربر: {faNum(editing?.trafficGB || 0)} گیگ — حداکثر سهمیه با احتساب حجم فعلی: {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} گیگ
                     </p>
                   )}
                 </div>

@@ -27,7 +27,7 @@ import {
   type PanelAuth,
 } from "@/lib/panel";
 import { randomUuid } from "@/lib/crypto";
-import { deleteUserByJournal, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
+import { deleteUserByJournal, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, confirmQueuedUserUpdates, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
 import { logActivity } from "@/lib/logger";
 import { readBridgeClient } from '@/lib/bridge-client';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
@@ -57,7 +57,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
 /** ویرایش کاربر: نام، سهمیه (از پول)، انقضا، دستگاه، لوکیشن‌ها (حتی بین پنل‌ها) */
 export async function PUT(req: NextRequest, ctx: Ctx) {
-  const snapshotStartedAt = Date.now();
+
   const session = await requireReseller();
   if (!session) return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
   const { email: rawEmail } = await ctx.params;
@@ -67,6 +67,12 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     const reseller = await getResellerWithAccess(session.uid);
     if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
 
+    // Settle a previously observed edit before calculating the next delta.
+    // The lookup is owner-scoped and performs only readback on the native panels.
+    if (await hasActiveOperation(reseller.id, email, ['UPDATE'])) {
+      await confirmQueuedUserUpdates(reseller.id, false, 9000, email);
+    }
+    const snapshotStartedAt = Date.now();
     const tracked = await db.resellerUser.findUnique({
       where: { resellerId_email: { resellerId: reseller.id, email } },
     });
@@ -376,7 +382,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     const updateRes = await updateUserByJournal(
       reseller.id,
       email,
-      { trafficGB, enable: body.enable, snapshotStartedAt, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds,
+      { trafficGB, quotaOnly: Object.keys(body).length === 1 && body.trafficGB !== undefined, enable: body.enable, snapshotStartedAt, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds,
         expectedAccount: { id: tracked.id, subId: tracked.subId }, newSubId: body.subId },
       applyRemote,
       async (tx) => {

@@ -21,3 +21,21 @@ test('cache invalidation never publishes an old in-flight result',async()=>{
  clearDisplayCache(cache);resolve('old');await sleep(0);
  const r=await readDisplayEntry(cache,'panel',()=>Promise.resolve('new'),options);assert.equal(r.value,'new');
 });
+
+test('catalog refresh waits for a verified replacement and shares the flight', async()=>{
+ const cache=createDisplayCache(), opts={...options,freshMs:1,deadlineMs:100,awaitRefresh:true};
+ await readDisplayEntry(cache,'catalog',async()=>['old'],opts);
+ await sleep(8);
+ let calls=0;
+ const read=()=>readDisplayEntry(cache,'catalog',async()=>{calls++;await sleep(12);return ['new']},opts);
+ const entries=await Promise.all([read(),read(),read()]);
+ assert.equal(calls,1);
+ for(const entry of entries){assert.deepEqual(entry.value,['new']);assert.equal(entry.pending,false)}
+});
+test('failed catalog reads keep stale data ineligible and do not invent a successful empty catalog',async()=>{
+ const cache=createDisplayCache(),opts={...options,freshMs:1,awaitRefresh:true};
+ await readDisplayEntry(cache,'catalog',async()=>['old'],opts);
+ await sleep(8);
+ const next=await readDisplayEntry(cache,'catalog',async()=>{throw Error('offline')},opts);
+ assert.equal(next.stale,true);assert.equal(next.pending,false);assert.equal(next.error,'offline');
+});

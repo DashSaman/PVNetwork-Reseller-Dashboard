@@ -517,7 +517,7 @@ export async function readClientCreation(auth: PanelAuth, inboundIds: number[], 
 
 /** Read-only confirmation of memberships on independently provisioned linked
  * nodes. A clean controller heartbeat alone does not prove client membership. */
-export async function areLinkedClientMembershipsSaved(auth: PanelAuth, email: string, subId: string, identity: string, ids: number[], signal?: AbortSignal): Promise<boolean> {
+export async function areLinkedClientMembershipsSaved(auth: PanelAuth, email: string, subId: string, identity: string, ids: number[], signal?: AbortSignal, reductionBytes?: number): Promise<boolean> {
   const peers = (auth.nodePeers || []).filter(peer => peer.nativeNodeId !== undefined);
   if (!peers.length || !ids.length) return true;
   const catalog = await getInboundOptions(auth, signal);
@@ -534,20 +534,24 @@ export async function areLinkedClientMembershipsSaved(auth: PanelAuth, email: st
     const client = profile.data?.client;
     if (!direct.ok || !direct.data || !profile.ok || client?.email !== email ||
         client.subId !== subId || (client.uuid || client.id) !== identity || !Array.isArray(profile.data?.inboundIds)) return false;
+    if (reductionBytes !== undefined && (client.totalGB !== reductionBytes ||
+        !Number.isSafeInteger(profile.data.usedTraffic) || profile.data.usedTraffic < 0 ||
+        profile.data.usedTraffic > reductionBytes)) return false;
     return targets.every(inbound => matchesLocalInbound(inbound, direct.data!) &&
       direct.data!.some(local => matchesLocalInbound(inbound, [local]) && profile.data!.inboundIds.includes(local.id)));
   }));
   return checks.every(Boolean);
 }
 
-export async function isQueuedClientSaved(auth: PanelAuth, email: string, quotaBytes: number, subId: string, inboundIds: number[], signal?: AbortSignal): Promise<boolean> {
+export async function isQueuedClientSaved(auth: PanelAuth, email: string, quotaBytes: number, subId: string, inboundIds: number[], signal?: AbortSignal, verifyReduction = false): Promise<boolean> {
   if (!subId || !inboundIds.length) return false;
-  const result = await panelRequest<{ client: { email?: string; uuid?: string; id?: string; subId?: string; totalGB?: number }; inboundIds?: number[] }>(auth, `/panel/api/clients/get/${encodeURIComponent(email)}`, { timeoutMs: 4000, signal });
+  const result = await panelRequest<{ client: { email?: string; uuid?: string; id?: string; subId?: string; totalGB?: number }; inboundIds?: number[]; usedTraffic: number }>(auth, `/panel/api/clients/get/${encodeURIComponent(email)}`, { timeoutMs: 4000, signal });
   const client = result.data?.client, ids = result.data?.inboundIds;
-  if (!result.ok || !client || client.email !== email || !(client.uuid || client.id) || client.subId !== subId || client.totalGB !== quotaBytes || !Array.isArray(ids) || !inboundIds.every(id => ids.includes(id))) return false;
-  if (!await areLinkedClientMembershipsSaved(auth, email, subId, (client.uuid || client.id)!, inboundIds, signal)) return false;
+  if (!result.ok || !result.data || !client || client.email !== email || !(client.uuid || client.id) || client.subId !== subId || client.totalGB !== quotaBytes || !Array.isArray(ids) || !inboundIds.every(id => ids.includes(id))) return false;
+  if (verifyReduction && (new Set(ids).size !== new Set(inboundIds).size || ids.length !== inboundIds.length || !Number.isSafeInteger(result.data.usedTraffic) || result.data.usedTraffic < 0 || result.data.usedTraffic > quotaBytes)) return false;
+  if (!await areLinkedClientMembershipsSaved(auth, email, subId, (client.uuid || client.id)!, inboundIds, signal, verifyReduction ? quotaBytes : undefined)) return false;
   const usage = await verifiedClientUsage(auth, email, (a, path, init) => panelRequest(a, path, { ...init, timeoutMs: 4000, signal }), quotaBytes);
-  return usage.ok && usage.data !== undefined;
+  return usage.ok && usage.data !== undefined && (!verifyReduction || Number.isSafeInteger(usage.data) && usage.data >= 0 && usage.data <= quotaBytes);
 }
 
 export async function deleteClient(auth: PanelAuth, email: string, progress?: NodeMutationProgress): Promise<PanelApiResult> {

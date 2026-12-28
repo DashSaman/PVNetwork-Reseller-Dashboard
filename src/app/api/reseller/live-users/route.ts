@@ -85,10 +85,15 @@ export async function GET() {
     };
   });
 
+  // Sum exact counters before display rounding. No stale or partial pool estimates.
+  const dataComplete = snapshot.ok && users.every(user => user.liveFresh && usage.has(user.email));
+  const currentUsageGB = dataComplete && !snapshot.pending && !snapshot.stale
+    ? tracked.reduce((sum, user) => sum + usage.get(user.email)!.usedBytes, 0) / GIB : null;
   const res = NextResponse.json({
     users,
+    currentUsageGB,
     panelConnected: snapshot.ok,
-    dataComplete: snapshot.ok && users.every(user => user.liveFresh),
+    dataComplete,
     panelErrors: snapshot.errors.length ? publicPanelErrors(snapshot.errors) : undefined,
     observedAt: snapshot.observedAt,
     pending: snapshot.pending || false,

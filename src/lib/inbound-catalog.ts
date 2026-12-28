@@ -5,7 +5,7 @@ import { inboundAvailable, inboundRuntimeAvailability, matchesLocalInbound, type
 import { createDisplayCache, readDisplayEntry } from './display-cache';
 import type { InboundRef } from './reseller-helpers';
 
-type Catalog = { panels: PanelBundle[]; available: Set<string>; syncing: Set<string>; failedPanelIds: string[]; observedAt: number };
+type Catalog = { panels: PanelBundle[]; available: Set<string>; syncing: Set<string>; verifying?: Set<string>; failedPanelIds: string[]; observedAt: number };
 const key = (panelId: string, id: number) => `${panelId}::${id}`;
 const UNAVAILABLE = 'بعضی لوکیشن‌های انتخابی حذف، غیرفعال یا از دسترس خارج شده‌اند؛ فهرست لوکیشن‌ها را بازخوانی و دوباره انتخاب کنید';
 
@@ -54,8 +54,7 @@ async function verifiedPeerInbounds(auth: PanelAuth, inbounds: PanelInbound[], h
     const targets = candidates.filter(inbound => inbound.nodeId === peer.nativeNodeId &&
       auth.nodePeers!.filter(candidate => candidate.nativeNodeId === peer.nativeNodeId).length === 1);
     if (!targets.length) return [];
-    const direct = await getInboundOptions(peer, signal);
-    const runtime = direct.ok ? await getInboundRuntimeHealth(peer, signal) : undefined;
+    const [direct, runtime] = await Promise.all([getInboundOptions(peer, signal), getInboundRuntimeHealth(peer, signal)]);
     if (!direct.ok || !direct.data || runtime?.localRunning !== true) return [];
     return targets.filter(inbound => inboundRuntimeAvailability(inbound, health) === readiness &&
       matchesLocalInbound(inbound, direct.data!)).map(inbound => inbound.id);
@@ -101,19 +100,26 @@ async function readCatalog(quarantine: SelectionQuarantine, lightweight = false,
       ? r.inbounds.map(inbound => ({ ...inbound, clients: [], clientStats: [], stream: null })) : r.inbounds });
     for (const inbound of r.inbounds) if (!nodeRestriction(r.panelId, inbound, quarantine) && inboundAvailable(inbound, r.health)) available.add(key(r.panelId, inbound.id));
   }
+  const verifying = new Set<string>();
   await Promise.all(observed.map(async r => {
     if (r.failed) return;
     const exceptions = r.inbounds.filter(i => nodeRestriction(r.panelId, i, quarantine)?.has(i.id));
-    const [readyIds, syncingIds] = await Promise.all([
+    const [readyIds, syncingIds, verifyingIds] = await Promise.all([
       verifiedPeerInbounds(r.auth, exceptions, r.health, 'ready', signal),
       includeSyncing
         ? verifiedPeerInbounds(r.auth, r.inbounds.filter(i => !nodeRestriction(r.panelId, i, quarantine)), r.health, 'syncing', signal)
         : Promise.resolve([]),
+      // A verified, online exception currently reconciling stays visible as
+      // disabled in the form only. Never expose it as ready to a write.
+      lightweight && includeSyncing
+        ? verifiedPeerInbounds(r.auth, exceptions, r.health, 'syncing', signal)
+        : Promise.resolve([]),
     ]);
     for (const id of readyIds) available.add(key(r.panelId, id));
     for (const id of syncingIds) syncing.add(key(r.panelId, id));
+    for (const id of verifyingIds) verifying.add(key(r.panelId, id));
   }));
-  return { panels, available, syncing, failedPanelIds, observedAt: Date.now() };
+  return { panels, available, syncing, verifying, failedPanelIds, observedAt: Date.now() };
 }
 
 const flights: Map<string, Promise<Catalog>> = ((globalThis as { __pvnetInboundCatalogFlights?: Map<string, Promise<Catalog>> }).__pvnetInboundCatalogFlights ??= new Map());
@@ -142,7 +148,7 @@ export async function getSelectableInboundCatalogForUi(): Promise<Catalog & { pe
     const catalog = await readCatalog(quarantine, true, signal, true);
     if (!catalog.panels.length && configs.length) throw Error(UNAVAILABLE);
     return catalog;
-  }, { deadlineMs: 1000, freshMs: 8000, maxAgeMs: 10000, retryMs: 5000 });
+  }, { deadlineMs: 1500, freshMs: 5000, maxAgeMs: 10000, retryMs: 1800, awaitRefresh: true });
   if (result.value && !result.stale) return { ...result.value, pending: result.pending };
   return { panels: [], available: new Set(), syncing: new Set(), failedPanelIds: configs.map(p => p.id), observedAt: 0, pending: result.pending };
 }

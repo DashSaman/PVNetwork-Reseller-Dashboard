@@ -47,7 +47,8 @@ export async function GET(req: Request) {
     for (const bundle of panelResult.panels) {
       for (const i of bundle.inbounds) {
         const key = `${bundle.panelId}::${i.id}`;
-        if (!allowed.has(key) || !panelResult.available.has(key) && !panelResult.syncing.has(key)) continue;
+        const verifying = panelResult.verifying?.has(key) === true;
+        if (!allowed.has(key) || !panelResult.available.has(key) && !panelResult.syncing.has(key) && !verifying) continue;
         live.push({
           inboundId: i.id,
           panelId: bundle.panelId,
@@ -57,7 +58,8 @@ export async function GET(req: Request) {
           protocol: i.protocol,
           port: i.port,
           clientsCount: i.clients.length,
-          syncing: panelResult.syncing.has(key),
+          syncing: panelResult.syncing.has(key) || verifying,
+          unavailable: verifying,
         });
       }
     }
