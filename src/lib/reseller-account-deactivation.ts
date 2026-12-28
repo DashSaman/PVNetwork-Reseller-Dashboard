@@ -1,4 +1,4 @@
-import { billingKey, parseMeter } from './usage-billing';
+import { billingKey, parseMeter, meteredBalance } from './usage-billing';
 import { randomUUID } from 'node:crypto';
 import type { OperationJournal, ResellerUser } from '@prisma/client';
 import { getRequiredUserPanelIds } from './accounting-ops';
@@ -6,10 +6,10 @@ import { CUSTOMER_ACTIVE, parseSetting } from './customer-management';
 import { db } from './db';
 import { inboundAvailable } from './inbound-availability';
 import { logActivity } from './logger';
-import { disableNativeClients, getClientProfile, getInboundRuntimeHealth, getInbounds, type PanelAuth, type PanelClient } from './panel';
+import { updateClient, disableNativeClients, getClientProfile, getInboundRuntimeHealth, getInbounds, type PanelAuth, type PanelClient } from './panel';
 import { getPanelConnection } from './panel-manager';
-import { withResellerLock } from './reseller-helpers';
-import { manualUserStatusKey, saveManualUserStatus } from './renewal-status';
+import { withResellerLock, getResellerWithAccess, parseInboundRefs, validateInboundSelection } from './reseller-helpers';
+import { poolHoldPrefix, isRenewalPaused, manualUserStatusKey, saveManualUserStatus } from './renewal-status';
 
 type Subject = { key: string; email: string; subId: string; user?: ResellerUser; legacy?: OperationJournal };
 type Planned = Subject & { panelIds: string[]; previous?: OperationJournal };
@@ -17,7 +17,7 @@ type Profile = PanelClient & { uuid?: string };
 type Observation = { profile: Profile; usage?: number; linked: number[]; memberships: { id: number; on: boolean; nodeId?: number | null }[] };
 type Readback = Observation | 'absent' | 'unknown';
 type Result = { email: string; status: 'disabled' | 'pending' | 'absent'; reason?: string };
-type StatusMetadata = { kind?: string; enable?: boolean; identities?: Record<string, string>; subId?: string; uuid?: string };
+type StatusMetadata = { poolHold?: { subId: string; refs: string; credit: number }; kind?: string; enable?: boolean; identities?: Record<string, string>; subId?: string; uuid?: string };
 const limit = 8;
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 const identity = (client: Profile) => client.uuid || client.id;
@@ -69,14 +69,14 @@ function needsDisable(value: Readback | undefined) {
   return isObserved(value) && (value.profile.enable || value.memberships.some(m => m.on));
 }
 
-function verified(before: Readback | undefined, after: Readback | undefined, canonicalBefore: Observation, canonicalAfter: Observation) {
+function verified(before: Readback | undefined, after: Readback | undefined, canonicalBefore: Observation, canonicalAfter: Observation, enable = false) {
   if (before === 'absent') return after === 'absent';
   if (!isObserved(before) || !isObserved(after)) return false;
   const a = before.profile, b = after.profile;
   const usage = before.usage;
   const usagePreserved = usage === undefined || after.usage !== undefined && after.usage >= usage ||
     before !== canonicalBefore && (canonicalBefore.usage ?? -1) >= usage && (canonicalAfter.usage ?? -1) >= usage;
-  return b.enable === false && !after.memberships.some(m => m.on)
+  return b.enable === enable && after.memberships.every(m => m.on === enable)
     && identity(a) === identity(b) && a.subId === b.subId && a.totalGB === b.totalGB && a.expiryTime === b.expiryTime
     && a.limitIp === b.limitIp && a.flow === b.flow && a.password === b.password && a.tgId === b.tgId && a.reset === b.reset
     && before.linked.join(',') === after.linked.join(',')
@@ -90,7 +90,7 @@ async function observePanel(auth: PanelAuth, subjects: Planned[], signal: AbortS
 
 export async function deactivateResellerAccounts(resellerId: string, username: string, actor: string, after: string, stoppedPolicy?: string) {
   return withResellerLock(resellerId, async () => {
-    const reseller = await db.reseller.findUnique({ where: { id: resellerId }, select: { username: true } });
+    const reseller = await db.reseller.findUnique({ where: { id: resellerId }, select: { username: true, trafficPoolGB: true } });
     if (!reseller || reseller.username !== username) return null;
     if (stoppedPolicy !== undefined) {
       const { isAdminManagedReseller } = await import('./reseller-ownership');
@@ -175,11 +175,18 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
         if (!u.user) continue;
         const related = panels.filter(p => u.panelIds.includes(p.id));
         if (!u.previous && !related.some(p => p.before.some(target => needsDisable(target.get(u.key))))) continue;
+        const interrupted = stoppedPolicy && !u.previous && !await isRenewalPaused(u.user) &&
+          related.every(p => p.before.every((map, index) => {
+            const before = map.get(u.key);
+            return index > 0 && before === 'absent' || isObserved(before) && before.profile.enable === true &&
+              before.memberships.every(m => m.on) && before.linked.length > 0 && withinPlan(before);
+          }));
         const identities = Object.fromEntries(related.map(p => [p.id, identity((p.before[0].get(u.key) as Observation).profile)]));
         const journal = u.previous || await tx.operationJournal.create({ data: {
           resellerId, userId: u.user.id, email: u.email, type: 'UPDATE', status: 'PARTIAL',
           idempotencyKey: 'admin-disable:' + requestId + ':' + u.user.id, targetPanels: JSON.stringify(u.panelIds),
-          metadata: JSON.stringify({ kind: 'CUSTOMER_STATUS', enable: false, identities, requestId }),
+          metadata: JSON.stringify({ kind: 'CUSTOMER_STATUS', enable: false, identities, requestId,
+            ...(interrupted ? { poolHold: { subId: u.subId, refs: u.user.inboundIds, credit: reseller.trafficPoolGB } } : {}) }),
         } });
         byKey.set(u.key, journal);
       }
@@ -218,7 +225,13 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
         if (allConfirmed) {
           if (u.user) {
             const status = await tx.setting.findUnique({ where: { key: manualUserStatusKey(u.user.id) } });
-            if (status?.value !== 'disabled') await saveManualUserStatus(tx, u.user.id, false);
+            const hold = parseSetting<StatusMetadata | null>(journal?.metadata, null)?.poolHold;
+            if (stoppedPolicy && journal && hold && status?.value !== 'disabled') {
+              const key = manualUserStatusKey(u.user.id), value = poolHoldPrefix(resellerId) + journal.id;
+              await tx.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+            } else if (!stoppedPolicy || !status?.value.startsWith(poolHoldPrefix(resellerId))) {
+              if (status?.value !== 'disabled') await saveManualUserStatus(tx, u.user.id, false);
+            }
           }
           results.set(u.key, { email: u.email, status: 'disabled' });
         }
@@ -228,4 +241,103 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
     if (disabled && !stoppedPolicy) await logActivity({ actorType: 'ADMIN', actorName: actor, resellerId, action: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', detail: 'حساب تأییدشده: ' + disabled });
     return { results: [...results.values()], next };
   });
+}
+
+
+function withinPlan(record: Observation) {
+  const { totalGB, expiryTime } = record.profile;
+  return Number.isSafeInteger(expiryTime) && (expiryTime <= 0 || expiryTime > Date.now()) &&
+    Number.isSafeInteger(totalGB) && totalGB >= 0 && Number.isSafeInteger(record.usage) &&
+    (totalGB === 0 || record.usage! < totalGB);
+}
+
+/** Restore only a hold that is still the latest explicit status. Each status
+ * mutation rechecks the owner, current credit, native identity and plan. */
+export async function resumeFundedAccounts(resellerId: string, username: string, policy: string) {
+  const prefix = poolHoldPrefix(resellerId);
+  const holds = await db.setting.findMany({ where: {
+    key: { startsWith: manualUserStatusKey('') }, value: { startsWith: prefix },
+  }, select: { key: true, value: true } });
+  let resumed = 0;
+  for (const hold of holds) {
+    await withResellerLock(resellerId, async () => {
+      const meter = parseMeter(policy);
+      const owner = await getResellerWithAccess(resellerId);
+      if (!owner || owner.username !== username || !owner.active || !meter?.restoring || !owner.trafficPoolGB) return;
+      const stillFunded = async () => {
+        const current = await db.setting.findUnique({ where: { key: billingKey(resellerId) } });
+        const status = await db.setting.findUnique({ where: { key: hold.key } });
+        return current?.value === policy && status?.value === hold.value &&
+          !meteredBalance(owner.trafficPoolGB, owner.consumedGB, meter).blocked;
+      };
+      if (!await stillFunded()) return;
+      const journal = await db.operationJournal.findUnique({ where: { id: hold.value.slice(prefix.length) } });
+      const meta = parseSetting<StatusMetadata | null>(journal?.metadata, null);
+      const proof = meta?.poolHold;
+      const user = await db.resellerUser.findUnique({ where: { id: hold.key.slice(manualUserStatusKey('').length) } });
+      const finish = async (enable: boolean) => db.setting.updateMany({
+        where: { key: hold.key, value: hold.value }, data: { value: enable ? 'enabled' : 'disabled' },
+      });
+      if (!user || user.resellerId !== resellerId || !user.subId || !proof || !journal ||
+          journal.resellerId !== resellerId || journal.userId !== user.id || journal.email !== user.email ||
+          journal.status !== 'SUCCESS' || journal.type !== 'UPDATE' || meta?.kind !== 'CUSTOMER_STATUS' ||
+          meta.enable !== false || !meta.identities || proof.subId !== user.subId || proof.refs !== user.inboundIds ||
+          !Number.isSafeInteger(proof.credit) || owner.trafficPoolGB <= proof.credit) {
+        await finish(false);
+        return;
+      }
+      const conflict = await db.operationJournal.count({ where: { resellerId, email: user.email, status: { in: CUSTOMER_ACTIVE } } });
+      if (conflict || await db.resellerUser.count({ where: { id: { not: user.id }, OR: [
+        { email: { equals: user.email } }, { subId: user.subId },
+      ] } })) return;
+      const required = await getRequiredUserPanelIds(user);
+      if (!required.ok || JSON.stringify([...required.panelIds].sort()) !== journal.targetPanels) return;
+      const refs = parseInboundRefs(user.inboundIds, user.panelId);
+      if (!(await validateInboundSelection(owner, refs)).ok) return;
+      const subject: Planned = { user, key: 'u-' + user.id, email: user.email, subId: user.subId, panelIds: required.panelIds };
+      const signal = AbortSignal.timeout(20000);
+      const targets: { auth: PanelAuth; before: Readback[]; master: Observation }[] = [];
+      let used = 0;
+      for (const id of required.panelIds) {
+        const connection = await getPanelConnection(id);
+        if (!connection.ok) return;
+        const before = (await observePanel(connection.conn, [subject], signal)).map(m => m.get(subject.key) ?? 'unknown');
+        const master = before[0];
+        const ids = refs.filter(ref => ref.panelId === id).map(ref => ref.inboundId).sort((a,b) => a-b);
+        if (!isObserved(master) || !ids.length || master.linked.join(',') !== ids.join(',') ||
+            identity(master.profile) !== meta.identities[id] || before.some(r => r === 'unknown' ||
+              isObserved(r) && (identity(r.profile) !== identity(master.profile) || r.usage === undefined))) return;
+        const records = before.filter(isObserved);
+        if (!records.every(withinPlan)) { await finish(false); return; }
+        used += Math.max(...records.map(r => r.usage!));
+        targets.push({ auth: connection.conn, before, master });
+      }
+      if (!Number.isSafeInteger(used) || user.trafficGB <= 0 || used >= user.trafficGB * 1073741824) {
+        await finish(false);
+        return;
+      }
+      for (const { auth, master, before } of targets) {
+        const endpoints = [auth, ...(auth.nodePeers || [])];
+        for (const [index, endpoint] of endpoints.entries()) {
+          const record = before[index];
+          if (!isObserved(record) || record.profile.enable && record.memberships.every(m => m.on)) continue;
+          if (signal.aborted || !withinPlan(record) || !await stillFunded()) return;
+          const result = await updateClient({ ...endpoint, nodePeers: [] }, user.email, '', { id: identity(record.profile), enable: true });
+          if (!result.ok) return;
+        }
+        const after = await observePanel(auth, [subject], signal);
+        const canonical = after[0].get(subject.key);
+        if (!isObserved(canonical) || !after.every((map, i) =>
+          verified(before[i], map.get(subject.key), master, canonical, true))) return;
+      }
+      if ((await finish(true)).count) resumed++;
+    });
+  }
+  if (resumed) await logActivity({ actorType: 'ADMIN', actorName: 'usage-monitor', resellerId,
+    action: 'فعال‌سازی پس از شارژ اعتبار مصرفی', detail: 'تعداد تأییدشده: ' + resumed });
+  if (!await db.setting.count({ where: { key: { startsWith: manualUserStatusKey('') }, value: { startsWith: prefix } } })) {
+    const meter = parseMeter(policy);
+    if (meter?.restoring) await db.setting.updateMany({ where: { key: billingKey(resellerId), value: policy },
+      data: { value: JSON.stringify({ ...meter, restoring: false }) } });
+  }
 }

@@ -23,7 +23,7 @@ try{
   else if(url.startsWith('/panel/api/clients/traffic/')){if(c)obj={up:c.used,down:0,total:c.totalGB};else{success=false;msg='Obtain (record not found)'}}
   else if(url.endsWith('/detach')){const target=clients.get(prefix+decodeURIComponent(url.split('/').at(-2)));if(mode.failDetach){success=false;msg='fixture node unavailable'}else if(target){body.inboundIds.forEach(id=>target.ids.delete(id));if(mode.lostDetach){mode.lostDetach=false;success=false;msg='lost acknowledgement'}}else{success=false;msg='Obtain (record not found)'}}
   else if(url.endsWith('/attach')){const target=clients.get(prefix+decodeURIComponent(url.split('/').at(-2)));if(target)body.inboundIds.forEach(id=>target.ids.add(id));else{success=false;msg='Obtain (record not found)'}}
-  else if(url.startsWith('/panel/api/clients/update/')){if(c)Object.assign(c,body);else{success=false;msg='Obtain (record not found)'}}
+  else if(url.startsWith('/panel/api/clients/update/')){if(c){if(!(mode.holdEnable&&c.email==='sibling'&&body.enable===true))Object.assign(c,body);}else{success=false;msg='Obtain (record not found)'}}
   else if(url.startsWith('/panel/api/clients/del/')){if(second&&mode.failDeleteB){success=false;msg='fixture delete unavailable'}else clients.delete(prefix+email);}
   else if(url==='/panel/api/clients/onlines')obj=[];
   else if(url==='/panel/api/clients/bulkDisable'){assert.deepEqual(Object.keys(body),['emails']);if(!(second&&mode.failSecondary))for(const e of body.emails)if(!mode.holdSibling||e!=='sibling')clients.get(prefix+e).enable=false;obj={};}
@@ -86,6 +86,10 @@ try{
  assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,997);
  console.log('PASS 1500 GiB sold with 1000 GiB credit, only 3 GiB consumed');
  assert.equal((await api(owner,'/api/reseller/users/sibling','PUT',{trafficGB:1000})).status,200);
+ const manual=await seed(owner,'manual',[1],0),expired=await seed(owner,'expired',[1],0);
+ const spent=await seed(owner,'spent',[1],0),optout=await seed(owner,'optout',[1],0);
+ assert.equal((await api(owner,'/api/reseller/users/manual','PUT',{enable:false})).status,200);
+ assert.equal(manual.enable,false);
  customer.used=750*GB;sibling.used=250*GB-1;
  await until(async()=> (await readMeter()).bytes===1000*GB-1);
  assert.equal(customer.enable,true);assert.equal(sibling.enable,true);
@@ -112,14 +116,27 @@ try{
  assert.ok(denied.status>=400);assert.equal(customer.enable,false);
  assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,0);
  console.log('PASS cutoff at 1000, no manual bypass, other tenant untouched');
- assert.equal((await setMode({trafficPoolGB:1100})).status,200);
- await until(async()=>!(await readMeter()).stopped);
- assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,100);
+ assert.equal((await api(owner,'/api/reseller/users/optout','PUT',{enable:false})).status,200);
+ expired.expiryTime=Date.now()-1;
+ spent.used=10*GB;
+ assert.equal((await setMode({trafficPoolGB:1005})).status,200);
+ await until(async()=> (await readMeter()).bytes===1010*GB);
+ assert.equal((await readMeter()).stopped,true);
  assert.equal(customer.enable,false);assert.equal(sibling.enable,false);
- console.log('PASS top-up preserves history and manual statuses');
- assert.equal((await api(owner,'/api/reseller/users/sibling','PUT',{enable:true})).status,200);
- assert.equal(sibling.enable,true);assert.equal(customer.enable,false);
- assert.equal(other.enable,true);
- console.log('PASS targeted reactivation after top-up');
+ console.log('PASS insufficient top-up does not reopen service');
+ mode.holdEnable=true;
+ assert.equal((await setMode({trafficPoolGB:1100})).status,200);
+ await until(async()=>customer.enable && (await readMeter()).restoring);
+ assert.equal(sibling.enable,false);
+ mode.holdEnable=false;
+ await until(async()=>sibling.enable && !(await readMeter()).restoring);
+ assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,90);
+ assert.equal(customer.id,originalId);assert.equal(customer.expiryTime,originalExpiry);
+ assert.equal(customer.used,750*GB);assert.equal(sibling.used,250*GB);
+ assert.equal(customer.totalGB,1500*GB);assert.equal(sibling.totalGB,1000*GB);
+ assert.equal(customer.enable,true);assert.equal(other.enable,true);
+ for(const c of [manual,optout,expired,spent])assert.equal(c.enable,false,c.email);
+ console.log('PASS only credit holds resume after verified retry, with quota, expiry, usage and other owner preserved');
+ console.log('PASS manual pauses before and during suspension, expired and depleted accounts stay off');
 } catch(e){console.error(e);process.exitCode=1;}
 finally { await stopApp(); if(server){server.closeAllConnections();server.close()} if(db)await db.$disconnect();}

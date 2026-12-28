@@ -4,14 +4,14 @@ export const USAGE_BLOCK = 'اعتبار مصرفی نماینده تمام شد
 export const billingPrefix = 'usageBilling:';
 export const billingKey = (id: string) => billingPrefix + id;
 export const meterLifetimeMs = 45_000;
-export type Meter = { bytes: number | null; sampledAt: number; stopped: boolean; confirmed?: boolean };
+export type Meter = { bytes: number | null; sampledAt: number; stopped: boolean; confirmed?: boolean; restoring?: boolean };
 
 export function parseMeter(value: string | null | undefined): Meter | undefined {
   if (value == null) return;
   try {
     const m = JSON.parse(value);
     if (Number.isSafeInteger(m.bytes) && m.bytes >= 0 && Number.isSafeInteger(m.sampledAt) && m.sampledAt >= 0 &&
-        typeof m.stopped === 'boolean') return { bytes: m.bytes, sampledAt: m.sampledAt, stopped: m.stopped, confirmed: m.confirmed === true };
+        typeof m.stopped === 'boolean') return { bytes: m.bytes, sampledAt: m.sampledAt, stopped: m.stopped, confirmed: m.confirmed === true, restoring: m.restoring === true };
   } catch { /* Treat corrupt meter data as unverified. */ }
   return { bytes: null, sampledAt: 0, stopped: false };
 }

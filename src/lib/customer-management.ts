@@ -94,6 +94,8 @@ export async function setCustomerStatus(resellerId: string, userId: string, emai
     const required = await getRequiredUserPanelIds(user);
     if (!required.ok) return fail(required.msg);
     if (enable) {
+      const { getQuotaState } = await import('./accounting-ops');
+      if ((await getQuotaState(resellerId)).usageBlocked) return fail('اعتبار مصرفی نماینده یا آمار معتبر در دسترس نیست');
       const primary = (await getPrimaryPanel())?.id || '';
       const refs = parseInboundRefs(user.inboundIds, user.panelId || primary).map(r => ({ ...r, panelId: r.panelId || primary }));
       const permitted = await validateInboundSelection(reseller, refs);

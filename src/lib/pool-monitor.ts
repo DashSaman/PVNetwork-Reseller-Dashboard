@@ -5,7 +5,7 @@ import { retainDetachedAccounting } from './retained-accounting';
 import { scopeBridgeBundles } from './bridge-snapshot';
 import { canonicalUserUsage, withResellerLock } from './reseller-helpers';
 import { isAdminManagedReseller } from './reseller-ownership';
-import { deactivateResellerAccounts } from './reseller-account-deactivation';
+import { deactivateResellerAccounts, resumeFundedAccounts } from './reseller-account-deactivation';
 import { billingPrefix, billingKey, parseMeter, observeMeter } from './usage-billing';
 
 async function measure(id: string, snapshot: AllPanelsResult, started: number) {
@@ -56,8 +56,10 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
       meter.sampledAt = previous.sampledAt;
     }
     if (previous.stopped && meter.stopped && previous.confirmed && complete && !enabled && previous.bytes === meter.bytes) return;
+    if (!meter.stopped && complete && (previous.stopped || previous.restoring)) meter.restoring = true;
     const value = JSON.stringify(meter);
     const saved = await db.setting.updateMany({ where: { key, value: setting.value }, data: { value } });
+    if (saved.count && meter.restoring) return { username: owner.username, policy: value, restore: true };
     if (saved.count && meter.stopped) return { username: owner.username, policy: value };
   });
 }
@@ -73,6 +75,10 @@ export async function inspectUsagePools() {
     const id = key.slice(billingPrefix.length);
     const stop = await measure(id, snapshot, started);
     if (!stop) return;
+    if ('restore' in stop) {
+      await resumeFundedAccounts(id, stop.username, stop.policy);
+      return;
+    }
     let confirmed = true;
     let after: string | null = '';
     do {

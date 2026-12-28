@@ -467,7 +467,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <Switch id="usage-pool" checked={form.usageBilling} onCheckedChange={v => setForm({ ...form, usageBilling: v })} />
               </div>
               {form.usageBilling && parseNumberInput(form.trafficPoolGB) > 0 && <p className="text-xs leading-6 text-muted-foreground">
-                حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، اشتراک‌های قطع‌شده را دستی فعال کنید.
+                حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، فقط اشتراک‌هایی که به دلیل اتمام اعتبار قطع شده‌اند و زمان و حجم دارند، خودکار وصل می‌شوند.
               </p>}
               {editing?.usageBilling && <p className="text-xs">مصرف ثبت‌شده: {faNum(editing.meteredGB || 0)} گیگ {editing.usageStopped && ' · اعتبار تمام شده'}</p>}
               {parseNumberInput(form.trafficPoolGB) === 0 && <p className="text-xs">اعتبار صفر یعنی نامحدود و بدون قطع بر اساس مصرف.</p>}
