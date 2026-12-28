@@ -1,5 +1,6 @@
 "use client";
 
+import { CreditAlerts } from "./credit-alerts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -231,6 +232,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
       </nav>
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-6">
+        <CreditAlerts />
         {tab === "overview" && <OverviewTab inbounds={inbounds} panelConnected={panelConnected} reloadInbounds={loadInbounds} />}
         {tab === "resellers" && <ResellersTab inbounds={inbounds} panelConnected={panelConnected} />}
         {tab === "users" && <AdminUsersTab />}

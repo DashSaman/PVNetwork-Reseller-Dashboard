@@ -69,7 +69,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     if (await isAdminManagedReseller(id)) return NextResponse.json({ error: "این نماینده به مدیریت ادمین منتقل شده و قابل فعال‌سازی نیست" }, { status: 409 });
 
     // اگر پول کوچک‌تر از تعهدات قطعی (تخصیص + رزروهای فعال + مصرف) شود، اجازه داده نمی‌شود
-    const { billingKey, parseMeter } = await import('@/lib/usage-billing');
+    const { billingKey, parseMeter, meteredBalance } = await import('@/lib/usage-billing');
     const key = billingKey(id);
     const previous = parseMeter((await db.setting.findUnique({ where: { key } }))?.value);
     if (body.usageBilling !== undefined && typeof body.usageBilling !== 'boolean') {
@@ -87,8 +87,15 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       if (metered && !previous) {
         const value = JSON.stringify({ bytes: Math.round(current.consumedGB * 1073741824), sampledAt: 0, stopped: false });
         await tx.setting.create({ data: { key, value } });
+      } else if (metered && previous && pool > current.trafficPoolGB) {
+        const balance = meteredBalance(pool, current.consumedGB, previous);
+        // A second edit may happen before the next controller snapshot.
+        if (balance.known && balance.remaining > pool / 10) {
+          await tx.setting.deleteMany({ where: { key: 'creditDelivery:' + id } });
+        }
       } else if (!metered && previous) {
         await tx.setting.delete({ where: { key } });
+        await tx.setting.deleteMany({ where: { key: 'creditDelivery:' + id } });
       }
     };
     if (!metered && (body.trafficPoolGB !== undefined || previous)) {
@@ -219,7 +226,7 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
 
   const { billingKey } = await import('@/lib/usage-billing');
   await db.$transaction([
-    db.setting.deleteMany({ where: { key: billingKey(id) } }),
+    db.setting.deleteMany({ where: { key: { in: [billingKey(id), 'creditDelivery:' + id] } } }),
     db.reseller.delete({ where: { id } }),
   ]);
   await logActivity({

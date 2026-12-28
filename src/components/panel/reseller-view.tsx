@@ -1,5 +1,6 @@
 "use client";
 
+import { CreditAlerts } from "./credit-alerts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -413,6 +414,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       </nav>
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
+        <CreditAlerts />
         {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} currentUsageGB={currentUsageGB} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
         {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}>تلاش مجدد</Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
@@ -2675,7 +2677,7 @@ function AccountSettingsTab({ username }: { username: string }) {
             <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{bridgeKeyAction === 'rotate' ? 'تعویض توکن اتصال فروش' : 'لغو توکن اتصال فروش'}</DialogTitle><DialogDescription>توکن فعلی بلافاصله از کار می‌افتد. برای ادامهٔ فروش، توکن جدید را در اتصال میرزا جایگزین کنید.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setBridgeKeyAction(null)}>انصراف</Button><Button disabled={bridgeKeyBusy} onClick={() => bridgeKeyAction && void changeBridgeKey(bridgeKeyAction)}>تأیید {bridgeKeyAction === 'rotate' ? 'تعویض' : 'لغو'}</Button></DialogFooter></DialogContent>
           </Dialog>
           <div className="text-xs font-bold">اعلان‌های تلگرام (اختیاری)</div>
-          <p className="text-[11px] text-muted-foreground leading-5">برای دریافت اعلان در تلگرام، توکن بات خودتان و شناسهٔ چت را اینجا وارد کنید. اتصال فروش با توکن API بخش بالا کار می‌کند.</p>
+          <p className="text-[11px] text-muted-foreground leading-5">برای دریافت هشدار ماندهٔ ۱۰٪ و ۵٪ اعتبار در تلگرام، توکن بات خودتان و شناسهٔ چت را اینجا وارد کنید. اتصال فروش با توکن API بخش بالا کار می‌کند.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="mirza-notification-token">توکن تلگرام اعلان‌ها (اختیاری) {mirzaHasToken && <span className="text-[10px] tone-ok">(ذخیره شده — برای تغییر پر کنید)</span>}</Label>

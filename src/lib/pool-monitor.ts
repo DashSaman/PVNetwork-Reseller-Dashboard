@@ -1,3 +1,4 @@
+import { deliverCreditAlerts } from './credit-alerts';
 import { db } from './db';
 import { getAllPanelInboundsFresh, type AllPanelsResult } from './panel-manager';
 import { getRequiredUserPanelIds } from './accounting-ops';
@@ -59,6 +60,10 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
     if (!meter.stopped && complete && (previous.stopped || previous.restoring)) meter.restoring = true;
     const value = JSON.stringify(meter);
     const saved = await db.setting.updateMany({ where: { key, value: setting.value }, data: { value } });
+    if (saved.count && complete && owner.active) {
+      // Telegram latency must never postpone a cutoff or a funded restore.
+      void deliverCreditAlerts(owner, meter).catch(() => console.warn('[usage-pool] credit alert retry scheduled'));
+    }
     if (saved.count && meter.restoring) return { username: owner.username, policy: value, restore: true };
     if (saved.count && meter.stopped) return { username: owner.username, policy: value };
   });

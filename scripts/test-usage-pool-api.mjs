@@ -3,9 +3,22 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
-import {mkdirSync,writeFileSync,createWriteStream} from 'node:fs';
+import {mkdirSync,writeFileSync,readFileSync,createWriteStream} from 'node:fs';
 import path from 'node:path';
 const root=process.cwd(),dir=path.join(root,'.local-dev','usage-pool-'+Date.now());mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,'test.db'),'');
+// Intercept Telegram before Next wraps fetch. No message can reach a real bot.
+const deliveryFile=path.join(dir,'deliveries.jsonl');
+writeFileSync(deliveryFile,'');
+writeFileSync(path.join(dir,'telegram.cjs'),`
+const original=global.fetch;
+global.fetch=async (input,init)=>{
+ const url=new URL(typeof input==='string'?input:input.url||input.href);
+ if(url.hostname!=='api.telegram.org')return original(input,init);
+ const body=JSON.parse(init?.body||await input.text());
+ require('node:fs').appendFileSync(process.env.TEST_DELIVERY_FILE,JSON.stringify({chat:body.chat_id,text:body.text})+'\\n');
+ return Response.json({ok:true});
+};`);
+const deliveries=()=>readFileSync(deliveryFile,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
 process.env.DATABASE_URL='file:../.local-dev/'+path.basename(dir)+'/test.db';process.env.APP_SECRET='isolated-usage-pool-secret';process.env.CI='1';process.env.__NEXT_AGENT_UPGRADE='security';
 const {PrismaClient}=await import('@prisma/client');const {encryptSecret,hashPassword,signAccountSession}=await import('../src/lib/crypto.ts');
 const GB=1024**3,clients=new Map(),writes=[],mode={};let db,server,app;
@@ -37,7 +50,7 @@ try{
  const sibling=await seed(owner,'sibling',[1],0);
  const customer=await seed(owner,'original',[1,2]),other=await seed(foreign,'other',[1]),originalId=customer.id,originalExpiry=customer.expiryTime,originalForeign=JSON.stringify({...other,ids:[...other.ids]});
  const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));const base='http://127.0.0.1:'+port;
- async function startApp(){const log=createWriteStream(path.join(dir,'next.log'),{flags:'a'});app=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--webpack','--hostname','127.0.0.1','--port',String(port)],{cwd:root,env:{...process.env,NEXT_TELEMETRY_DISABLED:'1',PORT:String(port),HOSTNAME:'127.0.0.1'},windowsHide:true});app.stdout.pipe(log);app.stderr.pipe(log);
+ async function startApp(){const log=createWriteStream(path.join(dir,'next.log'),{flags:'a'});app=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--webpack','--hostname','127.0.0.1','--port',String(port)],{cwd:root,env:{...process.env,NODE_OPTIONS:'--require='+JSON.stringify(path.join(dir,'telegram.cjs')),TEST_DELIVERY_FILE:deliveryFile,NEXT_TELEMETRY_DISABLED:'1',PORT:String(port),HOSTNAME:'127.0.0.1'},windowsHide:true});app.stdout.pipe(log);app.stderr.pipe(log);
  for(let i=0;i<150;i++){if(app.exitCode!==null)throw Error('Next exited; inspect '+dir);try{if((await fetch(base,{signal:AbortSignal.timeout(3000)})).ok)break}catch{}await new Promise(r=>setTimeout(r,500));if(i===149)throw Error('startup timeout')}}await startApp();
  async function api(who,route,method='GET',body){const cookie='rp_session='+signAccountSession(who===admin?'ADMIN':'RESELLER',who,'dashboard',Date.now()+3600000);const r=await fetch(base+route,{method,headers:{Cookie:cookie,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return{status:r.status,data:await r.json().catch(()=>({}))}}
  const grants=ids=>({inbounds:ids.map(inboundId=>({panelId:panel.id,inboundId}))}),pathOwner='/api/admin/resellers/'+owner.id;
@@ -90,6 +103,29 @@ try{
  const spent=await seed(owner,'spent',[1],0),optout=await seed(owner,'optout',[1],0);
  assert.equal((await api(owner,'/api/reseller/users/manual','PUT',{enable:false})).status,200);
  assert.equal(manual.enable,false);
+ const route='/api/admin/credit-telegram',warnings='/api/credit-alerts';
+ const token='123456:'+'x'.repeat(35);
+ assert.equal((await api(owner,route,'PUT',{enabled:true,token,chatId:'11001'})).status,401);
+ assert.equal((await api(owner,route)).status,401);
+ assert.equal((await api(admin,route,'PUT',{enabled:true,token,chatId:'11001'})).status,200);
+ assert.equal(JSON.stringify((await api(admin,route)).data).includes(token),false);
+ assert.equal((await api(owner,'/api/reseller/telegram','PUT',{enabled:true,botToken:token,chatId:'22002'})).status,200);
+ assert.equal((await api(owner,warnings)).data.warnings.length,0);
+ const recipients=()=>deliveries().filter(x=>x.text.includes('شارژ')).map(x=>x.chat).sort();
+ customer.used=650*GB+1;sibling.used=250*GB-1;
+ await until(async()=>recipients().length===2);
+ assert.deepEqual(recipients(),['11001','22002']);
+ for(const who of [admin,owner])assert.deepEqual((await api(who,warnings)).data.warnings.map(x=>x.level),[10]);
+ assert.deepEqual((await api(foreign,warnings)).data.warnings,[]);
+ const sampled=(await readMeter()).sampledAt;
+ await until(async()=> (await readMeter()).sampledAt>sampled);
+ assert.equal(recipients().length,2);
+ customer.used=700*GB+1;
+ await until(async()=>recipients().length===4);
+ assert.deepEqual(recipients(),['11001','11001','22002','22002']);
+ for(const who of [admin,owner])assert.deepEqual((await api(who,warnings)).data.warnings.map(x=>x.level),[5]);
+ assert.deepEqual((await api(foreign,warnings)).data.warnings,[]);
+ console.log('PASS 10% and 5% scoped dashboard warnings, isolated Telegram recipients, no duplicate round or token disclosure');
  customer.used=750*GB;sibling.used=250*GB-1;
  await until(async()=> (await readMeter()).bytes===1000*GB-1);
  assert.equal(customer.enable,true);assert.equal(sibling.enable,true);
@@ -131,6 +167,15 @@ try{
  mode.holdEnable=false;
  await until(async()=>sibling.enable && !(await readMeter()).restoring);
  assert.equal((await api(owner,'/api/reseller/bootstrap')).data.permissions.remainingGB,90);
+ await until(async()=>recipients().length===6);
+ assert.deepEqual((await api(admin,warnings)).data.warnings.map(x=>x.level),[10]);
+ assert.equal((await setMode({trafficPoolGB:1500})).status,200);
+ assert.deepEqual((await api(owner,warnings)).data.warnings,[]);
+ assert.equal(await db.setting.count({where:{key:'creditDelivery:'+owner.id}}),0);
+ assert.equal((await setMode({trafficPoolGB:1100})).status,200);
+ await until(async()=>recipients().length===8);
+ assert.deepEqual(recipients(),['11001','11001','11001','11001','22002','22002','22002','22002']);
+ console.log('PASS sufficient recharge clears the alert and rearms a new threshold crossing');
  assert.equal(customer.id,originalId);assert.equal(customer.expiryTime,originalExpiry);
  assert.equal(customer.used,750*GB);assert.equal(sibling.used,250*GB);
  assert.equal(customer.totalGB,1500*GB);assert.equal(sibling.totalGB,1000*GB);

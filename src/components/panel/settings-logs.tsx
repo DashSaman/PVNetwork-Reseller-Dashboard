@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
 import { api, Spinner, faDate, faNum, PasswordInput, PvLogo } from "./shared";
+import { CreditTelegramSettings } from "./credit-alerts";
 import { SupportContactSettings } from "./support-contact-settings";
 import type { ActivityLogRow, PanelInfo } from "./types";
 import {
@@ -255,6 +256,7 @@ export function PanelSettingsTab() {
       </Card>
 
       <SupportContactSettings />
+      <CreditTelegramSettings />
 
       {/* پنل‌های متصل */}
       <Card className="bg-card card-soft">
