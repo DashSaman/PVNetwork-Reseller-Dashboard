@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,7 @@ import {
   Clock,
   Wifi,
   WifiOff,
+  RefreshCw,
   Download,
   Apple,
   AppWindow,
@@ -43,6 +45,23 @@ export function PortalClient({ data }: { data: PortalData }) {
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
   const [device, setDevice] = useState<keyof typeof guides>("android");
+
+  const router = useRouter();
+  const [refreshing, startTransition] = useTransition();
+  const lastRead = useRef(Date.now());
+  useEffect(() => {
+    function onReturn() {
+      if (document.visibilityState !== 'visible' || refreshing || Date.now() - lastRead.current < 5000) return;
+      lastRead.current = Date.now();
+      startTransition(() => router.refresh());
+    }
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('pageshow', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+    };
+  }, [router, refreshing]);
 
   if (!data.found) {
     return (
@@ -94,10 +113,17 @@ export function PortalClient({ data }: { data: PortalData }) {
                 <div className="text-xs text-muted-foreground">کاربر</div>
                 <div className="font-extrabold text-lg" dir="ltr">{data.email}</div>
               </div>
-              <Badge variant="outline" className={data.enable ? "tone-ok" : "tone-danger"}>
-                {data.enable ? <Wifi className="h-3.5 w-3.5 me-1" /> : <WifiOff className="h-3.5 w-3.5 me-1" />}
-                {data.enable ? "فعال" : "غیرفعال"}
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={refreshing} aria-busy={refreshing}
+                  onClick={() => { lastRead.current = Date.now(); startTransition(() => router.refresh()); }}>
+                  <RefreshCw className={refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+                  به‌روزرسانی اشتراک
+                </Button>
+                <Badge variant="outline" className={data.enable ? "tone-ok" : "tone-danger"}>
+                  {data.enable ? <Wifi className="h-3.5 w-3.5 me-1" /> : <WifiOff className="h-3.5 w-3.5 me-1" />}
+                  {data.enable ? "فعال" : "غیرفعال"}
+                </Badge>
+              </div>
             </div>
 
             {/* مصرف */}

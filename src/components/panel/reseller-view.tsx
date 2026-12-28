@@ -142,7 +142,8 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   const [liveLoaded, setLiveLoaded] = useState(false);
   const [livePending, setLivePending] = useState(true);
   const [lastLiveAt, setLastLiveAt] = useState(0);
-  const liveInFlight = useRef(false);
+  const liveInFlight = useRef<number | null>(null);
+  const bootstrapVersion = useRef(0);
   const statusVersion = useRef(0);
   const LIVE_STALE_MS = 20000; // داده زنده آیکار می‌کند
   const [panelError, setPanelError] = useState("");
@@ -178,7 +179,12 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   // اولین صفحه فقط بوت‌استرپ (یک snapshot پنل‌ها) — آمار/نمودارِ تب دیگر on-demand بار می‌شود
   const load = useCallback(async () => {
     setCurrentUsageGB(null);
-    setLiveLoaded(false); // اجازه live refresh
+    // A write can finish while an earlier poll or bootstrap is still in flight.
+    // Invalidate those reads now, then start a live read only after the new rows exist.
+    const request = ++bootstrapVersion.current;
+    statusVersion.current++;
+    setLiveLoaded(false);
+    setLivePending(true);
     setLoading(true);
     const b = await api<{
       users: ResellerUserRow[];
@@ -188,9 +194,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       permissions: ResellerPermissions;
       brand: { allowWhitelabel: boolean; brandName: string | null; customDomain: string | null; domainVerified: boolean };
     }>("/api/reseller/bootstrap");
+    if (request !== bootstrapVersion.current) return;
     setLoading(false);
     if (b.ok && b.data) {
-      statusVersion.current++;
       setUsers(prev => {
         const old = new Map(prev.map(u => [u.email, u]));
         return b.data!.users.map(row => {
@@ -210,9 +216,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 
   /** یک تابع مشترک برای refresh داده زنده */
   const refreshLiveUsers = useCallback(async () => {
-    if (liveInFlight.current) return;
-    liveInFlight.current = true;
     const version = statusVersion.current;
+    if (liveInFlight.current === version) return;
+    liveInFlight.current = version;
     try {
       const r = await api<{
         users: { email: string; subId: string | null; liveFresh: boolean; usedGB: number | null; totalGB: number | null; expiryTime: number | null; enable: boolean | null; lastSubFetch?: number | null }[];
@@ -223,8 +229,8 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         stale: boolean;
         panelErrors?: { panelName: string; msg: string }[];
       }>('/api/reseller/live-users', { signal: AbortSignal.timeout(8000) });
+      if (version !== statusVersion.current) return;
       if (r.ok && r.data) {
-        if (version !== statusVersion.current) return;
         setCurrentUsageGB(r.data.currentUsageGB ?? null);
         const byEmail = new Map(r.data.users.map(user => [user.email, user]));
         setUsers((prev) => prev.map((u) => {
@@ -241,7 +247,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
           };
         }));
         setLiveLoaded(true);
-        setLivePending(r.data.pending);
+        setLivePending(r.data.pending || r.data.stale);
         setLastLiveAt(Date.now());
         if (r.data.pending) setPanelError('در حال دریافت آمار زنده؛ مقدارهای قبلی تا تکمیل دریافت حفظ می‌شوند.');
         else if (r.data.panelConnected && r.data.dataComplete) setPanelError('');
@@ -251,8 +257,15 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         setUsers(prev => prev.map(u => ({ ...u, liveFresh: false })));
         setLiveLoaded(true); setLivePending(false); setPanelError(r.error || 'دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.');
       }
-    } catch { setCurrentUsageGB(null); } finally {
-      liveInFlight.current = false;
+    } catch {
+      if (version === statusVersion.current) {
+        setCurrentUsageGB(null);
+        setLiveLoaded(true);
+        setLivePending(true);
+        setUsers(prev => prev.map(u => ({ ...u, liveFresh: false })));
+      }
+    } finally {
+      if (liveInFlight.current === version) liveInFlight.current = null;
     }
   }, []);
 
@@ -273,9 +286,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 
   // داده زنده — اولین fetch
   useEffect(() => {
-    if (tab !== 'users' || !users.length || liveLoaded) return;
+    if (loading || tab !== 'users' || !users.length || liveLoaded) return;
     void refreshLiveUsers();
-  }, [users.length, liveLoaded, refreshLiveUsers, tab]);
+  }, [loading, users.length, liveLoaded, refreshLiveUsers, tab]);
 
   useEffect(() => {
     if (!liveLoaded) return;
@@ -286,18 +299,19 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
   // foreground + stale → refresh
   useEffect(() => {
     const onVis = () => {
-      if (tab === 'users' && document.visibilityState === 'visible' && Date.now() - lastLiveAt > LIVE_STALE_MS && !livePending) {
+      if (!loading && tab === 'users' && document.visibilityState === 'visible' && Date.now() - lastLiveAt > LIVE_STALE_MS && !livePending) {
         void refreshLiveUsers();
       }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, [lastLiveAt, livePending, refreshLiveUsers, tab]);
+  }, [loading, lastLiveAt, livePending, refreshLiveUsers, tab]);
 
 
 
   function updateConfirmedStatus(email: string, enable: boolean) {
     statusVersion.current++;
+    setLiveLoaded(false);
     setUsers(current => current.map(user => user.email === email ? { ...user, enable } : user));
   }
 
@@ -1137,6 +1151,7 @@ function UsersTab({
       setEditForm(null);
       if (statusOnly && typeof changes.enable === "boolean") {
         if (!r.data?.pending) onStatusSaved(editing.email, changes.enable);
+        else reload();
       } else reload();
       void tools.reload();
     } else {
@@ -1194,6 +1209,7 @@ function UsersTab({
     if (r.ok) {
       toast({ title: r.data?.pending ? "تغییر ثبت شد" : "موفق", description: r.data?.pending ? "وضعیت در مرجع ثبت شد؛ برخی لوکیشن‌ها هنوز در انتظار همگام‌سازی هستند." : !u.enable ? "کاربر فعال شد" : "کاربر غیرفعال شد" });
       if (!r.data?.pending) onStatusSaved(u.email, !u.enable);
+      else reload();
       void tools.reload();
     } else {
       toast({ title: "خطا", description: r.error, variant: "destructive" });

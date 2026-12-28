@@ -168,10 +168,40 @@ try{
    await page.route('**/api/reseller/users/u1',async route=>{editPayload=route.request().postDataJSON();await route.fulfill({status:200,contentType:'application/json',body:'{"ok":true}'});});
    const userRow=page.getByRole('row').filter({hasText:'u1'});await userRow.locator('button[title="ویرایش"]:enabled').click({timeout:20000});
    const editDialog=page.getByRole('dialog');await editDialog.getByText('تعداد دستگاه (خالی = بدون تغییر)',{exact:true}).waitFor();
+   let bootstrapDone=false,liveAfterSave=0;
+   await page.route('**/api/reseller/bootstrap',async route=>{
+     const response=await route.fetch();
+     await new Promise(resolve=>setTimeout(resolve,850));
+     bootstrapDone=true;
+     await route.fulfill({response});
+   });
+   await page.route('**/api/reseller/live-users',async route=>{
+     const response=await route.fetch();const body=await response.json();
+     if(bootstrapDone)liveAfterSave++;
+     await route.fulfill({response,json:{...body,pending:false,dataComplete:true,users:body.users.map(row=>row.email==='u1'?{...row,liveFresh:true,usedGB:0,totalGB:20,enable:true,expiryTime:Date.now()+864000000}:row)}});
+   });
    const saved=page.waitForResponse(r=>r.url().endsWith('/api/reseller/users/u1')&&r.request().method()==='PUT');
    await editDialog.getByRole('button',{name:'ذخیره',exact:true}).click();await saved;
    check('unchanged browser edit omits device limit, expiry, status and memberships',()=>{for(const key of ['ipLimit','expiryDate','enable','inbounds'])assert.ok(!(key in editPayload),key+' unexpectedly sent');});
+   await page.waitForResponse(r=>r.url().endsWith('/api/reseller/bootstrap'),{timeout:10000});
+   await userRow.locator('button[title="غیرفعال‌سازی"]:enabled').waitFor({timeout:5800});
+   assert.ok(liveAfterSave>0,'no live read after bootstrap finished');
+   check('slow bootstrap cannot overwrite the post-edit status or leave the row stale',()=>assert.ok(true));
+   await page.unroute('**/api/reseller/bootstrap');
+   await page.unroute('**/api/reseller/live-users');
    await page.unroute('**/api/reseller/users/u1');
+   await page.route('**/api/reseller/users/u1/reset-traffic',route=>route.fulfill({json:{ok:true}}));
+   await page.route('**/api/reseller/live-users',async route=>{
+     const response=await route.fetch();const body=await response.json();
+     await route.fulfill({response,json:{...body,pending:false,stale:false,dataComplete:true,users:body.users.map(row=>row.email==='u1'?{...row,liveFresh:true,usedGB:0,totalGB:20,enable:false,expiryTime:0}:row)}});
+   });
+   await userRow.locator('button[title="ریست ترافیک"]:enabled').click();
+   await userRow.locator('button[title="فعال‌سازی"]:enabled').waitFor({timeout:5800});
+   await userRow.getByText('۰ / ۲۰ GB',{exact:true}).waitFor({timeout:3000});
+   check('traffic reset reads actual zero usage and confirmed disabled status without manual reload',()=>assert.ok(true));
+   await page.unroute('**/api/reseller/users/u1/reset-traffic');
+   await page.unroute('**/api/reseller/live-users');
+
    await page.getByRole('button',{name:'آمار و مصرف',exact:true}).click();
    const ownChart=page.getByLabel('نمودار حجم و فروش من',{exact:true});await ownChart.getByText('۱۷ GB',{exact:true}).first().waitFor({timeout:20000});
    check('representative sees its own sold-unused chart without other account data',()=>assert.ok(true));

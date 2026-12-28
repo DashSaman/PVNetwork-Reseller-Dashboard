@@ -322,6 +322,7 @@ try{
       const page = await context.newPage();
       await page.goto(base);
       await page.getByRole('button', { name: 'کاربر جدید', exact: true }).click();
+      await page.getByText('بسته‌های آماده', { exact: true }).click();
       const selector = page.getByRole('combobox', { name: 'انتخاب بستهٔ آماده' });
       await selector.selectOption(saved.data.plan.id);
       await page.getByText('بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند.', { exact: false }).waitFor();
@@ -332,6 +333,19 @@ try{
       await page.getByRole('button', { name: 'پشتیبانی', exact: true }).click();
       await page.getByText(member.data.username, { exact: true }).waitFor();
       await page.goto(base + '/s/' + stopped.subId);
+      const statusBadge = page.getByText('غیرفعال', { exact: true }).first();
+      await statusBadge.waitFor({ timeout: 9000 });
+      const oldPlan = { used: stopped.used, expiryTime: stopped.expiryTime, totalGB: stopped.totalGB };
+      try {
+        stopped.used = 0;
+        stopped.totalGB = 20 * GB;
+        stopped.expiryTime += 5 * 86400000;
+        await page.getByRole('button', { name: 'به‌روزرسانی اشتراک', exact: true }).click();
+        await page.getByText('فعال', { exact: true }).first().waitFor({ timeout: 12000 });
+        assert.ok((await page.locator('main').innerText()).includes('۲۰'));
+        check('an open mobile subscription reflects reset and edited quota on refresh', () => {});
+      } finally { Object.assign(stopped, oldPlan); }
+
       await page.getByRole('button', { name: 'کامپیوتر', exact: true }).click();
       assert.equal(await page.getByRole('link', { name: 'پیام به پشتیبانی', exact: true }).getAttribute('href'), 'https://t.me/fixture_help');
       check('mobile navigation and customer setup guide work', () => {});

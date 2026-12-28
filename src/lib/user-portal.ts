@@ -1,3 +1,4 @@
+import { scopeBridgeBundles } from './bridge-snapshot';
 import { db } from "@/lib/db";
 import { getAllPanelInboundsFresh, getPanelById, buildSubLink } from "./panel-manager";
 import type { BuiltLink } from "./links";
@@ -39,15 +40,19 @@ export async function getPortalData(subIdRaw: string, _requestHost: string): Pro
 
   const panelResult = await getAllPanelInboundsFresh().catch(() => null);
   if (!panelResult?.ok) return { ...empty, unavailable: true };
+  let panels = panelResult.panels;
   if (tracked) {
     const { getRequiredUserPanelIds } = await import("./accounting-ops");
     const required = await getRequiredUserPanelIds(tracked);
     if (!required.ok || required.panelIds.some(id => !panelResult.panels.some(p => p.panelId === id))) return { ...empty, unavailable: true };
+    panels = scopeBridgeBundles(panels, new Map([[tracked.email, { subId, panelIds: new Set(required.panelIds) }]]));
+    if (required.panelIds.some(id => !panels.some(panel => panel.panelId === id &&
+      panel.inbounds.some(inbound => inbound.clients.length > 0)))) return { ...empty, unavailable: true };
   }
 
   // ---- گذر ۱: پیدا کردن ایمیل کاربر از روی subId ----
   let email = "";
-  for (const bundle of panelResult.panels) {
+  for (const bundle of panels) {
     for (const inb of bundle.inbounds) {
       const client = inb.clients.find((c) => c.subId === subId);
       if (client?.email) {
@@ -64,13 +69,13 @@ export async function getPortalData(subIdRaw: string, _requestHost: string): Pro
   // ---- گذر ۲: جمع‌آوری آمار و ساخت لینک‌ها ----
   let total = 0;
   let expiryTime = 0;
-  let enable = false;
+  let enable = true;
   const links: PortalLink[] = [];
   const locations: string[] = [];
   const seenInbound = new Set<string>();
   let nativePanelId = '';
 
-  for (const bundle of panelResult.panels) {
+  for (const bundle of panels) {
     const panel = await getPanelById(bundle.panelId);
     const hasOwnedClient = bundle.inbounds.some(i => i.clients.some(c => c.email === email && c.subId === subId));
     if (hasOwnedClient) {
@@ -89,7 +94,7 @@ export async function getPortalData(subIdRaw: string, _requestHost: string): Pro
 
       total = Math.max(total, client?.totalGB || 0);
       expiryTime = Math.max(expiryTime, client?.expiryTime || 0);
-      enable = enable || (client?.enable ?? true);
+      enable = enable && client.enable === true;
       locations.push(inb.remark || inb.tag);
 
     }
@@ -97,7 +102,10 @@ export async function getPortalData(subIdRaw: string, _requestHost: string): Pro
 
   // ترافیک از تک‌منبع کانونی (برندهٔ هر پنل، جمع بین پنل‌ها) — متادیتا (سهمیه/انقضا/لینک‌ها) از حلقه
   const { canonicalUserUsage } = await import("./reseller-helpers");
-  const canon = canonicalUserUsage(panelResult.panels.filter(b => b.inbounds.some(i => i.clients.some(c => c.email === email && c.subId === subId))), email);
+  const canon = canonicalUserUsage(panels.filter(b => b.inbounds.some(i => i.clients.some(c => c.email === email && c.subId === subId))), email);
+  // Compare exact bytes, never the rounded number shown in the usage bar.
+  enable = seenInbound.size > 0 && enable && (expiryTime <= 0 || expiryTime > Date.now()) &&
+    (total <= 0 || canon.usedBytes < total);
   const usedGB = Math.round((canon.usedBytes / 1073741824) * 100) / 100;
   const totalGB = Math.round((total / 1073741824) * 100) / 100;
   const daysLeft = expiryTime > 0 ? Math.ceil((expiryTime - Date.now()) / 86400000) : undefined;
