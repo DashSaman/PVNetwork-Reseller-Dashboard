@@ -91,7 +91,21 @@ try{
     }
     await page.setViewportSize({width:390,height:844});
    }
+   await page.route('**/api/admin/panel-summary',async route=>{
+     const response=await route.fetch();const body=await response.json();
+     const now=Date.now();
+     const observationHealth={completedAt:now,observed:187,skipped:0,failures:1,overdue:false,
+       incident:{at:now,issues:[{username:'sample_owner',stage:'write',reason:'busy',count:1}]}};
+     await route.fulfill({response,json:{...body,observationHealth}});
+   });
+   await page.reload();
+   const warning=page.locator('details[open]').filter({hasText:'sample_owner'});
+   await warning.waitFor({timeout:14500});
+   assert.match(await warning.innerText(),/ثبت سابقهٔ مصرف/);
+   assert.match(await warning.innerText(),/دیتابیس مشغول/);
+   check('admin dashboard names the owner, operation and safe reason without opening another tab',()=>assert.ok(true));
    await responsive('admin dashboard');
+   await page.unroute('**/api/admin/panel-summary');
    await page.screenshot({path:path.join(dir,'admin-traffic-desktop.png'),fullPage:true});
    await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(dir,'admin-traffic-mobile.png'),fullPage:true});
    const width=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));

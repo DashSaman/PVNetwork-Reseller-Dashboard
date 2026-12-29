@@ -1,5 +1,6 @@
 "use client";
 
+import { issueLabel, type ObservationHealth } from "@/lib/observation-health";
 import { CreditAlerts } from "./credit-alerts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -96,7 +97,7 @@ type TrafficLedger = {
 };
 
 type PanelSummaryData = {
-  observationHealth?: { completedAt: number; observed: number; skipped: number; failures: number; overdue: boolean } | null;
+  observationHealth?: ObservationHealth | null;
   panel: {
     connected: boolean;
     panelsCount: number;
@@ -362,11 +363,29 @@ function OverviewTab({
         </CardContent>
       </Card>
 
-      {stats.users > 0 && panelSummary && <div role="status" className={`rounded-lg border p-3 text-xs ${!panelSummary.observationHealth || panelSummary.observationHealth.overdue || panelSummary.observationHealth.failures ? 'tone-warn' : 'text-muted-foreground'}`}>
+      {(stats.users > 0 || !!panelSummary?.observationHealth?.failures) && panelSummary && <div role="status" className={`rounded-lg border p-3 text-xs ${!panelSummary.observationHealth || panelSummary.observationHealth.overdue || panelSummary.observationHealth.failures ? 'tone-warn' : 'text-muted-foreground'}`}>
         {panelSummary.observationHealth
-          ? `آخرین ثبت دوره‌ای مصرف: ${new Date(panelSummary.observationHealth.completedAt).toLocaleString('fa-IR')} · ${faNum(panelSummary.observationHealth.observed)} مشاهدهٔ معتبر · ${faNum(panelSummary.observationHealth.skipped)} در انتظار${panelSummary.observationHealth.overdue ? ' · عقب‌افتادگی زمان‌بند' : ''}${panelSummary.observationHealth.failures ? ' · بعضی نمایندگان نیاز به بررسی دارند' : ''}`
+          ? `آخرین ثبت دوره‌ای مصرف: ${new Date(panelSummary.observationHealth.completedAt).toLocaleString('fa-IR')} · ${faNum(panelSummary.observationHealth.observed)} مشاهدهٔ معتبر · ${faNum(panelSummary.observationHealth.skipped)} در انتظار${panelSummary.observationHealth.overdue ? ' · عقب‌افتادگی زمان‌بند' : ''}${panelSummary.observationHealth.failures ? ' · ' + faNum(panelSummary.observationHealth.failures) + (panelSummary.observationHealth.incident ? ' خطا در این دوره' : ' خطا در نسخهٔ قبلی؛ جزئیات ثبت نشده است') : ''}`
           : 'هنوز نتیجهٔ ثبت دوره‌ای جدید دریافت نشده است.'}
       </div>}
+
+      {panelSummary?.observationHealth?.incident && (
+        <details className="min-w-0 rounded-lg border p-3 text-xs leading-6" open={panelSummary.observationHealth.failures > 0}>
+          <summary className="cursor-pointer font-semibold">
+            {panelSummary.observationHealth.failures ? 'جزئیات خطای ثبت مصرف' : 'آخرین خطای قبلی ثبت مصرف'}
+            {' · '}{new Date(panelSummary.observationHealth.incident.at).toLocaleString('fa-IR')}
+          </summary>
+          <ul className="mt-2 space-y-2">
+            {panelSummary.observationHealth.incident.issues.map(issue => (
+              <li key={JSON.stringify([issue.username, issue.stage, issue.reason])} className="flex flex-wrap items-baseline gap-x-2 rounded-md bg-muted/50 px-3 py-2">
+                <bdi dir="ltr" className="min-w-0 break-all font-bold">{issue.username}</bdi>
+                <span>{issueLabel(issue)}</span>
+                {issue.count > 1 && <span>{faNum(issue.count)} مورد</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {/* آمار */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -12,6 +12,30 @@ import { reconcileInboundRevocations } from './inbound-revocation';
 import { retainDetachedAccounting } from './retained-accounting';
 import { scopeBridgeBundles } from './bridge-snapshot';
 
+import { observationReason, readObservationHealth, recordIssue, type ObservationIssue, type observationStages } from './observation-health';
+
+// A single SQLite statement checks the lease and writes the sample. No open
+// interactive transaction while another worker waits for the SQLite writer.
+export async function saveObservation(key: string, leaseValue: string, historyKey: string, value: string) {
+  const expires = parseSetting<{ expires?: number } | null>(leaseValue, null)?.expires;
+  if (!expires || !Number.isSafeInteger(expires)) return false;
+  for (let attempt = 0; ; attempt++) {
+    if (Date.now() >= expires) return false;
+    try {
+      const updated = await db.$executeRaw`
+        INSERT INTO "Setting" ("key", "value", "updatedAt")
+        SELECT ${historyKey}, ${value}, ${new Date()} FROM "Setting"
+        WHERE "key" = ${key} AND "value" = ${leaseValue}
+          AND ${expires} > CAST(strftime('%s','now') AS INTEGER) * 1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)
+        ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"`;
+      return updated === 1;
+    } catch (error) {
+      if (attempt >= 2 || !['busy', 'transaction'].includes(observationReason(error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 100 : 350));
+    }
+  }
+}
+
 export async function loadAlertPreferences(resellerId: string) {
   const entry = await db.setting.findUnique({ where: { key: `customerAlertPreferences:${resellerId}` } });
   const value = parseSetting<{ usagePercent?: number; expiryDays?: number } | null>(entry?.value, null) || {};
@@ -32,6 +56,7 @@ export async function collectCustomerObservations() {
   if (previous?.expires && previous.expires > now) return { busy: true, observed: 0, skipped: 0 };
   const acquired = await db.setting.updateMany({ where: { key, value: lease.value }, data: { value: JSON.stringify({ token, expires: now + 20 * 60000 }) } });
   if (!acquired.count) return { busy: true, observed: 0, skipped: 0 };
+  const issues: ObservationIssue[] = [];
   let observed = 0, skipped = 0, registered = 0, creationsConfirmed = 0, failures = 0;
   let leaseValue = JSON.stringify({ token, expires: now + 20 * 60000 });
   async function renewLease() {
@@ -57,18 +82,22 @@ export async function collectCustomerObservations() {
     // All mutation recovery keeps its own fresh reads and durable guards.
     for await (const reseller of owners()) {
       if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
+      let stage: keyof typeof observationStages = 'recovery';
       try {
         await continuePendingDestructiveOperations(reseller.id);
+        stage = 'locations';
         await reconcileInboundRevocations(reseller.id, { schedule: true, budgetMs: 20000 });
         await withResellerLock(reseller.id, async () => {
+          stage = 'edits';
           await confirmQueuedUserUpdates(reseller.id, true);
+          stage = 'creates';
           const creations = await confirmQueuedCreations(reseller.id, { locked: true, recoverUntracked: true });
           registered += creations.registered;
           creationsConfirmed += creations.confirmed;
         });
-      } catch {
+      } catch (error) {
         failures++;
-        console.warn('[customer-observations] owner reconciliation failed');
+        recordIssue(issues, reseller.username, stage, error);
       }
     }
 
@@ -81,16 +110,19 @@ export async function collectCustomerObservations() {
     for await (const reseller of owners()) {
       if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
       const alerts: ThresholdAlert[] = [];
+      let stage: keyof typeof observationStages = 'preferences';
       try {
         const preferences = await loadAlertPreferences(reseller.id);
         let cursor: string | undefined;
         while (true) {
+          stage = 'inventory';
           const users = await db.resellerUser.findMany({
             where: { resellerId: reseller.id }, orderBy: { id: 'asc' }, take: 200,
             ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
           });
           if (!users.length) break;
           cursor = users.at(-1)!.id;
+          stage = 'accounting';
           const pageAlerts = await withResellerLock(reseller.id, async () => {
             const list: ThresholdAlert[] = [];
             const changes = await db.operationJournal.findMany({
@@ -136,15 +168,19 @@ export async function collectCustomerObservations() {
               if (!panelIds.every(id => panels.some(p => p.panelId === id && p.inbounds.some(i => i.clientStats.length))) || !stats.length) { skipped++; continue; }
               const usedGB = canonicalUserUsage(panels, current.email).usedBytes / 1073741824;
               const debit = resetTotals.get(current.id) || 0;
-              const history = nextUsageObservation(await customerHistory(current.id), usedGB + debit, sampledAt);
-              const historyKey = customerHistoryKey(current.id), value = JSON.stringify(history);
-              const written = await db.$transaction(async tx => {
-                const holder = await tx.setting.findUnique({ where: { key } });
-                if (holder?.value !== leaseValue || (parseSetting<{ expires?: number } | null>(leaseValue, null)?.expires ?? 0) <= Date.now()) return false;
-                await tx.setting.upsert({ where: { key: historyKey }, create: { key: historyKey, value }, update: { value } });
-                return true;
-              });
-              if (!written) { skipped++; continue; }
+              let step: 'history' | 'write' = 'history';
+              try {
+                const previousHistory = await customerHistory(current.id);
+                if (previousHistory && !Array.isArray(previousHistory.days)) throw Error('Invalid usage history');
+                const history = nextUsageObservation(previousHistory, usedGB + debit, sampledAt);
+                step = 'write';
+                const written = await saveObservation(key, leaseValue, customerHistoryKey(current.id), JSON.stringify(history));
+                if (!written) { skipped++; continue; }
+              } catch (error) {
+                failures++;
+                recordIssue(issues, reseller.username, step, error);
+                continue;
+              }
               observed++;
               const total = Math.max(...stats.map(s => s.total || 0)) / 1073741824;
               const pct = total > 0 ? Math.round(usedGB / total * 100) : 0;
@@ -158,17 +194,19 @@ export async function collectCustomerObservations() {
           alerts.push(...pageAlerts);
           if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
         }
+        stage = 'alerts';
         if (reseller.active && !await isAdminManagedReseller(reseller.id)) void sendThresholdAlerts(reseller, alerts).catch(() => undefined);
-      } catch {
+      } catch (error) {
         failures++;
-        console.warn('[customer-observations] owner measurement failed');
+        recordIssue(issues, reseller.username, stage, error);
       }
     }
-    await db.setting.upsert({
-      where: { key: 'customerObservationHealth' },
-      create: { key: 'customerObservationHealth', value: JSON.stringify({ observed, skipped, failures, completedAt: Date.now() }) },
-      update: { value: JSON.stringify({ observed, skipped, failures, completedAt: Date.now() }) },
-    });
+    const completedAt = Date.now();
+    const healthKey = 'customerObservationHealth';
+    const prior = await db.setting.findUnique({ where: { key: healthKey }, select: { value: true } });
+    const incident = issues.length ? { at: completedAt, issues } : readObservationHealth(prior?.value)?.incident;
+    const value = JSON.stringify({ observed, skipped, failures, completedAt, incident });
+    if (!await saveObservation(key, leaseValue, healthKey, value)) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
     return { busy: false, observed, skipped, registered, creationsConfirmed, failures };
   } finally {
     await db.setting.updateMany({ where: { key, value: leaseValue }, data: { value: '0' } });

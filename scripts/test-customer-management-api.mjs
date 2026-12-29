@@ -57,6 +57,27 @@ try{
  const freshSettings=await db.setting.count();check('fresh collector does not leave settings behind',()=>assert.equal(freshSettings,0));
  const source=await owner('customers_owner');const first=await seed(source,'first_customer',2);await seed(source,'second_customer',1);
  const other=await owner('other_owner');await seed(other,'foreign_customer',3);
+ // A real SQLite trigger scoped to the isolated fixture rejects one history row.
+ const tracked=await db.resellerUser.findFirstOrThrow({where:{resellerId:source.id,email:first.email}});
+ const historyKey='customerHistory:'+tracked.id;
+ assert.match(tracked.id,/^[a-zA-Z0-9_-]+$/);
+ const fault='CREATE TRIGGER observation_write_busy BEFORE INSERT ON Setting WHEN NEW.key = '+ "'"+historyKey+"'" +
+   " BEGIN SELECT RAISE(ABORT, 'database is locked PRIVATE_FAKE_TOKEN'); END";
+ await db.$executeRawUnsafe(fault);
+ try {
+   const broken=await adminApi('/api/admin/customer-observations','POST');
+   assert.equal(broken.status,200);
+   const report=await adminApi('/api/admin/panel-summary');
+   const health=report.data.observationHealth;
+   check('one failed usage write identifies its reseller and operation while the remaining rows are observed',()=>{
+     assert.equal(health.observed,2);assert.equal(health.failures,1);
+     assert.deepEqual(health.incident.issues,[{username:'customers_owner',stage:'write',reason:'busy',count:1}]);
+     assert.ok(!JSON.stringify(health).includes('PRIVATE_FAKE_TOKEN'));
+     assert.ok(!JSON.stringify(health).includes(first.email));
+   });
+   assert.equal((await api(source,'/api/admin/panel-summary')).status,401);
+   assert.equal(await db.setting.count({where:{key:historyKey}}),0);
+ }finally{await db.$executeRawUnsafe('DROP TRIGGER observation_write_busy')}
  let result=await api(source,'/api/reseller/customer-tools');
  check('scoped tools endpoint exists',()=>assert.equal(result.status,200));
  result=await api(source,'/api/reseller/users/first_customer/links');check('copied configurations preserve native encryption and TLS fingerprint parameters',()=>{assert.equal(result.status,200);assert.match(result.data.links[0].uri,/encryption=none/);assert.match(result.data.links[0].uri,/fp=chrome/);assert.match(result.data.links[0].uri,/@fixture.example:/)});result=await api(source,'/api/reseller/customer-tools');
@@ -156,6 +177,14 @@ try{
  check('history cannot read another tenant',()=>assert.equal(result.status,404));
  result=await adminApi('/api/admin/customer-observations','POST');
  check('admin can collect read-only observations',()=>assert.equal(result.status,200));
+ const recovered=result;
+ const good=(await adminApi('/api/admin/panel-summary')).data.observationHealth;
+ const savedHistory=await db.setting.findUniqueOrThrow({where:{key:historyKey}});
+ check('recovery clears the current warning, keeps prior diagnostics and preserves usage',()=>{
+   assert.equal(recovered.status,200);assert.equal(good.failures,0);assert.ok(good.observed>=3);
+   assert.equal(good.incident.issues[0].username,'customers_owner');
+   assert.equal(JSON.parse(savedHistory.value).lifetimeGB,2);
+ });
  check('collector reconciles revoked membership while retaining the paid customer record',()=>{assert.deepEqual([...clients.get(key('a','revoked_customer')).ids],[]);assert.equal(clients.get(key('a','revoked_customer')).totalGB,10*GB)});
  check('collector continues observing the authoritative record after the last membership is revoked',()=>assert.equal(result.data.skipped,0));
  result=await api(source,'/api/reseller/customer-tools/history?email=first_customer');

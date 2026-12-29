@@ -1,3 +1,4 @@
+import { readObservationHealth } from '@/lib/observation-health';
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/session";
@@ -100,15 +101,7 @@ export async function GET() {
         : "OFFLINE";
 
   const observation = await db.setting.findUnique({ where: { key: 'customerObservationHealth' }, select: { value: true } });
-  let observationHealth: { completedAt: number; observed: number; skipped: number; failures: number; overdue: boolean } | null = null;
-  try {
-    const status = JSON.parse(observation?.value || 'null');
-    if (status && Number.isSafeInteger(status.completedAt) && Number.isSafeInteger(status.observed) &&
-        Number.isSafeInteger(status.skipped) && Number.isSafeInteger(status.failures)) {
-      observationHealth = { completedAt: status.completedAt, observed: status.observed, skipped: status.skipped,
-        failures: status.failures, overdue: Date.now() - status.completedAt > 65 * 60000 };
-    }
-  } catch { /* Leave health unknown when no verified run exists. */ }
+  const observationHealth = readObservationHealth(observation?.value);
   const res = NextResponse.json({
     observationHealth,
     panel: {
