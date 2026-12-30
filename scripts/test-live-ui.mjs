@@ -236,8 +236,25 @@ try{
     await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click();
     await page.keyboard.press('Escape');
     await page.getByRole('button',{name:tab,exact:true}).waitFor({timeout:5000});
+    const heading={en:'User operations',ar:'متابعة عمليات المستخدمين',tr:'Kullanıcı işlemleri',ru:'Операции с пользователями',fa:'پیگیری عملیات کاربران'}[lang];
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:5000});
+    const mainHeading=await page.getByRole('heading',{name:heading,exact:true}).innerText();
+    check('320px translated operations content '+lang,()=>assert.equal(mainHeading.trim(),heading));
     const layout=await page.evaluate(()=>[document.documentElement.lang,document.documentElement.dir,document.documentElement.scrollWidth<=document.documentElement.clientWidth+1]);
     check('320px navigation '+lang,()=>assert.deepEqual(layout,[lang,['fa','ar'].includes(lang)?'rtl':'ltr',true]));
+    const accountTab={en:'Account settings',ar:'إعدادات الحساب',tr:'Hesap ayarları',ru:'Настройки аккаунта',fa:'تنظیمات حساب'}[lang];
+    const operationsTab={en:'Operations',ar:'متابعة العمليات',tr:'İşlemler',ru:'Операции',fa:'پیگیری عملیات'}[lang];
+    await page.getByRole('button',{name:tab,exact:true}).click();
+    const create={en:'New user',ar:'مستخدم جديد',tr:'Yeni kullanıcı',ru:'Новый пользователь',fa:'کاربر جدید'}[lang];
+    await page.getByRole('button',{name:create,exact:true}).waitFor({timeout:5000});
+    for (const section of [tab,accountTab]) {
+      if(section===accountTab) await page.getByRole('button',{name:accountTab,exact:true}).click();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
+      check('320px '+lang+' '+section,()=>assert.ok(overflow<=1,'overflow: '+overflow));
+    }
+    await page.getByRole('button',{name:operationsTab,exact:true}).click();
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:5000});
    }
    await context.close();
    async function deviceLogin(){

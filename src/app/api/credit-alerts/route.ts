@@ -18,7 +18,7 @@ export async function GET() {
   const warnings = owners.flatMap(owner => {
     if (excluded.has(owner.id)) return [];
     const alert = creditWarning(owner.trafficPoolGB, owner.consumedGB, readings.get(billingKey(owner.id)));
-    return alert && alert.remaining > 0 ? [{ level: alert.level, text: creditText(owner.username, alert) }] : [];
+    return alert && alert.remaining > 0 ? [{ ...alert, username: owner.username, text: creditText(owner.username, alert) }] : [];
   });
   return NextResponse.json({ warnings: warnings.sort((a,b) => a.level - b.level) }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

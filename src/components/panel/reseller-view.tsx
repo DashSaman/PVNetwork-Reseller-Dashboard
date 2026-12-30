@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage, displayDirection } from "@/components/panel/language";
+
 import { T, LanguagePicker, useLanguage } from "./language";
 import { Devices } from "./devices";
 import { CreditAlerts } from "./credit-alerts";
@@ -190,7 +192,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       setPanelError(b.data.panelError || "");
       setWhitelabel((w) => ({ ...(w ?? { allowWhitelabel: b.data!.brand.allowWhitelabel, brandName: b.data!.brand.brandName, customDomain: b.data!.brand.customDomain, domainVerified: b.data!.brand.domainVerified, verifyToken: null as string | null, subHost: undefined, subPort: undefined }), ...b.data!.brand }));
     } else {
-      setPanelError(b.error || "خطا در دریافت داده‌ها");
+      setPanelError(b.error || uiText("خطا در دریافت داده‌ها"));
     }
   }, [refreshInboundCatalog]);
 
@@ -229,13 +231,13 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         setLiveLoaded(true);
         setLivePending(r.data.pending || r.data.stale);
         setLastLiveAt(Date.now());
-        if (r.data.pending) setPanelError('در حال دریافت آمار زنده؛ مقدارهای قبلی تا تکمیل دریافت حفظ می‌شوند.');
+        if (r.data.pending) setPanelError(uiText('در حال دریافت آمار زنده؛ مقدارهای قبلی تا تکمیل دریافت حفظ می‌شوند.'));
         else if (r.data.panelConnected && r.data.dataComplete) setPanelError('');
-        else setPanelError('آمار زنده موقتاً در دسترس نیست؛ دوباره تلاش می‌شود. مقدار دریافت‌نشده، صفر یا نامحدود نیست.');
+        else setPanelError(uiText('آمار زنده موقتاً در دسترس نیست؛ دوباره تلاش می‌شود. مقدار دریافت‌نشده، صفر یا نامحدود نیست.'));
       } else {
         setCurrentUsageGB(null);
         setUsers(prev => prev.map(u => ({ ...u, liveFresh: false })));
-        setLiveLoaded(true); setLivePending(false); setPanelError(r.error || 'دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.');
+        setLiveLoaded(true); setLivePending(false); setPanelError(r.error || uiText('دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.'));
       }
     } catch {
       if (version === statusVersion.current) {
@@ -321,9 +323,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
           setStats(r.data.stats); setCharts(r.data.charts); setTrafficLedger(r.data.trafficLedger);
           setStatsError('');
           delay = r.data.stats.livePending ? 3000 : 15000;
-        } else setStatsError(r.error || 'دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.');
+        } else setStatsError(r.error || uiText('دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.'));
       } catch {
-        if (alive) setStatsError('دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.');
+        if (alive) setStatsError(uiText('دریافت آمار ناموفق بود؛ دوباره تلاش می‌شود.'));
       } finally {
         busy = false;
         if (alive) timer = setTimeout(refresh, delay);
@@ -346,7 +348,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     onLogout();
   }
 
-  const brandTitle = whitelabel?.brandName || "پنل نمایندگی";
+  const brandTitle = whitelabel?.brandName || uiText("پنل نمایندگی");
 
   const tabs: { id: "users" | "stats" | "brand" | "account" | "operations" | "support"; label: string; icon: React.ReactNode }[] = [
     { id: "users", label: "کاربران من", icon: <Users className="h-4 w-4" /> },
@@ -369,7 +371,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
                 <T text="سامانه نمایندگی"/> PvNetWork
                 {whitelabel?.customDomain && whitelabel.domainVerified && (
                   <Badge variant="outline" className="min-h-4 max-w-full whitespace-normal px-1 text-[9px] tone-ok sm:ms-1">
-                    <BadgeCheck className="me-0.5 h-3 w-3" /> وایت‌لیبل فعال
+                    <BadgeCheck className="me-0.5 h-3 w-3" /> {uiText("وایت‌لیبل فعال")}
                   </Badge>
                 )}
               </div>
@@ -410,7 +412,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
         <CreditAlerts />
         {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} currentUsageGB={currentUsageGB} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
-        {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}><T text="تلاش مجدد"/></Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
+        {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{uiText(statsError)} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}><T text="تلاش مجدد"/></Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
         {tab === "brand" && <BrandTab whitelabel={whitelabel} reload={load} />}
@@ -433,25 +435,26 @@ type StatsCharts = {
 };
 
 function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, number | boolean> | null; charts: StatsCharts | null; trafficLedger: ResellerTrafficRow | null }) {
-  if (!stats) return <div className="text-center py-16 text-muted-foreground" role="status">در انتظار دریافت آمار معتبر…</div>;
+  useDisplayLanguage();
+  if (!stats) return <div className="text-center py-16 text-muted-foreground" role="status">{uiText("در انتظار دریافت آمار معتبر…")}</div>;
   const statusData = charts?.statusBreakdown.filter((s) => s.value > 0) || [];
   const liveAvailable = stats.liveAvailable !== false;
-  const unavailableText = stats.livePending ? 'در حال دریافت آمار زنده…' : 'آمار زنده موقتاً در دسترس نیست';
+  const unavailableText = stats.livePending ? uiText('در حال دریافت آمار زنده…') : uiText('آمار زنده موقتاً در دسترس نیست');
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="کاربران من" value={faNum(Number(stats.usersCount || 0))} sub="بدون محدودیت تعداد" icon={<Users className="h-4 w-4" />} tone="brand" />
-        <StatCard title="فعال" value={liveAvailable ? faNum(Number(stats.activeUsers || 0)) : '—'} icon={<UserCheck className="h-4 w-4" />} tone="success" />
-        <StatCard title="منقضی/پر" value={liveAvailable ? faNum(Number(stats.expiredUsers || 0)) : '—'} icon={<UserX className="h-4 w-4" />} tone="danger" />
-        <StatCard title="مصرف کل" value={trafficLedger?.actualUsedGB != null ? `${faNum(Math.round(trafficLedger.actualUsedGB * 100) / 100)} گیگ` : '—'} sub={trafficLedger && trafficLedger.soldGB > 0 ? `از ${faNum(trafficLedger.soldGB)} گیگ سهمیه کاربران فعلی` : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="orange" />
+        <StatCard title={uiText("کاربران من")} value={faNum(Number(stats.usersCount || 0))} sub={uiText("بدون محدودیت تعداد")} icon={<Users className="h-4 w-4" />} tone="brand" />
+        <StatCard title={uiText("فعال")} value={liveAvailable ? faNum(Number(stats.activeUsers || 0)) : '—'} icon={<UserCheck className="h-4 w-4" />} tone="success" />
+        <StatCard title={uiText("منقضی/پر")} value={liveAvailable ? faNum(Number(stats.expiredUsers || 0)) : '—'} icon={<UserX className="h-4 w-4" />} tone="danger" />
+        <StatCard title={uiText("مصرف کل")} value={trafficLedger?.actualUsedGB != null ? uiText("{0} گیگ", faNum(Math.round(trafficLedger.actualUsedGB * 100) / 100)) : '—'} sub={trafficLedger && trafficLedger.soldGB > 0 ? uiText("از {0} گیگ سهمیه کاربران فعلی", faNum(trafficLedger.soldGB)) : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="orange" />
       </div>
 
       {/* سرعت لحظه‌ای شبکه و منابع */}
       <LiveSpeedCard />
 
       {/* پول ترافیک */}
-      <TrafficQuotaChart data={trafficLedger} label="نمودار حجم و فروش من" />
+      <TrafficQuotaChart data={trafficLedger} label={uiText("نمودار حجم و فروش من")} />
 
       {/* نمودارها */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
@@ -460,10 +463,10 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <UserCheck className="h-4 w-4 text-[var(--brand)]" />
-              وضعیت کاربران
+              {uiText("وضعیت کاربران")}
             </h3>
             {!liveAvailable || statusData.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? 'هنوز کاربری ندارید' : unavailableText}</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? uiText('هنوز کاربری ندارید') : unavailableText}</p>
             ) : (
               <div dir="ltr" className="h-60">
                 <StatusChart rows={statusData} />
@@ -477,10 +480,10 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <Globe className="h-4 w-4 text-[var(--brand-orange)]" />
-              مصرف ترافیک به تفکیک لوکیشن (گیگابایت)
+              {uiText("مصرف ترافیک به تفکیک لوکیشن (گیگابایت)")}
             </h3>
             {!liveAvailable || (charts?.trafficByInbound.length || 0) === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? 'داده مصرفی موجود نیست' : unavailableText}</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? uiText('داده مصرفی موجود نیست') : unavailableText}</p>
             ) : (
               <div dir="ltr" className="h-60">
                 <TrafficChart rows={charts!.trafficByInbound} />
@@ -494,10 +497,10 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <Crown className="h-4 w-4 text-[var(--brand-orange)]" />
-              برترین مصرف‌کننده‌ها
+              {uiText("برترین مصرف‌کننده‌ها")}
             </h3>
             {!liveAvailable || (charts?.topUsers.length || 0) === 0 ? (
-              <p className="text-sm text-muted-foreground py-8 text-center">{liveAvailable ? 'هنوز مصرفی ثبت نشده است' : unavailableText}</p>
+              <p className="text-sm text-muted-foreground py-8 text-center">{liveAvailable ? uiText('هنوز مصرفی ثبت نشده است') : unavailableText}</p>
             ) : (
               <div className="space-y-3">
                 {charts!.topUsers.map((u, i) => {
@@ -531,12 +534,12 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
       {/* دسترسی‌ها */}
       <Card className="bg-card card-soft">
         <CardContent className="p-5 space-y-3 text-sm">
-          <h3 className="font-bold flex items-center gap-2"><Info className="h-4 w-4 text-[var(--brand)]" /> دسترسی‌های حساب شما</h3>
+          <h3 className="font-bold flex items-center gap-2"><Info className="h-4 w-4 text-[var(--brand)]" /> {uiText("دسترسی‌های حساب شما")}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-muted-foreground">
-            <div>مولتی‌لوکیشن: <Badge variant="outline" className="ms-1">{stats.multiLocation ? "دارد" : "ندارد"}</Badge></div>
-            <div>اینباندهای مجاز: {faNum(Number(stats.inboundsCount))}</div>
-            <div>پول ترافیک: {Number(stats.trafficPoolGB) > 0 ? `${faNum(Number(stats.trafficPoolGB))} گیگ` : "نامحدود"}</div>
-            <div>تخصیص‌یافته: {faNum(Number(stats.allocatedGB || 0))} گیگ</div>
+            <div>{uiText("مولتی‌لوکیشن:")} <Badge variant="outline" className="ms-1">{stats.multiLocation ? uiText("دارد") : uiText("ندارد")}</Badge></div>
+            <div>{uiText("اینباندهای مجاز:")} {faNum(Number(stats.inboundsCount))}</div>
+            <div>{uiText("پول ترافیک:")} {Number(stats.trafficPoolGB) > 0 ? uiText("{0} گیگ", faNum(Number(stats.trafficPoolGB))) : uiText("نامحدود")}</div>
+            <div>{uiText("تخصیص‌یافته:")} {faNum(Number(stats.allocatedGB || 0))} {uiText("گیگ")}</div>
           </div>
         </CardContent>
       </Card>
@@ -546,6 +549,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
 
 // ---------- برند و دامنه (وایت‌لیبل) ----------
 function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; reload: () => void }) {
+  useDisplayLanguage();
   const [brandName, setBrandName] = useState("");
   const [customDomain, setCustomDomain] = useState("");
   const [saving, setSaving] = useState(false);
@@ -562,7 +566,7 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
   }, [whitelabel, loaded]);
 
   if (!whitelabel) {
-    return <div className="flex items-center justify-center gap-2 py-24 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> در حال بارگذاری...</div>;
+    return <div className="flex items-center justify-center gap-2 py-24 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> {uiText("در حال بارگذاری...")}</div>;
   }
 
   if (!whitelabel.allowWhitelabel) {
@@ -570,9 +574,9 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
       <Card className="bg-card card-soft">
         <CardContent className="py-16 text-center space-y-3">
           <Palette className="h-10 w-10 text-muted-foreground mx-auto" />
-          <p className="font-bold">وایت‌لیبل برای حساب شما غیرفعال است</p>
+          <p className="font-bold">{uiText("وایت‌لیبل برای حساب شما غیرفعال است")}</p>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            برای فعال‌سازی برند و دامنه اختصاصی با مدیر سامانه تماس بگیرید.
+            {uiText("برای فعال‌سازی برند و دامنه اختصاصی با مدیر سامانه تماس بگیرید.")}
           </p>
         </CardContent>
       </Card>
@@ -587,10 +591,10 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
     });
     setSaving(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "تنظیمات برند ذخیره شد" });
+      toast({ title: uiText("موفق"), description: uiText("تنظیمات برند ذخیره شد") });
       reload();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -611,10 +615,10 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
       <div>
         <h2 className="text-lg font-extrabold flex items-center gap-2">
           <Palette className="h-5 w-5 text-[var(--brand)]" />
-          برند و دامنه اختصاصی (وایت‌لیبل)
+          {uiText("برند و دامنه اختصاصی (وایت‌لیبل)")}
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          نام پنل خودتان را تعیین کنید و دامنه اختصاصی ثبت کنید تا لینک سابسکریپشن کاربران با دامنه خودتان باز شود.
+          {uiText("نام پنل خودتان را تعیین کنید و دامنه اختصاصی ثبت کنید تا لینک سابسکریپشن کاربران با دامنه خودتان باز شود.")}
         </p>
       </div>
 
@@ -624,24 +628,24 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
           <CardContent className="p-5 space-y-4">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Crown className="h-4 w-4 text-[var(--brand-orange)]" />
-              نام برند پنل شما
+              {uiText("نام برند پنل شما")}
             </h3>
             <div className="space-y-2">
-              <Label>نام نمایشی (مثلاً: فروشگاه نت برتر)</Label>
-              <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder="فروشگاه نت برتر" maxLength={60} />
+              <Label>{uiText("نام نمایشی (مثلاً: فروشگاه نت برتر)")}</Label>
+              <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder={uiText("فروشگاه نت برتر")} maxLength={60} />
               <p className="text-xs text-muted-foreground">
-                این نام در هدر پنل شما نمایش داده می‌شود. خالی بگذارید تا «پنل نمایندگی» بماند.
+                {uiText("این نام در هدر پنل شما نمایش داده می‌شود. خالی بگذارید تا «پنل نمایندگی» بماند.")}
               </p>
             </div>
             {/* پیش‌نمایش هدر */}
             <div className="rounded-xl border border-border p-3 bg-muted/40">
-              <div className="text-xs text-muted-foreground mb-2">پیش‌نمایش:</div>
+              <div className="text-xs text-muted-foreground mb-2">{uiText("پیش‌نمایش:")}</div>
               <div className="flex items-center gap-2.5 bg-card rounded-lg p-2.5 border border-border">
                 <PvLogo size={30} />
                 <div className="leading-tight">
-                  <div className="text-xs font-bold">{brandName || "پنل نمایندگی"}</div>
+                  <div className="text-xs font-bold">{brandName || uiText("پنل نمایندگی")}</div>
                   <div className="text-[9px] text-muted-foreground flex items-center gap-1">
-                    سامانه نمایندگی PvNetwork
+                    {uiText("سامانه نمایندگی PvNetwork")}
                     {whitelabel.domainVerified && customDomain && <BadgeCheck className="h-3 w-3 text-emerald-500" />}
                   </div>
                 </div>
@@ -655,26 +659,26 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
           <CardContent className="p-5 space-y-4">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Globe className="h-4 w-4 text-[var(--brand)]" />
-              دامنه اختصاصی سابسکریپشن
+              {uiText("دامنه اختصاصی سابسکریپشن")}
             </h3>
             <div className="space-y-2">
-              <Label>دامنه (مثلاً: sub.myshop.ir)</Label>
+              <Label>{uiText("دامنه (مثلاً: sub.myshop.ir)")}</Label>
               <Input dir="ltr" className="latin-input" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="sub.myshop.ir" />
               <div className="flex items-center gap-2 text-xs">
-                وضعیت:
+                {uiText("وضعیت:")}
                 {whitelabel.customDomain && whitelabel.domainVerified ? (
                   <Badge variant="outline" className="tone-ok">
-                    <BadgeCheck className="h-3 w-3 me-1" /> تأییدشده
+                    <BadgeCheck className="h-3 w-3 me-1" /> {uiText("تأییدشده")}
                   </Badge>
                 ) : whitelabel.customDomain ? (
-                  <Badge variant="outline" className="tone-warn">در انتظار تأیید</Badge>
+                  <Badge variant="outline" className="tone-warn">{uiText("در انتظار تأیید")}</Badge>
                 ) : (
-                  <span className="text-muted-foreground">دامنه‌ای ثبت نشده</span>
+                  <span className="text-muted-foreground">{uiText("دامنه‌ای ثبت نشده")}</span>
                 )}
               </div>
               {customDomain && (
                 <div className="rounded-lg bg-[var(--brand-soft)] border border-[var(--brand)]/20 p-3 text-xs space-y-1.5">
-                  <div className="font-bold text-[var(--brand-deep)]">لینک ساب کاربران شما به این شکل می‌شود:</div>
+                  <div className="font-bold text-[var(--brand-deep)]">{uiText("لینک ساب کاربران شما به این شکل می‌شود:")}</div>
                   <code dir="ltr" className="block bg-muted rounded-md px-2 py-1.5 font-mono text-[10px] break-all border border-[var(--brand)]/20">
                     https://{customDomain}:{whitelabel.subPort || 2053}/sub/xxxxxxxx
                   </code>
@@ -682,7 +686,7 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
               )}
             </div>
             <Button onClick={save} disabled={saving} className="brand-gradient text-white hover:opacity-90 font-bold w-full">
-              {saving && <Spinner className="h-4 w-4" />} ذخیره تنظیمات برند
+              {saving && <Spinner className="h-4 w-4" />} {uiText("ذخیره تنظیمات برند")}
             </Button>
           </CardContent>
         </Card>
@@ -694,49 +698,49 @@ function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; r
           <CardContent className="p-5 space-y-4">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--brand-orange)]" />
-              تأیید مالکیت دامنه
+              {uiText("تأیید مالکیت دامنه")}
             </h3>
             <p className="text-sm text-muted-foreground">
-              برای فعال شدن سابسکریپشن روی دامنه خودتان، یک رکورد TXT در DNS دامنه اضافه کنید. به پنل مدیریت دامنه‌تان (مثلاً Cloudflare) بروید و رکورد زیر را بسازید:
+              {uiText("برای فعال شدن سابسکریپشن روی دامنه خودتان، یک رکورد TXT در DNS دامنه اضافه کنید. به پنل مدیریت دامنه‌تان (مثلاً Cloudflare) بروید و رکورد زیر را بسازید:")}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">نوع (Type)</div>
+                <div className="text-muted-foreground mb-1">{uiText("نوع (Type)")}</div>
                 <code dir="ltr" className="font-mono font-bold">TXT</code>
               </div>
               <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">نام (Name)</div>
+                <div className="text-muted-foreground mb-1">{uiText("نام (Name)")}</div>
                 <code dir="ltr" className="font-mono font-bold break-all">{txtHost}</code>
               </div>
               <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">مقدار (Value)</div>
+                <div className="text-muted-foreground mb-1">{uiText("مقدار (Value)")}</div>
                 <code dir="ltr" className="font-mono font-bold break-all">{token}</code>
               </div>
             </div>
             {verifyResult && (
               <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${verifyResult.ok ? "tone-ok" : "tone-danger"}`}>
                 {verifyResult.ok ? <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" /> : <XCircle className="h-4 w-4 mt-0.5 shrink-0" />}
-                <span>{verifyResult.msg}</span>
+                <span>{uiText(verifyResult.msg)}</span>
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={verify} disabled={verifying || !whitelabel.customDomain || whitelabel.domainVerified} variant="outline">
                 {verifying ? <Spinner className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
-                {whitelabel.domainVerified ? "دامنه تأیید شده است" : "بررسی و تأیید دامنه"}
+                {whitelabel.domainVerified ? uiText("دامنه تأیید شده است") : uiText("بررسی و تأیید دامنه")}
               </Button>
                 <div className="rounded-lg bg-[var(--brand-soft)] border border-[var(--brand)]/25 p-3 text-xs space-y-2">
-                <div className="font-bold text-[var(--brand-deep)]">تنظیمات DNS لازم (هر ۳ مورد):</div>
+                <div className="font-bold text-[var(--brand-deep)]">{uiText("تنظیمات DNS لازم (هر ۳ مورد):")}</div>
                 <ol className="list-decimal ps-4 space-y-1 text-muted-foreground">
-                  <li>رکورد TXT زیر را در DNS دامنه بسازید (برای تأیید مالکیت).</li>
+                  <li>{uiText("رکورد TXT زیر را در DNS دامنه بسازید (برای تأیید مالکیت).")}</li>
                   <li>
-                    رکورد <b>A</b> برای <code dir="ltr" className="font-mono">{customDomain}</code> با آی‌پی سرور بسازید — دامنه باید به همین سرور اشاره کند.
+                    {uiText("رکورد")} <b>A</b> {uiText("برای")} <code dir="ltr" className="font-mono">{customDomain}</code> {uiText("با آی‌پی سرور بسازید — دامنه باید به همین سرور اشاره کند.")}
                   </li>
                   <li>
-                    در Cloudflare، پروکسی دامنه را <b>روشن (ابر نارنجی)</b> کنید و SSL/TLS mode را روی <b>Full</b> بگذارید تا گواهی معتبر برای دامنه شما سرو شود.
+                    {uiText("در Cloudflare، پروکسی دامنه را")} <b>{uiText("روشن (ابر نارنجی)")}</b> {uiText("کنید و SSL/TLS mode را روی")} <b>Full</b> {uiText("بگذارید تا گواهی معتبر برای دامنه شما سرو شود.")}
                   </li>
                 </ol>
                 <p className="text-muted-foreground">
-                  نکته: پورت سابسکریپشن <code dir="ltr" className="font-mono">{whitelabel.subPort || 2053}</code> است (پورت ۴۴۳ سرور برای سرویس دیگری استفاده می‌شود).
+                  {uiText("نکته: پورت سابسکریپشن")} <code dir="ltr" className="font-mono">{whitelabel.subPort || 2053}</code> {uiText("است (پورت ۴۴۳ سرور برای سرویس دیگری استفاده می‌شود).")}
                 </p>
               </div>
             </div>
@@ -759,10 +763,18 @@ type EditForm = {
 };
 
 /** گروه‌بندی اینباندها بر اساس پنل */
+// Older bridge responses include the count or sample username in the detail.
+function mirzaStepDetail(detail: string) {
+  const match = /^(\d+) (لوکیشن آنلاین و بدون ابهام پیدا شد\.)$/u.exec(detail);
+  if (match) return faNum(match[1]) + ' ' + uiText(match[2]);
+  const prefix = 'در تنظیم پروتکل و اینباند میرزا این نام کاربری داخلی را وارد کنید: ';
+  return detail.startsWith(prefix) ? uiText(prefix) + detail.slice(prefix.length) : uiText(detail);
+}
+
 function groupByPanel(inbounds: InboundInfo[]): { panelId: string; panelName: string; items: InboundInfo[] }[] {
   const map = new Map<string, { panelId: string; panelName: string; items: InboundInfo[] }>();
   for (const i of inbounds) {
-    const g = map.get(i.panelId) || { panelId: i.panelId, panelName: i.panelName || "پنل", items: [] };
+    const g = map.get(i.panelId) || { panelId: i.panelId, panelName: i.panelName || uiText("پنل"), items: [] };
     g.items.push(i);
     map.set(i.panelId, g);
   }
@@ -774,7 +786,8 @@ function refKey(r: InboundRefForm): string {
 }
 
 function RenewalPreferenceButton({ user, onOpen }: { user: ResellerUserRow; onOpen: () => void }) {
-  const status = user.autoRenewalEnabled === true ? 'روشن' : user.autoRenewalEnabled === false ? 'خاموش' : 'نامشخص';
+  useDisplayLanguage();
+  const status = user.autoRenewalEnabled === true ? uiText('روشن') : user.autoRenewalEnabled === false ? uiText('خاموش') : uiText('نامشخص');
   const color = user.autoRenewalEnabled === true
     ? 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
     : user.autoRenewalEnabled === false
@@ -783,8 +796,8 @@ function RenewalPreferenceButton({ user, onOpen }: { user: ResellerUserRow; onOp
   return (
     <Button type="button" size="icon" variant="ghost"
       className={`border hover:text-current ${color}`}
-      title={`دورهٔ جدید و تمدید خودکار · ${status}`}
-      aria-label={`تمدید خودکار ${status} برای ${user.email}`}
+      title={uiText("دورهٔ جدید و تمدید خودکار · {0}", status)}
+      aria-label={uiText("تمدید خودکار {0} برای {1}", status, user.email)}
       onClick={onOpen}>
       <CalendarClock aria-hidden className="h-4 w-4" />
     </Button>
@@ -822,6 +835,7 @@ function UsersTab({
   onRenewalPreferenceSaved: (email: string, enabled: boolean) => void;
   onStatusSaved: (email: string, enabled: boolean) => void;
 }) {
+  useDisplayLanguage();
   const [createOpen, setCreateOpen] = useState(false);
   const [extensionOpen, setExtensionOpen] = useState(false);
   const [editing, setEditing] = useState<ResellerUserRow | null>(null);
@@ -850,7 +864,7 @@ function UsersTab({
     void api<{ groups: SubscriptionGroup[] }>(groupsEndpoint, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       if (result.ok && result.data) setGroups(result.data.groups);
-      else setGroupsError('گروه‌های اشتراک دریافت نشدند. صفحه را بازخوانی کنید.');
+      else setGroupsError(uiText('گروه‌های اشتراک دریافت نشدند. صفحه را بازخوانی کنید.'));
     });
     return () => controller.abort();
   }, []);
@@ -902,7 +916,7 @@ function UsersTab({
     a.download = `users-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
-    toast({ title: "خروجی CSV", description: `${faNum(sorted.length)} کاربر دانلود شد` });
+    toast({ title: uiText("خروجی CSV"), description: uiText("{0} کاربر دانلود شد", faNum(sorted.length)) });
   }
 
   // آنلاین‌ها، ساخت گروهی و IPهای کاربر
@@ -981,24 +995,24 @@ function UsersTab({
   const expiryCalendarDays = expiryDate ? Math.round((Date.parse(expiryDate) - Date.parse(localDateValue(new Date()))) / 86400000) : 0;
   async function createUser() {
     if (createSubmitting.current || !inboundsLoaded || waitingSelection) return;
-    if (missingSelection) { toast({ title: 'انتخاب لوکیشن تغییر کرده', description: 'گزینه‌های ناموجود را از انتخاب حذف و دوباره بررسی کنید.', variant: 'destructive' });void refreshInbounds();return; }
+    if (missingSelection) { toast({ title: uiText('انتخاب لوکیشن تغییر کرده'), description: uiText('گزینه‌های ناموجود را از انتخاب حذف و دوباره بررسی کنید.'), variant: 'destructive' });void refreshInbounds();return; }
     if (!name.trim()) {
-      toast({ title: "خطا", description: "نام کاربر را وارد کنید", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("نام کاربر را وارد کنید"), variant: "destructive" });
       return;
     }
     if (selectedInbounds.length === 0) {
-      toast({ title: "خطا", description: "حداقل یک اینباند (لوکیشن) انتخاب کنید", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("حداقل یک اینباند (لوکیشن) انتخاب کنید"), variant: "destructive" });
       return;
     }
     const nCount = Math.min(50, Math.max(1, Math.floor(parseNumberInput(count) || 1)));
     const nTraffic = Math.max(0, Math.floor(parseNumberInput(trafficGB)));
     const nIpLimit = Math.max(0, Math.floor(parseNumberInput(ipLimit)));
     if (poolLimited && nTraffic <= 0) {
-      toast({ title: "خطا", description: "پول ترافیک شما محدود است — سهمیه کاربر باید عددی مثبت باشد", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("پول ترافیک شما محدود است — سهمیه کاربر باید عددی مثبت باشد"), variant: "destructive" });
       return;
     }
     if (expiryMode === 'first-use' && (!Number.isInteger(parseNumberInput(firstUseDays)) || parseNumberInput(firstUseDays) <= 0 || parseNumberInput(firstUseDays) > 36500)) {
-      toast({ title: 'خطا', description: 'تعداد روز اعتبار را بین ۱ و ۳۶۵۰۰ وارد کنید', variant: 'destructive' });return;
+      toast({ title: uiText('خطا'), description: uiText('تعداد روز اعتبار را بین ۱ و ۳۶۵۰۰ وارد کنید'), variant: 'destructive' });return;
     }
     const validity = { expiryMode, expiryDate: expiryMode === 'first-use' ? undefined : expiryDate, expiryDays: expiryMode === 'first-use' ? parseNumberInput(firstUseDays) : undefined };
     // The server includes this attempt's existing reservation when checking a retry.
@@ -1025,8 +1039,8 @@ function UsersTab({
       createSubmitting.current = false;
       if (rb.ok && rb.data) {
         toast({
-          title: rb.data.pendingCount ? 'حساب‌ها ثبت شدند' : "ساخت گروهی انجام شد",
-          description: `${faNum(rb.data.createdCount)} آماده${rb.data.pendingCount ? ` — ${faNum(rb.data.pendingCount)} در انتظار آماده‌سازی لوکیشن‌ها` : ''}${rb.data.failedCount ? ` — ${faNum(rb.data.failedCount)} ناموفق` : ""}`,
+          title: rb.data.pendingCount ? uiText('حساب‌ها ثبت شدند') : uiText("ساخت گروهی انجام شد"),
+          description: uiText("{0} آماده{1}{2}", faNum(rb.data.createdCount), rb.data.pendingCount ? uiText(" — {0} در انتظار آماده‌سازی لوکیشن‌ها", faNum(rb.data.pendingCount)) : '', rb.data.failedCount ? uiText(" — {0} ناموفق", faNum(rb.data.failedCount)) : ""),
         });
         if (!rb.data.failedCount) {
           try { finishCreateAttempt(window.sessionStorage, session.uid, createAttempt.current.requestId); } catch { /* Storage is optional. */ }
@@ -1036,7 +1050,7 @@ function UsersTab({
         if (!rb.data.failedCount) { setName(""); setExpiryDate(""); setSelectedInbounds([]); setTrafficGB("0"); setIpLimit("0"); pickedLocation.current = false; }
         reload();
       } else {
-        toast({ title: "خطا", description: rb.error, variant: "destructive" });void refreshInbounds();
+        toast({ title: uiText("خطا"), description: rb.error, variant: "destructive" });void refreshInbounds();
       }
       return;
     }
@@ -1052,8 +1066,8 @@ function UsersTab({
       try { finishCreateAttempt(window.sessionStorage, session.uid, createAttempt.current.requestId); } catch { /* Storage is optional. */ }
       createAttempt.current = null;
       toast({
-        title: r.data.pending ? 'حساب ثبت شد' : "کاربر ساخته شد",
-        description: r.data.pending ? 'حساب در فهرست قرار گرفت؛ برخی لوکیشن‌ها هنوز آماده نیستند و خودکار پیگیری می‌شوند. ساخت را تکرار نکنید.' : r.data.subLink ? "لینک سابسکریپشن آماده است" : `شناسه کاربر: ${r.data.email}`,
+        title: r.data.pending ? uiText('حساب ثبت شد') : uiText("کاربر ساخته شد"),
+        description: r.data.pending ? uiText('حساب در فهرست قرار گرفت؛ برخی لوکیشن‌ها هنوز آماده نیستند و خودکار پیگیری می‌شوند. ساخت را تکرار نکنید.') : r.data.subLink ? uiText("لینک سابسکریپشن آماده است") : uiText("شناسه کاربر: {0}", r.data.email),
       });
       setCreateOpen(false);
       setName("");
@@ -1064,7 +1078,7 @@ function UsersTab({
       // باز کردن خودکار پنجره لینک‌ها برای کاربر تازه‌ساخته
       if (!r.data.pending) void openLinks(r.data.email, name);
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });void refreshInbounds();
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });void refreshInbounds();
     }
   }
 
@@ -1100,9 +1114,9 @@ function UsersTab({
     if (r.ok) {
       const refundedGB = r.data?.refundedGB ?? 0;
       const description = r.data?.pending
-        ? "تغییر ذخیره شد؛ همگام‌سازی لوکیشن‌ها خودکار پیگیری می‌شود و نیازی به تکرار ویرایش نیست."
-        : refundedGB > 0 ? `${faNum(refundedGB)} گیگ حجم مصرف‌نشده به موجودی پول شما برگشت.` : undefined;
-      toast({ title: "کاربر ویرایش شد", description });
+        ? uiText("تغییر ذخیره شد؛ همگام‌سازی لوکیشن‌ها خودکار پیگیری می‌شود و نیازی به تکرار ویرایش نیست.")
+        : refundedGB > 0 ? uiText("{0} گیگ حجم مصرف‌نشده به موجودی پول شما برگشت.", faNum(refundedGB)) : undefined;
+      toast({ title: uiText("کاربر ویرایش شد"), description });
       setEditing(null);
       setEditForm(null);
       if (statusOnly && typeof changes.enable === "boolean") {
@@ -1111,7 +1125,7 @@ function UsersTab({
       } else reload();
       void tools.reload();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -1119,11 +1133,11 @@ function UsersTab({
     if (!deleting) return;
     const r = await api<{ refundedGB?: number; pending?: boolean; message?: string }>(`/api/reseller/users/${encodeURIComponent(deleting.email)}`, { method: "DELETE" });
     if (r.ok) {
-      toast({ title: r.data?.pending ? 'درخواست حذف ثبت شد' : "کاربر حذف شد", description: r.data?.message || `${faNum(Math.round((r.data?.refundedGB || 0) * 100) / 100)} گیگ حجم مصرف‌نشده به موجودی شما برگشت. مصرف قبلی در حساب محفوظ ماند.` });
+      toast({ title: r.data?.pending ? uiText('درخواست حذف ثبت شد') : uiText("کاربر حذف شد"), description: r.data?.message || uiText("{0} گیگ حجم مصرف‌نشده به موجودی شما برگشت. مصرف قبلی در حساب محفوظ ماند.", faNum(Math.round((r.data?.refundedGB || 0) * 100) / 100)) });
       void tools.reload();
       reload();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
     setDeleting(null);
   }
@@ -1131,11 +1145,11 @@ function UsersTab({
   async function resetTraffic(u: ResellerUserRow) {
     const r = await api<{ pending?: boolean; message?: string }>(`/api/reseller/users/${encodeURIComponent(u.email)}/reset-traffic`, { method: "POST" });
     if (r.ok) {
-      toast({ title: r.data?.pending ? 'درخواست ریست ثبت شد' : "موفق", description: r.data?.pending ? r.data.message : "ترافیک کاربر ریست شد" });
+      toast({ title: r.data?.pending ? uiText('درخواست ریست ثبت شد') : uiText("موفق"), description: r.data?.pending ? r.data.message : uiText("ترافیک کاربر ریست شد") });
       void tools.reload();
       reload();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -1145,12 +1159,12 @@ function UsersTab({
     setCancellingReset(u.email);
     try {
       const r = await api<{ message?: string }>(`/api/reseller/users/${encodeURIComponent(u.email)}/pending-operation`, { method: 'DELETE', body: JSON.stringify({ operationId }) });
-      toast(r.ok ? { title: 'درخواست اجرا‌نشده لغو شد', description: r.data?.message } : { title: 'لغو درخواست انجام نشد', description: r.error, variant: 'destructive' });
+      toast(r.ok ? { title: uiText('درخواست اجرا‌نشده لغو شد'), description: r.data?.message } : { title: uiText('لغو درخواست انجام نشد'), description: r.error, variant: 'destructive' });
       await tools.reload();reload();
       if (r.ok && editAfter) {
         const fresh = await api<{ user: Partial<ResellerUserRow> }>(`/api/reseller/users/${encodeURIComponent(u.email)}`, { signal: AbortSignal.timeout(20000) });
         if (fresh.ok && fresh.data?.user.liveFresh) openEdit({ ...u, ...fresh.data.user });
-        else toast({ title: 'درخواست قبلی لغو شد', description: 'اطلاعات زنده هنوز تأیید نشد؛ پس از دریافت آمار، ویرایش را باز کنید.' });
+        else toast({ title: uiText('درخواست قبلی لغو شد'), description: uiText('اطلاعات زنده هنوز تأیید نشد؛ پس از دریافت آمار، ویرایش را باز کنید.') });
       }
     } finally { setCancellingReset(null); }
   }
@@ -1163,24 +1177,24 @@ function UsersTab({
       body: JSON.stringify({ enable: !u.enable }),
     });
     if (r.ok) {
-      toast({ title: r.data?.pending ? "تغییر ثبت شد" : "موفق", description: r.data?.pending ? "وضعیت در مرجع ثبت شد؛ برخی لوکیشن‌ها هنوز در انتظار همگام‌سازی هستند." : !u.enable ? "کاربر فعال شد" : "کاربر غیرفعال شد" });
+      toast({ title: r.data?.pending ? uiText("تغییر ثبت شد") : uiText("موفق"), description: r.data?.pending ? uiText("وضعیت در مرجع ثبت شد؛ برخی لوکیشن‌ها هنوز در انتظار همگام‌سازی هستند.") : !u.enable ? uiText("کاربر فعال شد") : uiText("کاربر غیرفعال شد") });
       if (!r.data?.pending) onStatusSaved(u.email, !u.enable);
       else reload();
       void tools.reload();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
     setChangingUserStatus(null);
   }
 
   function copyLink(link: string) {
-    copyText(link, "لینک سابسکریپشن");
+    copyText(link, uiText("لینک سابسکریپشن"));
   }
 
-  function copyText(text: string, label = "لینک") {
+  function copyText(text: string, label = uiText("لینک")) {
     navigator.clipboard.writeText(text).then(
-      () => toast({ title: "کپی شد", description: `${label} کپی شد` }),
-      () => toast({ title: "خطا", description: "کپی ناموفق بود", variant: "destructive" })
+      () => toast({ title: uiText("کپی شد"), description: uiText("{0} کپی شد", label) }),
+      () => toast({ title: uiText("خطا"), description: uiText("کپی ناموفق بود"), variant: "destructive" })
     );
   }
 
@@ -1195,14 +1209,14 @@ function UsersTab({
     if (r.ok && r.data) {
       setLinkData(r.data);
     } else {
-      toast({ title: "خطا", description: r.error || "دریافت لینک‌ها ناموفق بود", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error || uiText("دریافت لینک‌ها ناموفق بود"), variant: "destructive" });
     }
   }
 
   /** دوباره‌سازی لینک اشتراک — subId جدید (وقتی لینک قبلی لو رفته) */
   async function regenSub() {
     if (!linksUser || regenLoading) return;
-    if (!confirm("لینک قبلی باطل می‌شود و لینک جدید ساخته می‌شود. مطمئن هستید؟")) return;
+    if (!confirm(uiText("لینک قبلی باطل می‌شود و لینک جدید ساخته می‌شود. مطمئن هستید؟"))) return;
     setRegenLoading(true);
     const r = await api<{ ok: boolean; subId: string; subLink: string | null }>(
       `/api/reseller/users/${encodeURIComponent(linksUser.email)}/reset-sub`,
@@ -1210,7 +1224,7 @@ function UsersTab({
     );
     setRegenLoading(false);
     if (r.ok && r.data?.ok) {
-      toast({ title: "انجام شد", description: "لینک اشتراک جدید ساخته شد — لینک قبلی دیگر کار نمی‌کند." });
+      toast({ title: uiText("انجام شد"), description: uiText("لینک اشتراک جدید ساخته شد — لینک قبلی دیگر کار نمی‌کند.") });
       // بازخوانی لینک‌ها با subId جدید
       setLinksLoading(true);
       const lr = await api<UserLinkData>(`/api/reseller/users/${encodeURIComponent(linksUser.email)}/links`);
@@ -1218,7 +1232,7 @@ function UsersTab({
       if (lr.ok && lr.data) setLinkData(lr.data);
       reload(); // بازخوانی لیست کاربران با subId جدید
     } else {
-      toast({ title: "خطا", description: r.error || "دوباره‌سازی لینک ناموفق بود", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error || uiText("دوباره‌سازی لینک ناموفق بود"), variant: "destructive" });
     }
   }
 
@@ -1231,7 +1245,7 @@ function UsersTab({
       setIpsList(r.data.ips || []);
     } else {
       setIpsUser(null);
-      toast({ title: "خطا", description: r.error || "دریافت IPها ناموفق بود", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error || uiText("دریافت IPها ناموفق بود"), variant: "destructive" });
     }
   }
 
@@ -1293,15 +1307,15 @@ function UsersTab({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="text-lg font-extrabold"><T text="کاربران من"/></h2>
           <Badge variant="outline" className="bg-[var(--brand-soft)] text-[var(--brand-deep)] border-[var(--brand)]/30">
-            {faNum(users.length)} کاربر
+            {faNum(users.length)} {uiText("کاربر")}
           </Badge>
           <Badge variant="outline" className="border-green-500/40 text-green-600 dark:text-green-400 text-xs">
             <span className="inline-block h-2 w-2 rounded-full bg-green-500 animate-pulse ml-1" />
-            {faNum(onlineSet.size)} آنلاین
+            {faNum(onlineSet.size)} {uiText("آنلاین")}
           </Badge>
           {permissions.trafficPoolGB > 0 && (
             <Badge variant="outline" className="border-[var(--brand)]/40 text-[var(--brand-deep)] text-xs">
-              {permissions.usageBilling ? "ماندهٔ مصرفی" : "قابل تخصیص"}: {faNum(permissions.remainingGB)} گیگ
+              {permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")}: {faNum(permissions.remainingGB)} {uiText("گیگ")}
             </Badge>
           )}
         </div>
@@ -1313,15 +1327,15 @@ function UsersTab({
               setSearch(e.target.value);
               setPage(1);
             }}
-            placeholder="جستجو..."
+            placeholder={uiText("جستجو...")}
             className="w-36 sm:w-52"
           />
-          <Button variant="outline" onClick={exportCsv} disabled={sorted.length === 0} title="دانلود خروجی CSV">
+          <Button variant="outline" onClick={exportCsv} disabled={sorted.length === 0} title={uiText("دانلود خروجی CSV")}>
             <Download className="h-4 w-4" /> <span className="hidden sm:inline">CSV</span>
           </Button>
-          <Button variant="outline" onClick={() => setExtensionOpen(true)}>افزایش گروهی حجم و زمان</Button>
+          <Button variant="outline" onClick={() => setExtensionOpen(true)}>{uiText("افزایش گروهی حجم و زمان")}</Button>
           <Button onClick={() => { setCreateOpen(true); void refreshInbounds(); }} className="brand-gradient text-white hover:opacity-90 font-bold">
-            <Plus className="h-4 w-4" /> کاربر جدید
+            <Plus className="h-4 w-4" /> {uiText("کاربر جدید")}
           </Button>
         </div>
       </div>
@@ -1331,10 +1345,10 @@ function UsersTab({
           onFilter={id => { setGroupFilter(id); setPage(1); }} onChanged={next => { setGroups(next);setGroupsError(''); }}
           selected={users.filter(user => selectedCustomers.has(user.email)).map(user => user.email)} />
       </CustomerToolsBar>
-      {groupsError && <p role="status" className="text-xs text-muted-foreground">{groupsError}</p>}
-      {tools.error && <p role="status" className="text-xs text-muted-foreground">{tools.error}</p>}
+      {groupsError && <p role="status" className="text-xs text-muted-foreground">{uiText(groupsError)}</p>}
+      {tools.error && <p role="status" className="text-xs text-muted-foreground">{uiText(tools.error)}</p>}
       {panelError && (
-        <p role="status" className={`text-sm border rounded-md px-3 py-2 ${livePending ? 'text-muted-foreground' : 'tone-danger'}`}>{panelError}</p>
+        <p role="status" className={`text-sm border rounded-md px-3 py-2 ${livePending ? 'text-muted-foreground' : 'tone-danger'}`}>{uiText(panelError)}</p>
       )}
       {extensionOpen && <BulkExtensionDialog scope="reseller" reseller={{ id: session.uid, username: session.username }} onClose={() => setExtensionOpen(false)} onUpdated={reload} />}
 
@@ -1342,11 +1356,11 @@ function UsersTab({
         <CardContent className="p-0">
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-              <RefreshCw className="h-5 w-5 animate-spin" /> در حال دریافت اطلاعات...
+              <RefreshCw className="h-5 w-5 animate-spin" /> {uiText("در حال دریافت اطلاعات...")}
             </div>
           ) : filtered.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
-              {users.length === 0 ? "هنوز کاربری نساخته‌اید. با دکمه «کاربر جدید» شروع کنید." : "نتیجه‌ای برای جستجو پیدا نشد."}
+              {users.length === 0 ? uiText("هنوز کاربری نساخته‌اید. با دکمه «کاربر جدید» شروع کنید.") : uiText("نتیجه‌ای برای جستجو پیدا نشد.")}
             </div>
           ) : (
             <div className="max-h-[68vh] overflow-auto">
@@ -1355,24 +1369,24 @@ function UsersTab({
                   <TableRow>
                     <TableHead>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("email")}>
-                        کاربر {renderSortIcon("email")}
+                        {uiText("کاربر")} {renderSortIcon("email")}
                       </button>
                     </TableHead>
                     <TableHead><T text="پیگیری و گروه"/></TableHead>
                     <TableHead><T text="لوکیشن‌ها"/></TableHead>
                     <TableHead>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("traffic")}>
-                        ترافیک {renderSortIcon("traffic")}
+                        {uiText("ترافیک")} {renderSortIcon("traffic")}
                       </button>
                     </TableHead>
                     <TableHead>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("expiry")}>
-                        انقضا {renderSortIcon("expiry")}
+                        {uiText("انقضا")} {renderSortIcon("expiry")}
                       </button>
                     </TableHead>
                     <TableHead>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("enable")}>
-                        وضعیت {renderSortIcon("enable")}
+                        {uiText("وضعیت")} {renderSortIcon("enable")}
                       </button>
                     </TableHead>
                     <TableHead className="text-left"><T text="عملیات"/></TableHead>
@@ -1385,7 +1399,7 @@ function UsersTab({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            title={onlineSet.has(u.email) ? "آنلاین — دیدن IPها" : "آفلاین — دیدن IPها"}
+                            title={onlineSet.has(u.email) ? uiText("آنلاین — دیدن IPها") : uiText("آفلاین — دیدن IPها")}
                             onClick={() => openIps(u.email, u.name)}
                             className="shrink-0 cursor-pointer"
                           >
@@ -1402,14 +1416,14 @@ function UsersTab({
                               {alertMap.get(u.email)?.some((a) => a.type === "usage") && (
                                 <span
                                   className="inline-flex items-center h-4 px-1 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9px] font-bold"
-                                  title={`مصرف ${faNum(alertMap.get(u.email)!.find((a) => a.type === "usage")!.pct || 100)}٪ — اعلان تلگرام ارسال شد`}
+                                  title={uiText("مصرف {0}٪ — اعلان تلگرام ارسال شد", faNum(alertMap.get(u.email)!.find((a) => a.type === "usage")!.pct || 100))}
                                 >
-                                  {faNum(alertMap.get(u.email)!.find((a) => a.type === "usage")!.pct || 100)}٪+
+                                  {faNum(alertMap.get(u.email)!.find((a) => a.type === "usage")!.pct || 100)}{uiText("٪+")}
                                 </span>
                               )}
                             </div>
                             <div className="truncate text-xs text-muted-foreground" dir="ltr" title={u.email}>{u.email}</div>
-                            {!!groupsByEmail.get(u.email)?.length && <div className="mt-1 flex flex-wrap gap-1" aria-label="گروه‌های این اشتراک">
+                            {!!groupsByEmail.get(u.email)?.length && <div className="mt-1 flex flex-wrap gap-1" aria-label={uiText("گروه‌های این اشتراک")}>
                               {groupsByEmail.get(u.email)?.map(group => <Badge key={group.id} variant="outline" title={group.name}
                                 className="max-w-36 truncate text-[10px] text-teal-700 dark:text-teal-300">{group.name}</Badge>)}
                             </div>}
@@ -1432,9 +1446,9 @@ function UsersTab({
                           {alertMap.get(u.email)?.some((a) => a.type === "expiry") && (
                             <span
                               className="inline-flex items-center h-4 px-1 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9px] font-bold"
-                              title="انقضای نزدیک — اعلان تلگرام ارسال شد"
+                              title={uiText("انقضای نزدیک — اعلان تلگرام ارسال شد")}
                             >
-                              نزدیک
+                              {uiText("نزدیک")}
                             </span>
                           )}
                         </div>
@@ -1445,27 +1459,27 @@ function UsersTab({
                           <Button
                             size="icon"
                             variant="ghost"
-                            title="لینک‌ها و QR کاربر"
+                            title={uiText("لینک‌ها و QR کاربر")}
                             className="text-[var(--brand)] hover:text-[var(--brand-deep)]"
                             onClick={() => openLinks(u.email, u.name)}
                           >
                             <Link2 className="h-4 w-4" />
                           </Button>
                           {u.subLink && (
-                            <Button size="icon" variant="ghost" title="کپی لینک ساب" onClick={() => copyLink(u.subLink!)}>
+                            <Button size="icon" variant="ghost" title={uiText("کپی لینک ساب")} onClick={() => copyLink(u.subLink!)}>
                               <Copy className="h-4 w-4" />
                             </Button>
                           )}
-                          <Button size="icon" variant="ghost" title={tools.data.get(u.email)?.pendingOperation === 'RESET' ? 'ادامهٔ ریست ثبت‌شده' : 'ریست ترافیک'} disabled={tools.data.get(u.email)?.pendingOperation === 'DELETE'} onClick={() => resetTraffic(u)}>
+                          <Button size="icon" variant="ghost" title={tools.data.get(u.email)?.pendingOperation === 'RESET' ? uiText('ادامهٔ ریست ثبت‌شده') : uiText('ریست ترافیک')} disabled={tools.data.get(u.email)?.pendingOperation === 'DELETE'} onClick={() => resetTraffic(u)}>
                             <RotateCcw className="h-4 w-4" />
                           </Button>
-                          <Button size="icon" variant="ghost" disabled={!!changingUserStatus || u.liveFresh === false || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} aria-busy={changingUserStatus === u.email} title={changingUserStatus === u.email ? "در حال تغییر وضعیت" : u.enable === null ? "در انتظار وضعیت زنده" : u.enable ? "غیرفعال‌سازی" : "فعال‌سازی"} onClick={() => toggleEnable(u)}>
+                          <Button size="icon" variant="ghost" disabled={!!changingUserStatus || u.liveFresh === false || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} aria-busy={changingUserStatus === u.email} title={changingUserStatus === u.email ? uiText("در حال تغییر وضعیت") : u.enable === null ? uiText("در انتظار وضعیت زنده") : u.enable ? uiText("غیرفعال‌سازی") : uiText("فعال‌سازی")} onClick={() => toggleEnable(u)}>
                             <UserX className={`h-4 w-4 ${u.enable ? "" : "text-[var(--brand)]"}`} />
                           </Button>
-                          <Button size="icon" variant="ghost" disabled={u.liveFresh === false || u.expiryTime === null || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} title="ویرایش" aria-label={`ویرایش ${u.email}`} onClick={() => openEdit(u)}>
+                          <Button size="icon" variant="ghost" disabled={u.liveFresh === false || u.expiryTime === null || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} title={uiText("ویرایش")} aria-label={uiText("ویرایش {0}", u.email)} onClick={() => openEdit(u)}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button size="icon" variant="ghost" title="حذف" onClick={() => setDeleting(u)}>
+                          <Button size="icon" variant="ghost" title={uiText("حذف")} onClick={() => setDeleting(u)}>
                             <Trash2 className="h-4 w-4 text-red-400" />
                           </Button>
                         </div>
@@ -1478,9 +1492,9 @@ function UsersTab({
           )}
           {/* صفحه‌بندی */}
           {!loading && sorted.length > 0 && (
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-border/60 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-border/60 text-sm">
               <span className="text-xs text-muted-foreground">
-                {faNum(sorted.length)} کاربر — صفحه {faNum(safePage)} از {faNum(totalPages)}
+                {faNum(sorted.length)} {uiText("کاربر — صفحه")} {faNum(safePage)} {uiText("از")} {faNum(totalPages)}
               </span>
               <div className="flex items-center gap-1.5">
                 <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}><T text="قبلی"/></Button>
@@ -1498,8 +1512,8 @@ function UsersTab({
             <DialogTitle><T text="ساخت کاربر جدید"/></DialogTitle>
             <DialogDescription>
               {permissions.multiLocation
-                ? "حساب شما مولتی‌لوکیشن دارد — می‌توانید چند لوکیشن برای یک کاربر انتخاب کنید."
-                : "حساب شما تک‌لوکیشن است — برای هر کاربر یک لوکیشن انتخاب کنید."}
+                ? uiText("حساب شما مولتی‌لوکیشن دارد — می‌توانید چند لوکیشن برای یک کاربر انتخاب کنید.")
+                : uiText("حساب شما تک‌لوکیشن است — برای هر کاربر یک لوکیشن انتخاب کنید.")}
             </DialogDescription>
           </DialogHeader>
           <div className="grid min-w-0 grid-cols-1 gap-3 py-2">
@@ -1507,28 +1521,28 @@ function UsersTab({
             {poolLimited ? (
               <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-3 py-2.5 text-sm space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium">{permissions.usageBilling ? "ماندهٔ مصرفی از کل" : "قابل تخصیص از کل"}:</span>
+                  <span className="font-medium">{permissions.usageBilling ? uiText("ماندهٔ مصرفی از کل") : uiText("قابل تخصیص از کل")}:</span>
                   <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                  <span>مصرف واقعی: {pool.used === null ? 'در انتظار آمار' : faNum(pool.used) + ' گیگ'}</span>
-                  <span>مانده بر اساس مصرف: {pool.balance === null ? '—' : faNum(pool.balance) + ' گیگ'}</span>
-                  {!permissions.usageBilling && <span>رزرو مصرف‌نشده: {pool.unused === null ? '—' : faNum(pool.unused) + ' گیگ'}</span>}
+                  <span>{uiText("مصرف واقعی:")} {pool.used === null ? uiText('در انتظار آمار') : faNum(pool.used) + uiText(' گیگ')}</span>
+                  <span>{uiText("مانده بر اساس مصرف:")} {pool.balance === null ? '—' : faNum(pool.balance) + uiText(' گیگ')}</span>
+                  {!permissions.usageBilling && <span>{uiText("رزرو مصرف‌نشده:")} {pool.unused === null ? '—' : faNum(pool.unused) + uiText(' گیگ')}</span>}
                 </div>
                 <p className="text-[11px] text-muted-foreground">{permissions.usageBilling
-                  ? permissions.usageBlocked ? "فروش متوقف است. اعتبار مصرفی یا وضعیت دریافت آمار را بررسی کنید." : "فروش بیشتر از مانده مجاز است. با اتمام اعتبار مصرفی، همهٔ اشتراک‌های شما قطع می‌شوند."
-                  : "حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود."}</p>
-                {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم رزروشده برای عملیات باز: {faNum(Math.round(permissions.reservedGB! * 100) / 100)} گیگ · جزئیات در پیگیری عملیات</div>}
+                  ? permissions.usageBlocked ? uiText("فروش متوقف است. اعتبار مصرفی یا وضعیت دریافت آمار را بررسی کنید.") : uiText("فروش بیشتر از مانده مجاز است. با اتمام اعتبار مصرفی، همهٔ اشتراک‌های شما قطع می‌شوند.")
+                  : uiText("حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود.")}</p>
+                {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">{uiText("حجم رزروشده برای عملیات باز:")} {faNum(Math.round(permissions.reservedGB! * 100) / 100)} {uiText("گیگ · جزئیات در پیگیری عملیات")}</div>}
                 {permissions.consumedGB > 0 && (
                   <div className="text-[11px] text-muted-foreground">
-                    مصرف قطعی (کاربران حذف/ریست‌شده): {faNum(Math.round(permissions.consumedGB * 100) / 100)} گیگ — به پول شما برنمی‌گردد
+                    {uiText("مصرف قطعی (کاربران حذف/ریست‌شده):")} {faNum(Math.round(permissions.consumedGB * 100) / 100)} {uiText("گیگ — به پول شما برنمی‌گردد")}
                   </div>
                 )}
-                {(permissions.forfeitedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">حجم غیرقابل‌برگشت: {faNum(Math.round(permissions.forfeitedGB! * 100) / 100)} گیگ — جدا از مصرف واقعی</div>}
+                {(permissions.forfeitedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">{uiText("حجم غیرقابل‌برگشت:")} {faNum(Math.round(permissions.forfeitedGB! * 100) / 100)} {uiText("گیگ — جدا از مصرف واقعی")}</div>}
               </div>
             ) : (
               <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                پول ترافیک شما نامحدود است — هر سهمیه‌ای بخواهید بدهید.
+                {uiText("پول ترافیک شما نامحدود است — هر سهمیه‌ای بخواهید بدهید.")}
               </div>
             )}
             <details className="min-w-0 rounded-lg border px-3 py-2">
@@ -1548,67 +1562,67 @@ function UsersTab({
               }} />
             </details>
             <div className="space-y-2">
-              <Label>تعداد — بیشتر از ۱ یعنی ساخت گروهی (تا ۵۰)</Label>
+              <Label>{uiText("تعداد — بیشتر از ۱ یعنی ساخت گروهی (تا ۵۰)")}</Label>
               <NumberInput
                 value={count}
                 onValueChange={(v) => setCount(v)}
               />
               {parseNumberInput(count) > 1 && (
                 <p className="text-xs text-muted-foreground" dir="ltr">
-                  {name || "shop"}01 … {name || "shop"}{faNum(count)} — شماره خودکار اضافه می‌شود
+                  {name || "shop"}01 … {name || "shop"}{faNum(count)} {uiText("— شماره خودکار اضافه می‌شود")}
                 </p>
               )}
             </div>
             <div className="space-y-2">
-              <Label>{parseNumberInput(count) > 1 ? "پیشوند نام کاربرها (حروف انگلیسی)" : "نام کاربر (حروف انگلیسی، عدد، - و _)"}</Label>
+              <Label>{parseNumberInput(count) > 1 ? uiText("پیشوند نام کاربرها (حروف انگلیسی)") : uiText("نام کاربر (حروف انگلیسی، عدد، - و _)")}</Label>
               <div className="flex min-w-0 gap-2">
-                <Input dir="ltr" className="latin-input min-w-0 flex-1" aria-label="نام کاربر جدید"
+                <Input dir="ltr" className="latin-input min-w-0 flex-1" aria-label={uiText("نام کاربر جدید")}
                   value={name} onChange={(e) => setName(e.target.value)} placeholder="Ali-Shop" />
                 <Button type="button" variant="outline" size="icon" className="shrink-0" disabled={busy}
-                  title="ساخت نام تصادفی شش‌رقمی" aria-label="ساخت نام تصادفی شش‌رقمی"
+                  title={uiText("ساخت نام تصادفی شش‌رقمی")} aria-label={uiText("ساخت نام تصادفی شش‌رقمی")}
                   onClick={() => setName(randomCustomerName(name))}><Dices aria-hidden className="size-5" /></Button>
               </div>
-              <p className="text-xs text-muted-foreground">حروف بزرگ و کوچک انگلیسی، عدد، خط تیره و آندرلاین مجاز است</p>
+              <p className="text-xs text-muted-foreground">{uiText("حروف بزرگ و کوچک انگلیسی، عدد، خط تیره و آندرلاین مجاز است")}</p>
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-2 min-w-0">
               <div className="min-w-0 space-y-2">
-                <Label>حجم (گیگ) {poolLimited ? "— الزامی" : "— ۰ = نامحدود"}</Label>
+                <Label>{uiText("حجم (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
                 <NumberInput
-                  placeholder="مثلاً ۳۰"
+                  placeholder={uiText("مثلاً ۳۰")}
                   value={trafficGB}
                   onValueChange={setTrafficGB}
                 />
               </div>
               {permissions.allowIpLimit && (
                 <div className="space-y-2">
-                  <Label>دستگاه (۰ = نامحدود)</Label>
+                  <Label>{uiText("دستگاه (۰ = نامحدود)")}</Label>
                   <NumberInput value={ipLimit} onValueChange={setIpLimit} />
                 </div>
               )}
-              <div aria-label="انتخاب سریع حجم" className="col-span-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 overscroll-x-contain" tabIndex={0} role="group">
+              <div aria-label={uiText("انتخاب سریع حجم")} className="col-span-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 overscroll-x-contain" tabIndex={0} role="group">
                 {[5, 10, 15, 20, 30, 40, 50, 100]
                   .filter((g) => !poolLimited || permissions.usageBilling || g <= permissions.remainingGB)
                   .map((g) => (
                     <Button key={g} type="button" className="shrink-0 h-9 px-3" aria-pressed={parseNumberInput(trafficGB) === g} size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
-                      {faNum(g)} گیگ
+                      {faNum(g)} {uiText("گیگ")}
                     </Button>
                   ))}
               </div>
               {poolLimited && !permissions.usageBilling && (
-                <p className="col-span-2 text-xs text-muted-foreground">قابل تخصیص: {faNum(permissions.remainingGB)} گیگ</p>
+                <p className="col-span-2 text-xs text-muted-foreground">{uiText("قابل تخصیص:")} {faNum(permissions.remainingGB)} {uiText("گیگ")}</p>
               )}
             </div>
             <div className="space-y-2">
               <Label><T text="شروع اعتبار"/></Label>
-              <select aria-label="شروع اعتبار کاربر" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now"><T text="از زمان ساخت / تاریخ ثابت"/></option><option value="first-use"><T text="از اولین اتصال"/></option></select>
-              {expiryMode === 'first-use' ? <label className="block text-sm"><T text="تعداد روز از اولین اتصال"/><Input aria-label="روز اعتبار از اولین اتصال" type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
-              <p className="text-xs text-muted-foreground">{expiryMode === 'first-use' ? 'تا اولین اتصال، روزهای اعتبار کم نمی‌شود.' : 'تاریخ خالی = نامحدود'}</p>
+              <select aria-label={uiText("شروع اعتبار کاربر")} className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now"><T text="از زمان ساخت / تاریخ ثابت"/></option><option value="first-use"><T text="از اولین اتصال"/></option></select>
+              {expiryMode === 'first-use' ? <label className="block text-sm"><T text="تعداد روز از اولین اتصال"/><Input aria-label={uiText("روز اعتبار از اولین اتصال")} type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
+              <p className="text-xs text-muted-foreground">{expiryMode === 'first-use' ? uiText('تا اولین اتصال، روزهای اعتبار کم نمی‌شود.') : uiText('تاریخ خالی = نامحدود')}</p>
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { d: 30, l: "۱ ماه" },
-                  { d: 60, l: "۲ ماه" },
-                  { d: 90, l: "۳ ماه" },
-                  { d: 180, l: "۶ ماه" },
+                  { d: 30, l: uiText("۱ ماه") },
+                  { d: 60, l: uiText("۲ ماه") },
+                  { d: 90, l: uiText("۳ ماه") },
+                  { d: 180, l: uiText("۶ ماه") },
                 ].map((p) => (
                   <Button
                     key={p.d}
@@ -1623,17 +1637,17 @@ function UsersTab({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>اینباندها (لوکیشن‌ها) {permissions.multiLocation ? "— چندگانه" : ""}</Label>
-              {!inboundsLoaded && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>در حال بررسی لوکیشن‌ها… انتخاب‌ها محفوظ است.</span><Button type="button" size="sm" variant="outline" onClick={() => void refreshInbounds()}>بازخوانی</Button></div>}
-              {waitingSelection && inboundsLoaded && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">این انتخاب در حال همگام‌سازی است. کمی صبر کنید یا لوکیشن دیگری انتخاب کنید.</p>}
-              {missingSelection && <div role="status" className="rounded-lg border border-amber-500/30 p-2 text-xs space-y-2"><p>بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند. انتخاب شما بدون تأیید تغییر نمی‌کند.</p><Button type="button" size="sm" variant="outline" onClick={() => setSelectedInbounds(previous => previous.filter(r => selectableKeys.has(refKey(r))))}>حذف گزینه‌های ناموجود از انتخاب</Button></div>}
+              <Label>{uiText("اینباندها (لوکیشن‌ها)")} {permissions.multiLocation ? uiText("— چندگانه") : ""}</Label>
+              {!inboundsLoaded && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{uiText("در حال بررسی لوکیشن‌ها… انتخاب‌ها محفوظ است.")}</span><Button type="button" size="sm" variant="outline" onClick={() => void refreshInbounds()}>{uiText("بازخوانی")}</Button></div>}
+              {waitingSelection && inboundsLoaded && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{uiText("این انتخاب در حال همگام‌سازی است. کمی صبر کنید یا لوکیشن دیگری انتخاب کنید.")}</p>}
+              {missingSelection && <div role="status" className="rounded-lg border border-amber-500/30 p-2 text-xs space-y-2"><p>{uiText("بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند. انتخاب شما بدون تأیید تغییر نمی‌کند.")}</p><Button type="button" size="sm" variant="outline" onClick={() => setSelectedInbounds(previous => previous.filter(r => selectableKeys.has(refKey(r))))}>{uiText("حذف گزینه‌های ناموجود از انتخاب")}</Button></div>}
               {inbounds.length === 0 ? (
-                inboundsLoaded && <p className="text-sm text-muted-foreground">فعلاً لوکیشن آنلاین و قابل استفاده‌ای در دسترس نیست؛ فهرست خودکار به‌روز می‌شود.</p>
+                inboundsLoaded && <p className="text-sm text-muted-foreground">{uiText("فعلاً لوکیشن آنلاین و قابل استفاده‌ای در دسترس نیست؛ فهرست خودکار به‌روز می‌شود.")}</p>
               ) : (
                 <div className="space-y-3 max-h-52 overflow-y-auto rounded-xl border border-border p-2.5">
                   {groupByPanel(inbounds).map((g) => (
                     <div key={g.panelId}>
-                      <div className="text-[11px] font-bold text-[var(--brand-deep)] mb-1.5">{g.panelName}</div>
+                      <div className="text-[11px] font-bold text-[var(--brand-deep)] mb-1.5">{g.panelName === 'سرویس' ? uiText('سرویس') : g.panelName}</div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {g.items.map((i) => {
                           const selected = selectedInbounds.some((x) => refKey(x) === refKey({ panelId: g.panelId, inboundId: i.inboundId }));
@@ -1666,7 +1680,7 @@ function UsersTab({
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}><T text="انصراف"/></Button>
             <Button onClick={createUser} disabled={busy || permissions.usageBlocked || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? `ساخت ${faNum(parseNumberInput(count))} کاربر` : "ساخت کاربر"}
+              {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? uiText("ساخت {0} کاربر", faNum(parseNumberInput(count))) : uiText("ساخت کاربر")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1676,10 +1690,10 @@ function UsersTab({
       <Dialog open={!!bulkResult} onOpenChange={(o) => !o && setBulkResult(null)}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>نتیجه ساخت گروهی</DialogTitle>
+            <DialogTitle>{uiText("نتیجه ساخت گروهی")}</DialogTitle>
             <DialogDescription>
               {bulkResult &&
-                `${faNum(bulkResult.created.length)} کاربر ساخته شد${bulkResult.failed.length ? ` — ${faNum(bulkResult.failed.length)} ناموفق` : ""}`}
+                uiText("{0} کاربر ساخته شد{1}", faNum(bulkResult.created.length), bulkResult.failed.length ? uiText(" — {0} ناموفق", faNum(bulkResult.failed.length)) : "")}
             </DialogDescription>
           </DialogHeader>
           {bulkResult && (
@@ -1690,10 +1704,10 @@ function UsersTab({
                   variant="outline"
                   onClick={() => {
                     const all = bulkResult.created.map((c) => c.subLink).filter(Boolean).join("\n");
-                    if (all) copyText(all, "همه لینک‌های ساب");
+                    if (all) copyText(all, uiText("همه لینک‌های ساب"));
                   }}
                 >
-                  <Copy className="h-4 w-4" /> کپی همه لینک‌های ساب
+                  <Copy className="h-4 w-4" /> {uiText("کپی همه لینک‌های ساب")}
                 </Button>
               </div>
               <div className="rounded-xl border border-border max-h-72 overflow-y-auto">
@@ -1712,8 +1726,8 @@ function UsersTab({
                           <Button
                             size="icon"
                             variant="ghost"
-                            title="کپی لینک ساب"
-                            onClick={() => c.subLink && copyText(c.subLink, "لینک ساب")}
+                            title={uiText("کپی لینک ساب")}
+                            onClick={() => c.subLink && copyText(c.subLink, uiText("لینک ساب"))}
                           >
                             <Copy className="h-4 w-4" />
                           </Button>
@@ -1723,7 +1737,7 @@ function UsersTab({
                     {bulkResult.failed.map((f) => (
                       <TableRow key={f.name}>
                         <TableCell className="text-xs text-red-400" dir="ltr">{f.name}</TableCell>
-                        <TableCell className="text-xs text-red-400 text-left" dir="rtl">{f.error}</TableCell>
+                        <TableCell className="text-xs text-red-400 text-left" dir={displayDirection()}>{uiText(f.error)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1741,21 +1755,21 @@ function UsersTab({
       <Dialog open={!!ipsUser} onOpenChange={(o) => !o && setIpsUser(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>IPهای کاربر: {ipsUser?.name || ipsUser?.email}</DialogTitle>
+            <DialogTitle>{uiText("IPهای کاربر:")} {ipsUser?.name || ipsUser?.email}</DialogTitle>
             <DialogDescription dir="ltr">{ipsUser?.email}</DialogDescription>
           </DialogHeader>
           <div className="py-2">
             {ipsList === null ? (
               <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
-                <RefreshCw className="h-5 w-5 animate-spin" /> در حال دریافت...
+                <RefreshCw className="h-5 w-5 animate-spin" /> {uiText("در حال دریافت...")}
               </div>
             ) : ipsList.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">
-                هنوز IPای برای این کاربر ثبت نشده — وقتی دستگاهی متصل شود اینجا نمایش داده می‌شود.
+                {uiText("هنوز IPای برای این کاربر ثبت نشده — وقتی دستگاهی متصل شود اینجا نمایش داده می‌شود.")}
               </p>
             ) : (
               <div className="space-y-1.5">
-                <p className="text-xs text-muted-foreground">{faNum(ipsList.length)} IP ثبت‌شده:</p>
+                <p className="text-xs text-muted-foreground">{faNum(ipsList.length)} {uiText("IP ثبت‌شده:")}</p>
                 {ipsList.map((ip) => (
                   <div key={ip} className="flex items-center justify-between rounded-lg border border-border px-3 py-1.5">
                     <span className="text-sm font-medium" dir="ltr">{ip}</span>
@@ -1778,13 +1792,13 @@ function UsersTab({
       <Dialog open={!!editing && !!editForm} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>ویرایش کاربر: {editing?.name || editing?.email}</DialogTitle>
+            <DialogTitle>{uiText("ویرایش کاربر:")} {editing?.name || editing?.email}</DialogTitle>
             <DialogDescription dir="ltr">{editing?.email}</DialogDescription>
           </DialogHeader>
           {editing && (
             <details className="min-w-0 rounded-xl border px-3 py-2" open={editRenewalOpen}
               onToggle={event => setEditRenewalOpen(event.currentTarget.open)}>
-              <summary className="cursor-pointer text-sm font-medium">بستهٔ جدید و سهمیهٔ دورهٔ قبلی</summary>
+              <summary className="cursor-pointer text-sm font-medium">{uiText("بستهٔ جدید و سهمیهٔ دورهٔ قبلی")}</summary>
               {editRenewalOpen && <EditRenewal key={editing.email} email={editing.email} quota={editing.trafficGB ?? editing.totalGB ?? 0} onRenewed={() => {
                 setEditing(current => current?.email === editing.email ? null : current);
                 reload();
@@ -1794,40 +1808,40 @@ function UsersTab({
           )}
           {editForm && (
             <div className="grid gap-4 py-2">
-              {editing && tools.data.get(editing.email)?.pendingUpdate && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-xs text-amber-700 dark:text-amber-300">ویرایش قبلی هنوز کامل نشده است. سهمیهٔ همان ویرایش در فرم قرار گرفته است؛ برای پیگیری دوباره ذخیره کنید. مصرف کاربر ریست نمی‌شود.</p>}
+              {editing && tools.data.get(editing.email)?.pendingUpdate && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-xs text-amber-700 dark:text-amber-300">{uiText("ویرایش قبلی هنوز کامل نشده است. سهمیهٔ همان ویرایش در فرم قرار گرفته است؛ برای پیگیری دوباره ذخیره کنید. مصرف کاربر ریست نمی‌شود.")}</p>}
               <div className="space-y-2">
                 <Label><T text="نام/یادداشت"/></Label>
                 <Input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>سهمیه ترافیک (گیگ) {poolLimited ? "— الزامی" : "— ۰ = نامحدود"}</Label>
+                  <Label>{uiText("سهمیه ترافیک (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
                   <NumberInput
-                    aria-label="سهمیهٔ کاربر در ویرایش"
+                    aria-label={uiText("سهمیهٔ کاربر در ویرایش")}
                     value={editForm.trafficGB}
                     onValueChange={(v) => setEditForm({ ...editForm, trafficGB: v })}
                   />
                   <div className="flex flex-wrap gap-1.5">
                     {[10, 20, 30, 40, 50, 100].map((g) => (
                       <Button key={g} type="button" size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, trafficGB: String(g) })}>
-                        {faNum(g)} گیگ
+                        {faNum(g)} {uiText("گیگ")}
                       </Button>
                     ))}
                   </div>
                   {poolLimited && !permissions.usageBilling && (
                     <p className="text-xs text-muted-foreground">
-                      سهمیه فعلی این کاربر: {faNum(editing?.trafficGB || 0)} گیگ — حداکثر سهمیه با احتساب حجم فعلی: {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} گیگ
+                      {uiText("سهمیه فعلی این کاربر:")} {faNum(editing?.trafficGB || 0)} {uiText("گیگ — حداکثر سهمیه با احتساب حجم فعلی:")} {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} {uiText("گیگ")}
                     </p>
                   )}
                 </div>
                 {permissions.allowIpLimit && (
                   <div className="space-y-2">
-                    <Label>تعداد دستگاه (خالی = بدون تغییر)</Label>
+                    <Label>{uiText("تعداد دستگاه (خالی = بدون تغییر)")}</Label>
                     <NumberInput
                       value={editForm.ipLimit}
                       onValueChange={(v) => setEditForm({ ...editForm, ipLimit: v })}
                     />
-                    <p className="text-xs text-muted-foreground">فقط برای تغییر پر کنید؛ ۰ یعنی بدون محدودیت</p>
+                    <p className="text-xs text-muted-foreground">{uiText("فقط برای تغییر پر کنید؛ ۰ یعنی بدون محدودیت")}</p>
                   </div>
                 )}
               </div>
@@ -1836,9 +1850,9 @@ function UsersTab({
                 <Input id="edit-expiry-date" dir="ltr" className="latin-input" type="date" value={editForm.expiryDate} onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value, extraDays: "" })} />
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    { d: 30, l: "۱ ماه" },
-                    { d: 60, l: "۲ ماه" },
-                    { d: 90, l: "۳ ماه" },
+                    { d: 30, l: uiText("۱ ماه") },
+                    { d: 60, l: uiText("۲ ماه") },
+                    { d: 90, l: uiText("۳ ماه") },
                   ].map((p) => (
                     <Button key={p.d} type="button" size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, expiryDate: new Date(Date.now() + p.d * 86400000).toISOString().slice(0, 10), extraDays: "" })}>
                       {p.l}
@@ -1850,11 +1864,11 @@ function UsersTab({
                   <NumberInput id="edit-extra-days" value={editForm.extraDays} onValueChange={v => setEditForm({
                     ...editForm, extraDays: v,
                     expiryDate: originalExpiryDate,
-                  })} placeholder="مثلاً ۵" allowDecimal aria-invalid={invalidExtraDays} aria-describedby="edit-extra-days-help" />
+                  })} placeholder={uiText("مثلاً ۵")} allowDecimal aria-invalid={invalidExtraDays} aria-describedby="edit-extra-days-help" />
                   <p id="edit-extra-days-help" className="text-xs leading-5 text-muted-foreground">
-                    {invalidExtraDays ? "تعداد روز باید عدد صحیح بین ۱ تا ۳۶۵۰۰ باشد." : editing.expiryTime > 0
-                      ? "به تاریخ انقضای فعلی اضافه می‌شود. سهمیه و مصرف این دوره حفظ می‌شود."
-                      : "به مدت اعتبار از اولین اتصال اضافه می‌شود."}
+                    {invalidExtraDays ? uiText("تعداد روز باید عدد صحیح بین ۱ تا ۳۶۵۰۰ باشد.") : editing.expiryTime > 0
+                      ? uiText("به تاریخ انقضای فعلی اضافه می‌شود. سهمیه و مصرف این دوره حفظ می‌شود.")
+                      : uiText("به مدت اعتبار از اولین اتصال اضافه می‌شود.")}
                   </p>
                 </div>}
               </div>
@@ -1863,11 +1877,11 @@ function UsersTab({
                 <Switch checked={editForm.enable} onCheckedChange={(v) => setEditForm({ ...editForm, enable: v })} />
               </div>
               <div className="space-y-2">
-                <Label>لوکیشن‌ها {permissions.multiLocation ? "(چندگانه — حتی بین پنل‌ها)" : "(تکی)"}</Label>
+                <Label>{uiText("لوکیشن‌ها")} {permissions.multiLocation ? uiText("(چندگانه — حتی بین پنل‌ها)") : uiText("(تکی)")}</Label>
                 <div className="space-y-2.5 max-h-44 overflow-y-auto rounded-xl border border-border p-2.5">
                   {groupByPanel(inbounds).map((g) => (
                     <div key={g.panelId}>
-                      <div className="text-[11px] font-bold text-[var(--brand-deep)] mb-1">{g.panelName}</div>
+                      <div className="text-[11px] font-bold text-[var(--brand-deep)] mb-1">{g.panelName === 'سرویس' ? uiText('سرویس') : g.panelName}</div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {g.items.map((i) => {
                           const selected = editForm.inbounds.some((x) => refKey(x) === refKey({ panelId: g.panelId, inboundId: i.inboundId }));
@@ -1911,7 +1925,7 @@ function UsersTab({
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}><T text="انصراف"/></Button>
             <Button onClick={saveEdit} disabled={busy || invalidExtraDays} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {busy && <Spinner className="h-4 w-4" />} ذخیره
+              {busy && <Spinner className="h-4 w-4" />} {uiText("ذخیره")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1930,7 +1944,7 @@ function UsersTab({
       >
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>لینک‌های کاربر: {linksUser?.name || linksUser?.email}</DialogTitle>
+            <DialogTitle>{uiText("لینک‌های کاربر:")} {linksUser?.name || linksUser?.email}</DialogTitle>
             <DialogDescription dir="ltr" className="break-all">{linksUser?.email}</DialogDescription>
           </DialogHeader>
           {linksLoading ? (
@@ -1943,41 +1957,41 @@ function UsersTab({
               {linkData.subLink ? (
                 <div className="space-y-2">
                   <div className="text-sm font-bold flex items-center gap-1.5">
-                    <Link2 className="h-4 w-4 text-[var(--brand)]" /> لینک اصلی سابسکریپشن
+                    <Link2 className="h-4 w-4 text-[var(--brand)]" /> {uiText("لینک اصلی سابسکریپشن")}
                   </div>
                   <code dir="ltr" className="block bg-muted rounded-lg px-2.5 py-2 font-mono text-[10px] break-all border border-border">
                     {linkData.subLink}
                   </code>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" onClick={() => copyText(linkData.subLink!, "لینک ساب")}>
-                      <Copy className="h-3.5 w-3.5" /> کپی
+                    <Button size="sm" variant="outline" onClick={() => copyText(linkData.subLink!, uiText("لینک ساب"))}>
+                      <Copy className="h-3.5 w-3.5" /> {uiText("کپی")}
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => setQrLink(qrLink === linkData.subLink ? null : linkData.subLink!)}>
                       <QrCode className="h-3.5 w-3.5" /> QR
                     </Button>
                     {v2boxLink && (
                       <Button size="sm" variant="outline" asChild>
-                        <a href={v2boxLink}>افزودن با نام در V2Box</a>
+                        <a href={v2boxLink}>{uiText("افزودن با نام در V2Box")}</a>
                       </Button>
                     )}
                     {linkData.subId && (
-                      <Button size="sm" variant="outline" title="صفحه اختصاصی کاربر — آمار و QR و دانلود اپ" onClick={() => window.open(`/s/${linkData.subId}`, "_blank")}>
-                        <UserCircle className="h-3.5 w-3.5" /> صفحه آمار کاربر
+                      <Button size="sm" variant="outline" title={uiText("صفحه اختصاصی کاربر — آمار و QR و دانلود اپ")} onClick={() => window.open(`/s/${linkData.subId}`, "_blank")}>
+                        <UserCircle className="h-3.5 w-3.5" /> {uiText("صفحه آمار کاربر")}
                       </Button>
                     )}
                     <Button
                       size="sm"
                       variant="outline"
                       className="tone-warn"
-                      title="لینک قبلی باطل و لینک جدید ساخته می‌شود — برای وقتی لینک لو رفته"
+                      title={uiText("لینک قبلی باطل و لینک جدید ساخته می‌شود — برای وقتی لینک لو رفته")}
                       disabled={regenLoading}
                       onClick={regenSub}
                     >
-                      {regenLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} لینک جدید
+                      {regenLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} {uiText("لینک جدید")}
                     </Button>
                   </div>
                   <p className="text-[11px] text-muted-foreground leading-5">
-                    برای ارسال گزینهٔ «افزودن با نام در V2Box» به مشتری، صفحهٔ آمار کاربر را بفرستید.
+                    {uiText("برای ارسال گزینهٔ «افزودن با نام در V2Box» به مشتری، صفحهٔ آمار کاربر را بفرستید.")}
                   </p>
                   {qrLink === linkData.subLink && (
                     <div className="flex justify-center p-3 bg-card rounded-xl border border-border">
@@ -1987,7 +2001,7 @@ function UsersTab({
                 </div>
               ) : (
                 <p className="text-xs tone-warn rounded-lg border border-border px-3 py-2">
-                  لینک ساب در دسترس نیست — از لینک‌های اتصال مستقیم زیر استفاده کنید.
+                  {uiText("لینک ساب در دسترس نیست — از لینک‌های اتصال مستقیم زیر استفاده کنید.")}
                 </p>
               )}
 
@@ -1995,17 +2009,17 @@ function UsersTab({
               <div className="space-y-2">
                 <div className="text-sm font-bold flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
-                    <Globe className="h-4 w-4 text-[var(--brand-orange)]" /> لینک‌های اتصال (V2Ray)
+                    <Globe className="h-4 w-4 text-[var(--brand-orange)]" /> {uiText("لینک‌های اتصال (V2Ray)")}
                   </span>
                   {linkData.links.length > 0 && (
-                    <Button size="sm" variant="outline" onClick={() => copyText(linkData.links.map((l) => l.uri).join("\n"), "همه لینک‌ها")}>
-                      <Copy className="h-3.5 w-3.5" /> کپی همه
+                    <Button size="sm" variant="outline" onClick={() => copyText(linkData.links.map((l) => l.uri).join("\n"), uiText("همه لینک‌ها"))}>
+                      <Copy className="h-3.5 w-3.5" /> {uiText("کپی همه")}
                     </Button>
                   )}
                 </div>
                 {linkData.links.length === 0 ? (
                   <p className="text-xs text-muted-foreground rounded-lg border border-border p-3">
-                    لینکی برای این کاربر یافت نشد — اگر تازه ساخته شده چند لحظه بعد دوباره باز کنید.
+                    {uiText("لینکی برای این کاربر یافت نشد — اگر تازه ساخته شده چند لحظه بعد دوباره باز کنید.")}
                   </p>
                 ) : (
                   <div className="space-y-2.5">
@@ -2017,7 +2031,7 @@ function UsersTab({
                             <span className="text-xs font-semibold truncate" dir="ltr">{l.remark}</span>
                           </div>
                           <div className="flex gap-1 shrink-0">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" title="کپی لینک" onClick={() => copyText(l.uri, "لینک اتصال")}>
+                            <Button size="icon" variant="ghost" className="h-7 w-7" title={uiText("کپی لینک")} onClick={() => copyText(l.uri, uiText("لینک اتصال"))}>
                               <Copy className="h-3.5 w-3.5" />
                             </Button>
                             <Button size="icon" variant="ghost" className="h-7 w-7" title="QR" onClick={() => setQrLink(qrLink === l.uri ? null : l.uri)}>
@@ -2040,7 +2054,7 @@ function UsersTab({
               </div>
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground text-center py-6">اطلاعاتی برای نمایش نیست</p>
+            <p className="text-sm text-muted-foreground text-center py-6">{uiText("اطلاعاتی برای نمایش نیست")}</p>
           )}
         </DialogContent>
       </Dialog>
@@ -2049,10 +2063,10 @@ function UsersTab({
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>حذف کاربر {deleting?.name || deleting?.email}؟</AlertDialogTitle>
+            <AlertDialogTitle>{uiText("حذف کاربر")} {deleting?.name || deleting?.email}؟</AlertDialogTitle>
             <AlertDialogDescription>
-              کاربر از همه لوکیشن‌های سامانه حذف می‌شود و دسترسی او قطع خواهد شد. این عمل قابل بازگشت نیست.
-              {' '}فقط حجم مصرف‌نشدهٔ حساب با بیش از ۷ روز اعتبار باقی‌مانده، پس از تأیید حذف کامل برمی‌گردد. حسابِ هفتهٔ آخر یا منقضی‌شده برگشت حجم ندارد.
+              {uiText("کاربر از همه لوکیشن‌های سامانه حذف می‌شود و دسترسی او قطع خواهد شد. این عمل قابل بازگشت نیست.")}
+              {' '}{uiText("فقط حجم مصرف‌نشدهٔ حساب با بیش از ۷ روز اعتبار باقی‌مانده، پس از تأیید حذف کامل برمی‌گردد. حسابِ هفتهٔ آخر یا منقضی‌شده برگشت حجم ندارد.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2084,6 +2098,7 @@ function formatSpeed(bps: number): string {
 }
 
 function LiveSpeedCard() {
+  useDisplayLanguage();
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
@@ -2097,7 +2112,7 @@ function LiveSpeedCard() {
         setStatus(r.data);
         setErr("");
       } else {
-        setErr(r.error || "عدم دسترسی به سرور");
+        setErr(r.error || uiText("عدم دسترسی به سرور"));
       }
     }
     void poll();
@@ -2117,14 +2132,14 @@ function LiveSpeedCard() {
           </span>
           <div>
             <div className="text-sm font-bold flex items-center gap-1.5">
-              سرعت لحظه‌ای شبکه
-              <span className="inline-block h-2 w-2 rounded-full bg-green-500 animate-pulse" title="به‌روزرسانی هر ۳ ثانیه" />
+              {uiText("سرعت لحظه‌ای شبکه")}
+              <span className="inline-block h-2 w-2 rounded-full bg-green-500 animate-pulse" title={uiText("به‌روزرسانی هر ۳ ثانیه")} />
             </div>
-            <div className="text-xs text-muted-foreground">مجموع ترافیک زنده سرور — به‌روزرسانی خودکار</div>
+            <div className="text-xs text-muted-foreground">{uiText("مجموع ترافیک زنده سرور — به‌روزرسانی خودکار")}</div>
           </div>
         </div>
         {err ? (
-          <span className="text-xs tone-danger">{err}</span>
+          <span className="text-xs tone-danger">{uiText(err)}</span>
         ) : !status ? (
           <Spinner className="text-muted-foreground" />
         ) : (
@@ -2138,10 +2153,10 @@ function LiveSpeedCard() {
               <span className="font-extrabold">{formatSpeed(status.down)}</span>
             </div>
             <div className="text-xs text-muted-foreground">
-              CPU: {faNum(Math.round(status.cpu))}٪ · TCP: {faNum(status.tcpCount)} ·{" "}
-              {status.xrayRunning ? <span className="text-emerald-500">Xray فعال</span> : <span className="text-red-500">Xray متوقف!</span>}
+              CPU: {faNum(Math.round(status.cpu))}{uiText("٪ · TCP:")} {faNum(status.tcpCount)} ·{" "}
+              {status.xrayRunning ? <span className="text-emerald-500">{uiText("Xray فعال")}</span> : <span className="text-red-500">{uiText("Xray متوقف!")}</span>}
             </div>
-            <Button size="icon" variant="ghost" className="h-7 w-7" title="به‌روزرسانی" onClick={() => setTick((t) => t + 1)}>
+            <Button size="icon" variant="ghost" className="h-7 w-7" title={uiText("به‌روزرسانی")} onClick={() => setTick((t) => t + 1)}>
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -2153,6 +2168,7 @@ function LiveSpeedCard() {
 
 // ---------- تنظیمات حساب نماینده (رمز + 2FA + تلگرام) ----------
 function AccountSettingsTab({ username }: { username: string }) {
+  useDisplayLanguage();
   // ---- رمز ----
   const [curPass, setCurPass] = useState("");
   const [newPass, setNewPass] = useState("");
@@ -2213,23 +2229,23 @@ function AccountSettingsTab({ username }: { username: string }) {
 
   function copyBridgeUrl() {
     navigator.clipboard.writeText(bridgeUrl).then(
-      () => toast({ title: "کپی شد", description: "آدرس پنل برای ربات کپی شد" }),
-      () => toast({ title: "خطا", description: "کپی ناموفق بود", variant: "destructive" })
+      () => toast({ title: uiText("کپی شد"), description: uiText("آدرس پنل برای ربات کپی شد") }),
+      () => toast({ title: uiText("خطا"), description: uiText("کپی ناموفق بود"), variant: "destructive" })
     );
   }
 
   async function copyBridgeValue(value: string) {
-    try { await navigator.clipboard.writeText(value);toast({ title: 'کپی شد' }); }
-    catch { toast({ title: 'کپی ناموفق بود', variant: 'destructive' }); }
+    try { await navigator.clipboard.writeText(value);toast({ title: uiText('کپی شد') }); }
+    catch { toast({ title: uiText('کپی ناموفق بود'), variant: 'destructive' }); }
   }
 
   async function changeBridgeKey(action: 'rotate' | 'revoke') {
     setBridgeKeyBusy(true);
     const result = await api<{ token?: string }>('/api/reseller/mirza/api-token', { method: action === 'rotate' ? 'POST' : 'DELETE', body: action === 'rotate' ? '{}' : undefined });
     setBridgeKeyBusy(false);setBridgeKeyAction(null);
-    if (!result.ok) { toast({ title: 'خطا', description: result.error, variant: 'destructive' });return; }
+    if (!result.ok) { toast({ title: uiText('خطا'), description: result.error, variant: 'destructive' });return; }
     setBridgeApiToken(result.data?.token || '');setBridgeHasApiToken(action === 'rotate');
-    toast({ title: action === 'rotate' ? 'توکن API ساخته شد' : 'توکن API لغو شد', description: action === 'rotate' ? 'همین حالا آن را کپی و در تنظیمات اتصال پنلِ میرزا وارد کنید.' : undefined });
+    toast({ title: action === 'rotate' ? uiText('توکن API ساخته شد') : uiText('توکن API لغو شد'), description: action === 'rotate' ? uiText('همین حالا آن را کپی و در تنظیمات اتصال پنلِ میرزا وارد کنید.') : undefined });
   }
 
   async function testBridge() {
@@ -2244,10 +2260,10 @@ function AccountSettingsTab({ username }: { username: string }) {
     if (r.ok && r.data) {
       setBridgeTestResult({ ok: r.data.ok, msg: r.data.msg, steps: r.data.steps });
       setBridgeTestList(r.data.list || []);
-      if (r.data.ok) toast({ title: "پیش‌نیازها آماده‌اند", description: r.data.msg });
-      else toast({ title: "آماده نیست", description: r.data.msg, variant: "destructive" });
+      if (r.data.ok) toast({ title: uiText("پیش‌نیازها آماده‌اند"), description: r.data.msg });
+      else toast({ title: uiText("آماده نیست"), description: r.data.msg, variant: "destructive" });
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2272,23 +2288,23 @@ function AccountSettingsTab({ username }: { username: string }) {
 
   async function changePassword() {
     if (!curPass || !newPass) {
-      toast({ title: "خطا", description: "رمز فعلی و رمز جدید الزامی است", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("رمز فعلی و رمز جدید الزامی است"), variant: "destructive" });
       return;
     }
     if (newPass !== newPass2) {
-      toast({ title: "خطا", description: "تکرار رمز جدید مطابقت ندارد", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("تکرار رمز جدید مطابقت ندارد"), variant: "destructive" });
       return;
     }
     setPassBusy(true);
     const r = await api("/api/reseller/account", { method: "POST", body: JSON.stringify({ currentPassword: curPass, newPassword: newPass }) });
     setPassBusy(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "رمز عبور تغییر کرد" });
+      toast({ title: uiText("موفق"), description: uiText("رمز عبور تغییر کرد") });
       setCurPass("");
       setNewPass("");
       setNewPass2("");
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2300,43 +2316,43 @@ function AccountSettingsTab({ username }: { username: string }) {
       setOtpauth(r.data.otpauth);
       setTotpCode("");
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
   async function enable2fa() {
     if (totpCode.replace(/\D/g, "").length !== 6) {
-      toast({ title: "خطا", description: "کد ۶ رقمی را از اپ Authenticator وارد کنید", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("کد ۶ رقمی را از اپ Authenticator وارد کنید"), variant: "destructive" });
       return;
     }
     setTotpBusy(true);
     const r = await api("/api/reseller/2fa", { method: "POST", body: JSON.stringify({ action: "enable", code: totpCode }) });
     setTotpBusy(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "ورود دومرحله‌ای فعال شد — از دفعه بعد کد لازم است" });
+      toast({ title: uiText("موفق"), description: uiText("ورود دومرحله‌ای فعال شد — از دفعه بعد کد لازم است") });
       setOtpauth("");
       setTotpCode("");
       setTotpEnabled(true);
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
   async function disable2fa() {
     if (!disablePass) {
-      toast({ title: "خطا", description: "رمز عبور برای خاموش‌سازی الزامی است", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("رمز عبور برای خاموش‌سازی الزامی است"), variant: "destructive" });
       return;
     }
     setTotpBusy(true);
     const r = await api("/api/reseller/2fa", { method: "DELETE", body: JSON.stringify({ password: disablePass }) });
     setTotpBusy(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "ورود دومرحله‌ای خاموش شد" });
+      toast({ title: uiText("موفق"), description: uiText("ورود دومرحله‌ای خاموش شد") });
       setTotpEnabled(false);
       setShowDisable(false);
       setDisablePass("");
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2345,11 +2361,11 @@ function AccountSettingsTab({ username }: { username: string }) {
     const r = await api("/api/reseller/telegram", { method: "PUT", body: JSON.stringify({ botToken: tgToken, chatId: tgChatId, enabled: tgEnabled }) });
     setTgBusy(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "تنظیمات تلگرام ذخیره شد" });
+      toast({ title: uiText("موفق"), description: uiText("تنظیمات تلگرام ذخیره شد") });
       setTgToken("");
       void loadTg();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2358,9 +2374,9 @@ function AccountSettingsTab({ username }: { username: string }) {
     const r = await api<{ ok: boolean; msg: string }>("/api/reseller/telegram", { method: "POST" });
     setTgBusy(false);
     if (r.ok) {
-      toast({ title: "ارسال شد", description: "پیام تست به تلگرام شما ارسال شد" });
+      toast({ title: uiText("ارسال شد"), description: uiText("پیام تست به تلگرام شما ارسال شد") });
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2369,11 +2385,11 @@ function AccountSettingsTab({ username }: { username: string }) {
     const r = await api("/api/reseller/mirza", { method: "PUT", body: JSON.stringify({ botToken: mirzaToken, chatId: mirzaChatId, enabled: mirzaEnabled }) });
     setMirzaBusy(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "تنظیمات ربات میرزا ذخیره شد" });
+      toast({ title: uiText("موفق"), description: uiText("تنظیمات ربات میرزا ذخیره شد") });
       setMirzaToken("");
       void loadMirza();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2382,9 +2398,9 @@ function AccountSettingsTab({ username }: { username: string }) {
     const r = await api<{ ok: boolean; msg: string }>("/api/reseller/mirza", { method: "POST" });
     setMirzaBusy(false);
     if (r.ok) {
-      toast({ title: "ارسال شد", description: "پیام تست به ربات میرزا شما ارسال شد" });
+      toast({ title: uiText("ارسال شد"), description: uiText("پیام تست به ربات میرزا شما ارسال شد") });
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -2393,10 +2409,10 @@ function AccountSettingsTab({ username }: { username: string }) {
       <div>
         <h2 className="text-lg font-extrabold flex items-center gap-2">
           <ShieldCheck className="h-5 w-5 text-[var(--brand)]" />
-          تنظیمات حساب
+          {uiText("تنظیمات حساب")}
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          رمز عبور، ورود دومرحله‌ای و اعلان‌های تلگرام — حساب: <b dir="ltr">{username}</b>
+          {uiText("رمز عبور، ورود دومرحله‌ای و اعلان‌های تلگرام — حساب:")} <b dir="ltr">{username}</b>
         </p>
       </div>
 
@@ -2405,24 +2421,24 @@ function AccountSettingsTab({ username }: { username: string }) {
         <CardContent className="p-5 space-y-4">
           <h3 className="font-bold text-sm flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-[var(--brand-orange)]" />
-            تغییر رمز عبور
+            {uiText("تغییر رمز عبور")}
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label>رمز فعلی</Label>
+              <Label>{uiText("رمز فعلی")}</Label>
               <Input dir="ltr" className="latin-input" type="password" value={curPass} onChange={(e) => setCurPass(e.target.value)} autoComplete="current-password" />
             </div>
             <div className="space-y-1.5">
-              <Label>رمز جدید (حداقل ۶ کاراکتر)</Label>
+              <Label>{uiText("رمز جدید (حداقل ۶ کاراکتر)")}</Label>
               <Input dir="ltr" className="latin-input" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} autoComplete="new-password" />
             </div>
             <div className="space-y-1.5">
-              <Label>تکرار رمز جدید</Label>
+              <Label>{uiText("تکرار رمز جدید")}</Label>
               <Input dir="ltr" className="latin-input" type="password" value={newPass2} onChange={(e) => setNewPass2(e.target.value)} autoComplete="new-password" />
             </div>
           </div>
           <Button onClick={changePassword} disabled={passBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
-            {passBusy && <Spinner className="h-4 w-4" />} تغییر رمز عبور
+            {passBusy && <Spinner className="h-4 w-4" />} {uiText("تغییر رمز عبور")}
           </Button>
         </CardContent>
       </Card>
@@ -2433,33 +2449,33 @@ function AccountSettingsTab({ username }: { username: string }) {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--brand)]" />
-              ورود دومرحله‌ای (Google Authenticator)
+              {uiText("ورود دومرحله‌ای (Google Authenticator)")}
             </h3>
             {totpEnabled !== null && (
               <Badge variant="outline" className={totpEnabled ? "tone-ok" : "tone-muted"}>
-                {totpEnabled ? "فعال" : "غیرفعال"}
+                {totpEnabled ? uiText("فعال") : uiText("غیرفعال")}
               </Badge>
             )}
           </div>
           <p className="text-xs text-muted-foreground leading-5">
-            با فعال‌سازی این گزینه، بعد از وارد کردن رمز، یک کد ۶ رقمی از اپ Authenticator هم لازم می‌شود — حتی اگر رمز لو برود کسی وارد حساب شما نمی‌شود.
+            {uiText("با فعال‌سازی این گزینه، بعد از وارد کردن رمز، یک کد ۶ رقمی از اپ Authenticator هم لازم می‌شود — حتی اگر رمز لو برود کسی وارد حساب شما نمی‌شود.")}
           </p>
 
           {totpEnabled ? (
             <div className="space-y-3">
               {!showDisable ? (
                 <Button variant="outline" onClick={() => setShowDisable(true)} className="hover:border-red-300 hover:text-red-500">
-                  خاموش‌سازی ورود دومرحله‌ای
+                  {uiText("خاموش‌سازی ورود دومرحله‌ای")}
                 </Button>
               ) : (
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="space-y-1.5">
-                    <Label>رمز عبور برای تأیید</Label>
+                    <Label>{uiText("رمز عبور برای تأیید")}</Label>
                     <Input dir="ltr" className="latin-input" type="password" value={disablePass} onChange={(e) => setDisablePass(e.target.value)} />
                   </div>
                   <Button variant="outline" onClick={() => { setShowDisable(false); setDisablePass(""); }}><T text="انصراف"/></Button>
                   <Button onClick={disable2fa} disabled={totpBusy} className="bg-red-600 hover:bg-red-500 text-white">
-                    {totpBusy && <Spinner className="h-4 w-4" />} خاموش کن
+                    {totpBusy && <Spinner className="h-4 w-4" />} {uiText("خاموش کن")}
                   </Button>
                 </div>
               )}
@@ -2471,9 +2487,9 @@ function AccountSettingsTab({ username }: { username: string }) {
                   <QRCode value={otpauth} size={160} />
                 </div>
                 <div className="text-xs space-y-1.5 text-muted-foreground leading-5">
-                  <p><b className="text-foreground">۱.</b> اپ Google Authenticator / Authy را باز کنید</p>
-                  <p><b className="text-foreground">۲.</b> QR بالا را اسکن کنید (یا + و «Enter a setup key»)</p>
-                  <p><b className="text-foreground">۳.</b> کد ۶ رقمی فعلی را وارد و تأیید کنید</p>
+                  <p><b className="text-foreground">۱.</b> {uiText("اپ Google Authenticator / Authy را باز کنید")}</p>
+                  <p><b className="text-foreground">۲.</b> {uiText("QR بالا را اسکن کنید (یا + و «Enter a setup key»)")}</p>
+                  <p><b className="text-foreground">۳.</b> {uiText("کد ۶ رقمی فعلی را وارد و تأیید کنید")}</p>
                   <code dir="ltr" className="block bg-muted rounded-md px-2 py-1 font-mono text-[9px] break-all max-w-64 overflow-hidden">{otpauth}</code>
                 </div>
               </div>
@@ -2483,14 +2499,14 @@ function AccountSettingsTab({ username }: { username: string }) {
                   <Input dir="ltr" className="latin-input w-32" inputMode="numeric" maxLength={6} value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="۱۲۳۴۵۶" />
                 </div>
                 <Button onClick={enable2fa} disabled={totpBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
-                  {totpBusy && <Spinner className="h-4 w-4" />} تأیید و فعال‌سازی
+                  {totpBusy && <Spinner className="h-4 w-4" />} {uiText("تأیید و فعال‌سازی")}
                 </Button>
                 <Button variant="outline" onClick={() => setOtpauth("")}><T text="انصراف"/></Button>
               </div>
             </div>
           ) : (
             <Button onClick={setup2fa} disabled={totpBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {totpBusy && <Spinner className="h-4 w-4" />} فعال‌سازی ورود دومرحله‌ای
+              {totpBusy && <Spinner className="h-4 w-4" />} {uiText("فعال‌سازی ورود دومرحله‌ای")}
             </Button>
           )}
         </CardContent>
@@ -2502,29 +2518,29 @@ function AccountSettingsTab({ username }: { username: string }) {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Send className="h-4 w-4 text-[var(--brand-orange)]" />
-              اعلان‌های تلگرام
+              {uiText("اعلان‌های تلگرام")}
             </h3>
             <Switch checked={tgEnabled} onCheckedChange={setTgEnabled} />
           </div>
           <p className="text-xs text-muted-foreground leading-5">
-            خبرساز شوید: ساخت کاربر، مصرف ۸۰٪ به بالا و انقضای نزدیک — همه به تلگرام شما پیام می‌دهند. بات خودتان را از <b dir="ltr">@BotFather</b> بسازید، توکن را اینجا بگذارید و شناسه چت را از <b dir="ltr">@userinfobot</b> بگیرید. (قبل از استفاده یک پیام به بات خودتان بدهید)
+            {uiText("خبرساز شوید: ساخت کاربر، مصرف ۸۰٪ به بالا و انقضای نزدیک — همه به تلگرام شما پیام می‌دهند. بات خودتان را از")} <b dir="ltr">@BotFather</b> {uiText("بسازید، توکن را اینجا بگذارید و شناسه چت را از")} <b dir="ltr">@userinfobot</b> {uiText("بگیرید. (قبل از استفاده یک پیام به بات خودتان بدهید)")}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label>توکن بات {tgHasToken && <span className="text-[10px] tone-ok">(ذخیره شده — برای تغییر پر کنید)</span>}</Label>
+              <Label>{uiText("توکن بات")} {tgHasToken && <span className="text-[10px] tone-ok">{uiText("(ذخیره شده — برای تغییر پر کنید)")}</span>}</Label>
               <Input dir="ltr" className="latin-input" type="password" value={tgToken} onChange={(e) => setTgToken(e.target.value)} placeholder={tgHasToken ? "••••••••••••" : "123456789:AAE..."} />
             </div>
             <div className="space-y-1.5">
-              <Label>شناسه چت (Chat ID)</Label>
-              <Input dir="ltr" className="latin-input" value={tgChatId} onChange={(e) => setTgChatId(e.target.value)} placeholder="123456789 یا @channel" />
+              <Label>{uiText("شناسه چت (Chat ID)")}</Label>
+              <Input dir="ltr" className="latin-input" value={tgChatId} onChange={(e) => setTgChatId(e.target.value)} placeholder={uiText("123456789 یا @channel")} />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={saveTg} disabled={tgBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {tgBusy && <Spinner className="h-4 w-4" />} ذخیره تنظیمات
+              {tgBusy && <Spinner className="h-4 w-4" />} {uiText("ذخیره تنظیمات")}
             </Button>
             <Button variant="outline" onClick={testTg} disabled={tgBusy}>
-              <SendIcon2 className="h-4 w-4" /> ارسال پیام تست
+              <SendIcon2 className="h-4 w-4" /> {uiText("ارسال پیام تست")}
             </Button>
           </div>
         </CardContent>
@@ -2536,100 +2552,100 @@ function AccountSettingsTab({ username }: { username: string }) {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <Bot className="h-4 w-4 text-[var(--brand-orange)]" />
-              اتصال فروش به میرزا
+              {uiText("اتصال فروش به میرزا")}
               {mirzaEnabled && (
-                <Badge variant="outline" className="tone-ok">{mirzaSavedEnabled ? 'فعال' : 'ذخیره نشده'}</Badge>
+                <Badge variant="outline" className="tone-ok">{mirzaSavedEnabled ? uiText('فعال') : uiText('ذخیره نشده')}</Badge>
               )}
             </h3>
             <Switch checked={mirzaEnabled} onCheckedChange={setMirzaEnabled} />
           </div>
           <p className="text-xs text-muted-foreground leading-5">
-            میرزا با <b>توکن API همین نمایندگی</b> به فروش و تمدید کاربران شما دسترسی می‌گیرد؛ فقط روی لوکیشن‌های مجاز و تا سقف پول ترافیک شما. ابتدا سوییچ را روشن و ذخیره کنید، سپس توکن اتصال را بسازید. اعلان‌های تلگرام در بخش جداگانه اختیاری‌اند.
+            {uiText("میرزا با")} <b>{uiText("توکن API همین نمایندگی")}</b> {uiText("به فروش و تمدید کاربران شما دسترسی می‌گیرد؛ فقط روی لوکیشن‌های مجاز و تا سقف پول ترافیک شما. ابتدا سوییچ را روشن و ذخیره کنید، سپس توکن اتصال را بسازید. اعلان‌های تلگرام در بخش جداگانه اختیاری‌اند.")}
           </p>
           <details data-testid="mirza-inline-guide" className="rounded-xl border border-[var(--brand)]/40 bg-[var(--brand-soft)] p-3.5">
-            <summary className="cursor-pointer text-xs font-bold leading-6 text-[var(--brand-deep)]">📖 آموزش تصویری و قدم‌به‌قدم اتصال میرزا</summary>
+            <summary className="cursor-pointer text-xs font-bold leading-6 text-[var(--brand-deep)]">{uiText("📖 آموزش تصویری و قدم‌به‌قدم اتصال میرزا")}</summary>
             <div className="mt-4"><MirzaSetupGuide /></div>
-            <a href="/guide/mirza-bot" target="_blank" rel="noreferrer" className="mt-4 inline-block text-xs font-bold text-[var(--brand-deep)] underline underline-offset-4">باز کردن آموزش در صفحهٔ جدا</a>
+            <a href="/guide/mirza-bot" target="_blank" rel="noreferrer" className="mt-4 inline-block text-xs font-bold text-[var(--brand-deep)] underline underline-offset-4">{uiText("باز کردن آموزش در صفحهٔ جدا")}</a>
           </details>
 
           {mirzaEnabled && (
             <div className="rounded-xl border border-[var(--brand)]/40 bg-[var(--brand-soft)] p-3.5 space-y-2.5">
-              <div className="text-xs font-bold text-[var(--brand-deep)]">تنظیمات اتصال ربات به این پنل (فروش)</div>
+              <div className="text-xs font-bold text-[var(--brand-deep)]">{uiText("تنظیمات اتصال ربات به این پنل (فروش)")}</div>
               <p className="text-[11px] text-muted-foreground leading-5">
-                در میرزا نوع پنل «ثنایی / 3x-ui» را انتخاب کنید و این آدرس و توکن API را وارد کنید:
+                {uiText("در میرزا نوع پنل «ثنایی / 3x-ui» را انتخاب کنید و این آدرس و توکن API را وارد کنید:")}
               </p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
                   <div className="min-w-0">
-                    <div className="text-[10px] text-muted-foreground">آدرس پنل (Panel URL)</div>
+                    <div className="text-[10px] text-muted-foreground">{uiText("آدرس پنل (Panel URL)")}</div>
                     <div className="text-xs font-mono truncate" dir="ltr">{bridgeUrl}</div>
                   </div>
-                  <Button size="icon" variant="ghost" title="کپی" onClick={copyBridgeUrl}>
+                  <Button size="icon" variant="ghost" title={uiText("کپی")} onClick={copyBridgeUrl}>
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                 </div>
-                <p className="text-[11px] leading-5 text-muted-foreground">با توکن API فروش، آدرس اصلی پنل نیز برای اتصال معتبر است. آدرس بالا برای نسخه‌های قدیمی‌تر میرزا هم کار می‌کند.</p>
+                <p className="text-[11px] leading-5 text-muted-foreground">{uiText("با توکن API فروش، آدرس اصلی پنل نیز برای اتصال معتبر است. آدرس بالا برای نسخه‌های قدیمی‌تر میرزا هم کار می‌کند.")}</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="rounded-lg border border-border bg-card px-3 py-2">
                     <div className="text-[10px] text-muted-foreground"><T text="نام کاربری"/></div>
                     <div className="text-xs font-mono" dir="ltr">{username}</div>
                   </div>
                   <div className="rounded-lg border border-border bg-card px-3 py-2">
-                    <div className="text-[10px] text-muted-foreground">نوع اتصال در میرزا</div>
+                    <div className="text-[10px] text-muted-foreground">{uiText("نوع اتصال در میرزا")}</div>
                     <div className="text-xs" dir="ltr">3x-ui / x-ui_single</div>
                   </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-3 space-y-2">
-                  <Label htmlFor="bridge-api-token">توکن API اتصال فروش</Label>
+                  <Label htmlFor="bridge-api-token">{uiText("توکن API اتصال فروش")}</Label>
                   <div className="flex items-center gap-2">
-                    <Input id="bridge-api-token" aria-label="توکن API اتصال فروش" dir="ltr" type="password" readOnly autoComplete="off" value={bridgeApiToken} placeholder={bridgeHasApiToken ? 'توکن ساخته شده؛ برای جایگزینی، تعویض کنید' : 'ابتدا توکن API را بسازید'} />
-                    <Button type="button" size="icon" variant="outline" title="کپی توکن API فروش" aria-label="کپی توکن API فروش" disabled={!bridgeApiToken} onClick={() => void copyBridgeValue(bridgeApiToken)}><Copy className="h-4 w-4" /></Button>
+                    <Input id="bridge-api-token" aria-label={uiText("توکن API اتصال فروش")} dir="ltr" type="password" readOnly autoComplete="off" value={bridgeApiToken} placeholder={bridgeHasApiToken ? uiText('توکن ساخته شده؛ برای جایگزینی، تعویض کنید') : uiText('ابتدا توکن API را بسازید')} />
+                    <Button type="button" size="icon" variant="outline" title={uiText("کپی توکن API فروش")} aria-label={uiText("کپی توکن API فروش")} disabled={!bridgeApiToken} onClick={() => void copyBridgeValue(bridgeApiToken)}><Copy className="h-4 w-4" /></Button>
                   </div>
-                  <p className="text-[11px] text-muted-foreground leading-5">این توکن را در فیلد «توکن پنل» میرزا وارد کنید. فقط هنگام ساخت قابل کپی است؛ لغو، تعویض یا تغییر تنظیمات ورود، کلید قبلی را از کار می‌اندازد.</p>
+                  <p className="text-[11px] text-muted-foreground leading-5">{uiText("این توکن را در فیلد «توکن پنل» میرزا وارد کنید. فقط هنگام ساخت قابل کپی است؛ لغو، تعویض یا تغییر تنظیمات ورود، کلید قبلی را از کار می‌اندازد.")}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" disabled={bridgeKeyBusy || !mirzaSavedEnabled} onClick={() => bridgeHasApiToken ? setBridgeKeyAction('rotate') : void changeBridgeKey('rotate')}>
-                      {bridgeKeyBusy && <Spinner className="h-4 w-4" />}{bridgeHasApiToken ? 'تعویض توکن API' : 'ساخت توکن API'}
+                      {bridgeKeyBusy && <Spinner className="h-4 w-4" />}{bridgeHasApiToken ? uiText('تعویض توکن API') : uiText('ساخت توکن API')}
                     </Button>
-                    {bridgeHasApiToken && <Button type="button" size="sm" variant="outline" disabled={bridgeKeyBusy} onClick={() => setBridgeKeyAction('revoke')}>لغو توکن API</Button>}
+                    {bridgeHasApiToken && <Button type="button" size="sm" variant="outline" disabled={bridgeKeyBusy} onClick={() => setBridgeKeyAction('revoke')}>{uiText("لغو توکن API")}</Button>}
                   </div>
-                  {!mirzaSavedEnabled && <p className="text-[11px] text-muted-foreground">ابتدا سوییچ اتصال را روشن و تنظیمات را ذخیره کنید.</p>}
+                  {!mirzaSavedEnabled && <p className="text-[11px] text-muted-foreground">{uiText("ابتدا سوییچ اتصال را روشن و تنظیمات را ذخیره کنید.")}</p>}
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-                  <div className="min-w-0"><div className="text-[10px] text-muted-foreground">لینک ساب در میرزا (linksubx)</div><div className="text-xs font-mono break-all" dir="ltr">{bridgeSubBase}</div></div>
-                  <Button type="button" size="icon" variant="ghost" title="کپی آدرس ساب میرزا" aria-label="کپی آدرس ساب میرزا" onClick={() => void copyBridgeValue(bridgeSubBase)}><Copy className="h-3.5 w-3.5" /></Button>
+                  <div className="min-w-0"><div className="text-[10px] text-muted-foreground">{uiText("لینک ساب در میرزا (linksubx)")}</div><div className="text-xs font-mono break-all" dir="ltr">{bridgeSubBase}</div></div>
+                  <Button type="button" size="icon" variant="ghost" title={uiText("کپی آدرس ساب میرزا")} aria-label={uiText("کپی آدرس ساب میرزا")} onClick={() => void copyBridgeValue(bridgeSubBase)}><Copy className="h-3.5 w-3.5" /></Button>
                 </div>
               </div>
               <ol className="text-[11px] text-muted-foreground leading-5 list-decimal ps-4 space-y-0.5">
-                <li>سوییچ بالا روشن باشد و تنظیمات ذخیره شده باشد</li>
-                <li>در میرزا، پنل ثنایی با نوع <b dir="ltr">x-ui_single</b> اضافه کنید</li>
-                <li>آدرس بالا و توکن API فروش را وارد کنید؛ اگر نام کاربری هم خواست، نام همین نمایندگی را بگذارید</li>
-                <li>در میرزا «تنظیم پروتکل و اینباند» را بزنید و نام کاربری داخلی یک کاربر نمونهٔ خودتان را ارسال کنید تا لوکیشن‌هایش انتخاب شوند</li>
-                <li>در «دامنه لینک ساب» میرزا، لینک کامل ساب همان کاربر نمونه را بفرستید؛ میرزا پایهٔ ساب را خودش ذخیره می‌کند</li>
-                <li>حجم بستهٔ پولی را به گیگابایت و حجم اکانت تست را به مگابایت وارد کنید</li>
-                <li>ربات را ذخیره کنید — از این به بعد فروش‌ها از همین پنل انجام می‌شود</li>
+                <li>{uiText("سوییچ بالا روشن باشد و تنظیمات ذخیره شده باشد")}</li>
+                <li>{uiText("در میرزا، پنل ثنایی با نوع")} <b dir="ltr">x-ui_single</b> {uiText("اضافه کنید")}</li>
+                <li>{uiText("آدرس بالا و توکن API فروش را وارد کنید؛ اگر نام کاربری هم خواست، نام همین نمایندگی را بگذارید")}</li>
+                <li>{uiText("در میرزا «تنظیم پروتکل و اینباند» را بزنید و نام کاربری داخلی یک کاربر نمونهٔ خودتان را ارسال کنید تا لوکیشن‌هایش انتخاب شوند")}</li>
+                <li>{uiText("در «دامنه لینک ساب» میرزا، لینک کامل ساب همان کاربر نمونه را بفرستید؛ میرزا پایهٔ ساب را خودش ذخیره می‌کند")}</li>
+                <li>{uiText("حجم بستهٔ پولی را به گیگابایت و حجم اکانت تست را به مگابایت وارد کنید")}</li>
+                <li>{uiText("ربات را ذخیره کنید — از این به بعد فروش‌ها از همین پنل انجام می‌شود")}</li>
               </ol>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={testBridge} disabled={bridgeTestBusy}>
-                  {bridgeTestBusy ? <Spinner className="h-4 w-4" /> : <Plug className="h-4 w-4" />} بررسی اتصال و لوکیشن‌ها
+                  {bridgeTestBusy ? <Spinner className="h-4 w-4" /> : <Plug className="h-4 w-4" />} {uiText("بررسی اتصال و لوکیشن‌ها")}
                 </Button>
                 {bridgeTestResult && (
                   <span className={`text-[11px] font-medium ${bridgeTestResult.ok ? "tone-ok" : "tone-danger"}`} dir="auto">
-                    {bridgeTestResult.msg}
+                    {uiText(bridgeTestResult.msg)}
                   </span>
                 )}
               </div>
-              {bridgeTestResult?.steps && <ul className="space-y-2" aria-label="نتیجه بررسی اتصال فروش">
+              {bridgeTestResult?.steps && <ul className="space-y-2" aria-label={uiText("نتیجه بررسی اتصال فروش")}>
                 {bridgeTestResult.steps.map(step => <li key={step.label} className="rounded-lg border border-border p-2 text-[11px] [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="font-bold">{step.label}</span>
-                    <Badge variant="outline" className={step.state === "ready" ? "tone-ok" : step.state === "action" ? "tone-warn" : "text-muted-foreground"}>{step.state === "ready" ? "تأیید شد" : step.state === "action" ? "نیاز به اقدام" : "بررسی در ربات"}</Badge>
+                    <span className="font-bold">{uiText(step.label)}</span>
+                    <Badge variant="outline" className={step.state === "ready" ? "tone-ok" : step.state === "action" ? "tone-warn" : "text-muted-foreground"}>{step.state === "ready" ? uiText("تأیید شد") : step.state === "action" ? uiText("نیاز به اقدام") : uiText("بررسی در ربات")}</Badge>
                   </div>
-                  <p className="mt-1 text-muted-foreground">{step.detail}</p>
+                  <p className="mt-1 text-muted-foreground">{mirzaStepDetail(step.detail)}</p>
                 </li>)}
               </ul>}
               {bridgeTestList.length > 0 && (
                 <div className="space-y-1">
-                  <div className="text-[10px] text-muted-foreground">لوکیشن‌های آنلاین و مجاز فروش — در میرزا ۰٫۸٫۱ انتخاب با نام کاربری نمونه انجام می‌شود؛ مراحل ۶ و ۷ آموزش را ببینید:</div>
+                  <div className="text-[10px] text-muted-foreground">{uiText("لوکیشن‌های آنلاین و مجاز فروش — در میرزا ۰٫۸٫۱ انتخاب با نام کاربری نمونه انجام می‌شود؛ مراحل ۶ و ۷ آموزش را ببینید:")}</div>
                   <div className="flex flex-wrap gap-1.5">
                     {bridgeTestList.map((i) => (
                       <Badge key={i.id} variant="outline" className="text-[10px] gap-1" dir="ltr">
@@ -2640,32 +2656,32 @@ function AccountSettingsTab({ username }: { username: string }) {
                 </div>
               )}
               <p className="text-[11px] text-muted-foreground leading-5">
-                ربات از اینباندهای مجاز شما کاربر می‌سازد، سهمیه هر فروش از پول ترافیک شما کسر می‌شود و مصرف کاربران حتی بعد از حذف یا ریست، به‌عنوان مصرف قطعی ثبت می‌ماند.
+                {uiText("ربات از اینباندهای مجاز شما کاربر می‌سازد، سهمیه هر فروش از پول ترافیک شما کسر می‌شود و مصرف کاربران حتی بعد از حذف یا ریست، به‌عنوان مصرف قطعی ثبت می‌ماند.")}
               </p>
             </div>
           )}
 
           <Dialog open={bridgeKeyAction !== null} onOpenChange={open => { if (!open) setBridgeKeyAction(null); }}>
-            <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{bridgeKeyAction === 'rotate' ? 'تعویض توکن اتصال فروش' : 'لغو توکن اتصال فروش'}</DialogTitle><DialogDescription>توکن فعلی بلافاصله از کار می‌افتد. برای ادامهٔ فروش، توکن جدید را در اتصال میرزا جایگزین کنید.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setBridgeKeyAction(null)}><T text="انصراف"/></Button><Button disabled={bridgeKeyBusy} onClick={() => bridgeKeyAction && void changeBridgeKey(bridgeKeyAction)}>تأیید {bridgeKeyAction === 'rotate' ? 'تعویض' : 'لغو'}</Button></DialogFooter></DialogContent>
+            <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{bridgeKeyAction === 'rotate' ? uiText('تعویض توکن اتصال فروش') : uiText('لغو توکن اتصال فروش')}</DialogTitle><DialogDescription>{uiText("توکن فعلی بلافاصله از کار می‌افتد. برای ادامهٔ فروش، توکن جدید را در اتصال میرزا جایگزین کنید.")}</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setBridgeKeyAction(null)}><T text="انصراف"/></Button><Button disabled={bridgeKeyBusy} onClick={() => bridgeKeyAction && void changeBridgeKey(bridgeKeyAction)}>{uiText("تأیید")} {bridgeKeyAction === 'rotate' ? uiText('تعویض') : uiText('لغو')}</Button></DialogFooter></DialogContent>
           </Dialog>
-          <div className="text-xs font-bold">اعلان‌های تلگرام (اختیاری)</div>
-          <p className="text-[11px] text-muted-foreground leading-5">برای دریافت هشدار ماندهٔ ۱۰٪ و ۵٪ اعتبار در تلگرام، توکن بات خودتان و شناسهٔ چت را اینجا وارد کنید. اتصال فروش با توکن API بخش بالا کار می‌کند.</p>
+          <div className="text-xs font-bold">{uiText("اعلان‌های تلگرام (اختیاری)")}</div>
+          <p className="text-[11px] text-muted-foreground leading-5">{uiText("برای دریافت هشدار ماندهٔ ۱۰٪ و ۵٪ اعتبار در تلگرام، توکن بات خودتان و شناسهٔ چت را اینجا وارد کنید. اتصال فروش با توکن API بخش بالا کار می‌کند.")}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="mirza-notification-token">توکن تلگرام اعلان‌ها (اختیاری) {mirzaHasToken && <span className="text-[10px] tone-ok">(ذخیره شده — برای تغییر پر کنید)</span>}</Label>
+              <Label htmlFor="mirza-notification-token">{uiText("توکن تلگرام اعلان‌ها (اختیاری)")} {mirzaHasToken && <span className="text-[10px] tone-ok">{uiText("(ذخیره شده — برای تغییر پر کنید)")}</span>}</Label>
               <Input id="mirza-notification-token" dir="ltr" className="latin-input" type="password" value={mirzaToken} onChange={(e) => setMirzaToken(e.target.value)} placeholder={mirzaHasToken ? "••••••••••••" : "123456789:AAE..."} autoComplete="off" />
             </div>
             <div className="space-y-1.5">
-              <Label>شناسه چت (Chat ID)</Label>
-              <Input dir="ltr" className="latin-input" value={mirzaChatId} onChange={(e) => setMirzaChatId(e.target.value)} placeholder="123456789 یا @channel" />
+              <Label>{uiText("شناسه چت (Chat ID)")}</Label>
+              <Input dir="ltr" className="latin-input" value={mirzaChatId} onChange={(e) => setMirzaChatId(e.target.value)} placeholder={uiText("123456789 یا @channel")} />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={saveMirza} disabled={mirzaBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {mirzaBusy && <Spinner className="h-4 w-4" />} ذخیره و اتصال ربات
+              {mirzaBusy && <Spinner className="h-4 w-4" />} {uiText("ذخیره و اتصال ربات")}
             </Button>
             <Button variant="outline" onClick={testMirza} disabled={mirzaBusy}>
-              <SendIcon2 className="h-4 w-4" /> ارسال پیام تست
+              <SendIcon2 className="h-4 w-4" /> {uiText("ارسال پیام تست")}
             </Button>
           </div>
         </CardContent>

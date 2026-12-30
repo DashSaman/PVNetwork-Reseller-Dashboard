@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { T } from "./language";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -59,7 +61,7 @@ const emptyForm: FormState = {
 function groupByPanel(inbounds: InboundInfo[]): { panelId: string; panelName: string; items: InboundInfo[] }[] {
   const map = new Map<string, { panelId: string; panelName: string; items: InboundInfo[] }>();
   for (const i of inbounds) {
-    const g = map.get(i.panelId) || { panelId: i.panelId, panelName: i.panelName || "پنل", items: [] };
+    const g = map.get(i.panelId) || { panelId: i.panelId, panelName: i.panelName || uiText("پنل"), items: [] };
     g.items.push(i);
     map.set(i.panelId, g);
   }
@@ -71,6 +73,7 @@ function refKey(r: InboundRefForm): string {
 }
 
 export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundInfo[]; panelConnected: boolean | null }) {
+  useDisplayLanguage();
   const [resellers, setResellers] = useState<ResellerInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -101,7 +104,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
     const r = await api<{ resellers: ResellerInfo[] }>("/api/admin/resellers");
     setLoading(false);
     if (r.ok && r.data) { setResellers(r.data.resellers); void loadTraffic(); }
-    else toast({ title: "خطا", description: r.error, variant: "destructive" });
+    else toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
   }, [loadTraffic]);
 
   useEffect(() => {
@@ -150,16 +153,16 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
   async function save() {
     if (!editing) {
       if (!/^[a-zA-Z0-9_-]{3,32}$/.test(form.username)) {
-        toast({ title: "خطا", description: "نام کاربری: ۳ تا ۳۲ کاراکتر — حروف انگلیسی (بزرگ/کوچک)، عدد، خط تیره و آندرلاین", variant: "destructive" });
+        toast({ title: uiText("خطا"), description: uiText("نام کاربری: ۳ تا ۳۲ کاراکتر — حروف انگلیسی (بزرگ/کوچک)، عدد، خط تیره و آندرلاین"), variant: "destructive" });
         return;
       }
       if (form.password.length < 4) {
-        toast({ title: "خطا", description: "رمز عبور حداقل ۴ کاراکتر باشد", variant: "destructive" });
+        toast({ title: uiText("خطا"), description: uiText("رمز عبور حداقل ۴ کاراکتر باشد"), variant: "destructive" });
         return;
       }
     }
     if (form.inbounds.length === 0) {
-      toast({ title: "خطا", description: "حداقل یک اینباند انتخاب کنید", variant: "destructive" });
+      toast({ title: uiText("خطا"), description: uiText("حداقل یک اینباند انتخاب کنید"), variant: "destructive" });
       return;
     }
     setSaving(true);
@@ -170,11 +173,11 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
       : await api("/api/admin/resellers", { method: "POST", body: JSON.stringify(payload) });
     setSaving(false);
     if (r.ok) {
-      toast({ title: "موفق", description: editing ? "نماینده ویرایش شد" : "نماینده ایجاد شد" });
+      toast({ title: uiText("موفق"), description: editing ? uiText("نماینده ویرایش شد") : uiText("نماینده ایجاد شد") });
       setDialogOpen(false);
       void load();
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -187,9 +190,9 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
     });
     setDisabling2fa(false);
     if (r.ok) {
-      toast({ title: "موفق", description: "ورود دومرحله‌ای این نماینده خاموش شد" });
+      toast({ title: uiText("موفق"), description: uiText("ورود دومرحله‌ای این نماینده خاموش شد") });
     } else {
-      toast({ title: "خطا", description: r.error, variant: "destructive" });
+      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
     }
   }
 
@@ -199,9 +202,9 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
     const res = await api(`/api/admin/resellers/${r.id}`, { method: "PUT", body: JSON.stringify({ active }) });
     if (res.ok) {
       setResellers((rows) => rows.map((row) => row.id === r.id ? { ...row, active } : row));
-      toast({ title: active ? "نماینده فعال شد" : "نماینده غیرفعال شد", description: r.username });
+      toast({ title: active ? uiText("نماینده فعال شد") : uiText("نماینده غیرفعال شد"), description: r.username });
     } else {
-      toast({ title: "تغییر وضعیت انجام نشد", description: res.error, variant: "destructive" });
+      toast({ title: uiText("تغییر وضعیت انجام نشد"), description: res.error, variant: "destructive" });
     }
     setChangingStatus(null);
   }
@@ -214,14 +217,14 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
         <div>
           <h2 className="text-lg font-extrabold flex items-center gap-2">
             <UserCog className="h-5 w-5 text-[var(--brand)]" />
-            مدیریت نماینده‌ها
+            {uiText("مدیریت نماینده‌ها")}
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            به هر نماینده پول ترافیک بدهید — خودش آزادانه بین کاربرانش تقسیم می‌کند. اگر ستون پول ترافیک را نمی‌بینید، صفحه را با Ctrl+Shift+R بازخوانی کنید.
+            {uiText("به هر نماینده پول ترافیک بدهید — خودش آزادانه بین کاربرانش تقسیم می‌کند. اگر ستون پول ترافیک را نمی‌بینید، صفحه را با Ctrl+Shift+R بازخوانی کنید.")}
           </p>
         </div>
         <Button onClick={openCreate} className="brand-gradient text-white hover:opacity-90 font-bold">
-          <Plus className="h-4 w-4" /> نماینده جدید
+          <Plus className="h-4 w-4" /> {uiText("نماینده جدید")}
         </Button>
       </div>
 
@@ -229,11 +232,11 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
         <CardContent className="p-0">
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin" /> در حال بارگذاری...
+              <Loader2 className="h-5 w-5 animate-spin" /> {uiText("در حال بارگذاری...")}
             </div>
           ) : resellers.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
-              هنوز نماینده‌ای ساخته نشده است. با دکمه «نماینده جدید» اولین نماینده را بسازید.
+              {uiText("هنوز نماینده‌ای ساخته نشده است. با دکمه «نماینده جدید» اولین نماینده را بسازید.")}
             </div>
           ) : (
             <div className="max-h-[70vh] overflow-y-auto">
@@ -242,9 +245,9 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                   <TableRow>
                     <TableHead><T text="کاربر"/></TableHead>
                     <TableHead><T text="وضعیت"/></TableHead>
-                    <TableHead className="hidden md:table-cell">اینباندهای مجاز</TableHead>
-                    <TableHead className="hidden lg:table-cell">پول ترافیک</TableHead>
-                    <TableHead className="hidden xl:table-cell">وایت‌لیبل</TableHead>
+                    <TableHead className="hidden md:table-cell">{uiText("اینباندهای مجاز")}</TableHead>
+                    <TableHead className="hidden lg:table-cell">{uiText("پول ترافیک")}</TableHead>
+                    <TableHead className="hidden xl:table-cell">{uiText("وایت‌لیبل")}</TableHead>
                     <TableHead><T text="کاربران"/></TableHead>
                     <TableHead className="text-left"><T text="عملیات"/></TableHead>
                   </TableRow>
@@ -252,37 +255,37 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <TableBody>
                   {resellers.map((r) => {
                     const traffic = trafficLedger?.resellers.find((row) => row.id === r.id);
-                    const remaining = r.usageBilling ? (r.usageStopped ? "اعتبار تمام شده" : faNum(Math.max(0, r.trafficPoolGB - (r.meteredGB || 0))) + " GB مصرفی") : r.trafficPoolGB <= 0 ? "نامحدود" : traffic?.unsoldGB == null ? "نامشخص" : `${faNum(traffic.unsoldGB)} GB`;
-                    const sold = `${faNum(traffic?.soldGB ?? r.allocatedGB)} GB${traffic?.unlimitedUsers ? " + نامحدود" : ""}`;
-                    const used = traffic?.actualUsedGB == null ? (trafficPending ? "در حال دریافت" : "نامشخص") : `${faNum(traffic.actualUsedGB)} GB`;
-                    const unused = traffic?.unlimitedUsers ? "شامل نامحدود" : traffic?.soldButUnusedGB == null ? (trafficPending ? "در حال دریافت" : "نامشخص") : `${faNum(traffic.soldButUnusedGB)} GB`;
+                    const remaining = r.usageBilling ? (r.usageStopped ? uiText("اعتبار تمام شده") : faNum(Math.max(0, r.trafficPoolGB - (r.meteredGB || 0))) + uiText(" GB مصرفی")) : r.trafficPoolGB <= 0 ? uiText("نامحدود") : traffic?.unsoldGB == null ? uiText("نامشخص") : `${faNum(traffic.unsoldGB)} GB`;
+                    const sold = `${faNum(traffic?.soldGB ?? r.allocatedGB)} GB${traffic?.unlimitedUsers ? uiText(" + نامحدود") : ""}`;
+                    const used = traffic?.actualUsedGB == null ? (trafficPending ? uiText("در حال دریافت") : uiText("نامشخص")) : `${faNum(traffic.actualUsedGB)} GB`;
+                    const unused = traffic?.unlimitedUsers ? uiText("شامل نامحدود") : traffic?.soldButUnusedGB == null ? (trafficPending ? uiText("در حال دریافت") : uiText("نامشخص")) : `${faNum(traffic.soldButUnusedGB)} GB`;
                     return (
                       <TableRow key={r.id}>
                         <TableCell>
                           <div className="font-semibold" dir="ltr">{r.username}</div>
                           {r.name && <div className="text-xs text-muted-foreground">{r.name}</div>}
-                          <div className="mt-2 flex flex-wrap gap-1.5 max-w-80" aria-label={`آمار حجم ${r.username}`}>
-                            <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]" title="ماندهٔ قابل تخصیص پس از کسر سهمیه کاربران، مصرف تاریخی و رزرو عملیات">
-                              باقی‌مانده: <span dir="ltr" className="ms-1">{remaining}</span>
+                          <div className="mt-2 flex flex-wrap gap-1.5 max-w-80" aria-label={uiText("آمار حجم {0}", r.username)}>
+                            <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]" title={uiText("ماندهٔ قابل تخصیص پس از کسر سهمیه کاربران، مصرف تاریخی و رزرو عملیات")}>
+                              {uiText("باقی‌مانده:")} <span dir="ltr" className="ms-1">{remaining}</span>
                             </Badge>
-                            <Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[11px]" title="سهمیهٔ واگذارشده به کاربران فعلی؛ مصرف بخشی از همین حجم است">
-                              فروخته‌شده: <span dir="ltr" className="ms-1">{sold}</span>
+                            <Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[11px]" title={uiText("سهمیهٔ واگذارشده به کاربران فعلی؛ مصرف بخشی از همین حجم است")}>
+                              {uiText("فروخته‌شده:")} <span dir="ltr" className="ms-1">{sold}</span>
                             </Badge>
-                            <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]" title="مصرف واقعی زندهٔ کاربران فعلی همین نماینده">
-                              استفاده‌شده: <span dir="ltr" className="ms-1">{used}</span>
+                            <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]" title={uiText("مصرف واقعی زندهٔ کاربران فعلی همین نماینده")}>
+                              {uiText("استفاده‌شده:")} <span dir="ltr" className="ms-1">{used}</span>
                             </Badge>
-                            <Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 text-[11px]" title="بخش مصرف‌نشدهٔ سهمیهٔ فروخته‌شده به کاربران فعلی">
-                              فروخته، مصرف‌نشده: <span dir="ltr" className="ms-1">{unused}</span>
+                            <Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 text-[11px]" title={uiText("بخش مصرف‌نشدهٔ سهمیهٔ فروخته‌شده به کاربران فعلی")}>
+                              {uiText("فروخته، مصرف‌نشده:")} <span dir="ltr" className="ms-1">{unused}</span>
                             </Badge>
                           </div>
-                          <TrafficQuotaChart compact data={traffic} label={`نمودار حجم ${r.username}`} />
+                          <TrafficQuotaChart compact data={traffic} label={uiText("نمودار حجم {0}", r.username)} />
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <StatusBadge active={r.active} />
                             {r.multiLocation && (
                               <Badge variant="outline" className="border-[var(--brand)]/40 text-[var(--brand-deep)] text-xs">
-                                مولتی‌لوکیشن
+                                {uiText("مولتی‌لوکیشن")}
                               </Badge>
                             )}
                           </div>
@@ -290,12 +293,12 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                             size="sm"
                             variant="outline"
                             className="mt-2"
-                            aria-label={r.active ? `غیرفعال کردن نماینده ${r.username}` : `فعال کردن نماینده ${r.username}`}
+                            aria-label={r.active ? uiText("غیرفعال کردن نماینده {0}", r.username) : uiText("فعال کردن نماینده {0}", r.username)}
                             disabled={changingStatus !== null}
                             onClick={() => void toggleActive(r)}
                           >
                             {changingStatus === r.id && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                            {r.active ? "غیرفعال کردن" : "فعال کردن"}
+                            {r.active ? uiText("غیرفعال کردن") : uiText("فعال کردن")}
                           </Button>
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
@@ -313,7 +316,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                             {r.trafficPoolGB > 0 ? (
                               <>
                                 <div className="text-xs font-bold" dir="ltr">
-                                  {faNum(r.trafficPoolGB)} GB کل
+                                  {faNum(r.trafficPoolGB)} {uiText("GB کل")}
                                 </div>
                                 {/* Progress bar: allocated + consumed */}
                                 <div className="h-2 w-full rounded-full bg-muted overflow-hidden flex" dir="ltr">
@@ -329,36 +332,36 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                                 <div className="grid grid-cols-1 gap-0.5 text-[10px]">
                                   <div className="flex items-center gap-1.5">
                                     <span className="h-2 w-2 rounded-full bg-[var(--brand)] shrink-0"></span>
-                                    <span className="text-muted-foreground">تخصیص‌یافته:</span>
+                                    <span className="text-muted-foreground">{uiText("تخصیص‌یافته:")}</span>
                                     <span className="font-semibold" dir="ltr">{faNum(r.allocatedGB)} GB</span>
                                   </div>
                                   {r.consumedGB > 0 && (
                                     <div className="flex items-center gap-1.5">
                                       <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0"></span>
-                                      <span className="text-muted-foreground">مصرف قطعی:</span>
+                                      <span className="text-muted-foreground">{uiText("مصرف قطعی:")}</span>
                                       <span className="font-semibold text-amber-600 dark:text-amber-400" dir="ltr">{faNum(Math.round(r.consumedGB * 100) / 100)} GB</span>
                                     </div>
                                   )}
                                   <div className="flex items-center gap-1.5">
                                     <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                    <span className="text-muted-foreground">باقیمانده:</span>
+                                    <span className="text-muted-foreground">{uiText("باقیمانده:")}</span>
                                     <span className="font-bold text-emerald-600 dark:text-emerald-400" dir="ltr">
                                       {remaining}
                                     </span>
                                   </div>
                                 </div>
                                 <div className="text-[10px] text-muted-foreground">
-                                  {faNum(r.usersCount)} کاربر
+                                  {faNum(r.usersCount)} {uiText("کاربر")}
                                 </div>
                               </>
                             ) : (
                               <div className="space-y-1">
                                 <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400"><T text="نامحدود"/></div>
                                 <div className="text-[10px] text-muted-foreground" dir="ltr">
-                                  {"تخصیص: "}{faNum(r.allocatedGB)} GB{r.consumedGB > 0 ? ` · مصرف: ${faNum(Math.round(r.consumedGB * 100) / 100)} GB` : ""}
+                                  {uiText("تخصیص: ")}{faNum(r.allocatedGB)} GB{r.consumedGB > 0 ? uiText(" · مصرف: {0} GB", faNum(Math.round(r.consumedGB * 100) / 100)) : ""}
                                 </div>
                                 <div className="text-[10px] text-muted-foreground">
-                                  {faNum(r.usersCount)} کاربر
+                                  {faNum(r.usersCount)} {uiText("کاربر")}
                                 </div>
                               </div>
                             )}
@@ -377,14 +380,14 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                                 <div className="flex items-center gap-1 text-xs" dir="ltr">
                                   <Globe className={`h-3.5 w-3.5 ${r.domainVerified ? "text-emerald-500" : "text-amber-500"}`} />
                                   {r.customDomain}
-                                  {!r.domainVerified && <span className="text-amber-500">(تأییدنشده)</span>}
+                                  {!r.domainVerified && <span className="text-amber-500">{uiText("(تأییدنشده)")}</span>}
                                 </div>
                               ) : (
-                                <div className="text-xs text-muted-foreground">دامنه ثبت نشده</div>
+                                <div className="text-xs text-muted-foreground">{uiText("دامنه ثبت نشده")}</div>
                               )}
                             </div>
                           ) : (
-                            <Badge variant="outline" className="text-xs text-muted-foreground">مجوز ندارد</Badge>
+                            <Badge variant="outline" className="text-xs text-muted-foreground">{uiText("مجوز ندارد")}</Badge>
                           )}
                         </TableCell>
                         <TableCell>
@@ -394,19 +397,19 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                         </TableCell>
                         <TableCell className="text-left">
                           <div className="flex items-center gap-1 justify-start" dir="ltr">
-                            <Button size="icon" variant="ghost" title="ویرایش" disabled={changingStatus === r.id} onClick={() => openEdit(r)}>
+                            <Button size="icon" variant="ghost" title={uiText("ویرایش")} disabled={changingStatus === r.id} onClick={() => openEdit(r)}>
                               <Pencil className="h-4 w-4" />
                             </Button>
                             <Button size="sm" variant="outline" onClick={() => setExtending(r)}>
-                              افزایش گروهی
+                              {uiText("افزایش گروهی")}
                             </Button>
-                            <Button size="icon" variant="ghost" title="حذف" aria-label={`حذف نماینده ${r.username}`} onClick={() => setDeleting(r)}>
+                            <Button size="icon" variant="ghost" title={uiText("حذف")} aria-label={uiText("حذف نماینده {0}", r.username)} onClick={() => setDeleting(r)}>
                               <Trash2 className="h-4 w-4 text-red-400" />
                             </Button>
                           </div>
                           <Button size="sm" variant="ghost" className="mt-1 h-auto whitespace-normal px-2 py-1 text-destructive"
                             onClick={() => setDeactivatingAccounts(r)}>
-                            <ShieldOff className="h-4 w-4" /> {DEACTIVATE_ACCOUNTS_LABEL}
+                            <ShieldOff className="h-4 w-4" /> {uiText(DEACTIVATE_ACCOUNTS_LABEL)}
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -424,16 +427,16 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editing ? `ویرایش نماینده: ${editing.username}` : "ایجاد نماینده جدید"}</DialogTitle>
+            <DialogTitle>{editing ? uiText("ویرایش نماینده: {0}", editing.username) : uiText("ایجاد نماینده جدید")}</DialogTitle>
             <DialogDescription>
-              پول ترافیک و اینباندهای مجاز را تعیین کنید. نماینده آزاد است هر تعداد کاربر بسازد و سهمیه هر کاربر را خودش از پول تعیین کند.
+              {uiText("پول ترافیک و اینباندهای مجاز را تعیین کنید. نماینده آزاد است هر تعداد کاربر بسازد و سهمیه هر کاربر را خودش از پول تعیین کند.")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 py-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>نام کاربری {editing && "(غیرقابل تغییر)"}</Label>
+                <Label>{uiText("نام کاربری")} {editing && uiText("(غیرقابل تغییر)")}</Label>
                 <Input
                   dir="ltr"
                   className="latin-input"
@@ -442,40 +445,40 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
                   placeholder="Reseller1"
                 />
-                <p className="text-xs text-muted-foreground">حروف انگلیسی بزرگ/کوچک، عدد، خط تیره و آندرلاین مجاز است</p>
+                <p className="text-xs text-muted-foreground">{uiText("حروف انگلیسی بزرگ/کوچک، عدد، خط تیره و آندرلاین مجاز است")}</p>
               </div>
               <div className="space-y-2">
-                <Label>{editing ? "رمز جدید (اختیاری)" : "رمز عبور"}</Label>
+                <Label>{editing ? uiText("رمز جدید (اختیاری)") : uiText("رمز عبور")}</Label>
                 <PasswordInput
                   dir="ltr"
                   className="latin-input"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder={editing ? "برای تغییر وارد کنید" : "رمز عبور"}
+                  placeholder={editing ? uiText("برای تغییر وارد کنید") : uiText("رمز عبور")}
                   autoComplete="new-password"
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>نام/عنوان نمایشی (اختیاری)</Label>
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً: فروشگاه تهران" />
+              <Label>{uiText("نام/عنوان نمایشی (اختیاری)")}</Label>
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={uiText("مثلاً: فروشگاه تهران")} />
             </div>
 
             <div className="space-y-2 rounded-xl border p-3">
               <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="usage-pool">فروش بیشتر از اعتبار بر اساس مصرف واقعی</Label>
+                <Label htmlFor="usage-pool">{uiText("فروش بیشتر از اعتبار بر اساس مصرف واقعی")}</Label>
                 <Switch id="usage-pool" checked={form.usageBilling} onCheckedChange={v => setForm({ ...form, usageBilling: v })} />
               </div>
               {form.usageBilling && parseNumberInput(form.trafficPoolGB) > 0 && <p className="text-xs leading-6 text-muted-foreground">
-                حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، فقط اشتراک‌هایی که به دلیل اتمام اعتبار قطع شده‌اند و زمان و حجم دارند، خودکار وصل می‌شوند.
+                {uiText("حجم فروخته‌شده سقف ندارد. مصرف قبلی و فعلی حساب می‌شود. با رسیدن مصرف به اعتبار، قطع همهٔ اشتراک‌های این نماینده آغاز می‌شود. گزارش لوکیشن‌ها تأخیر دارد و مصرف اضافه ممکن است. پس از شارژ و تأیید آمار، فقط اشتراک‌هایی که به دلیل اتمام اعتبار قطع شده‌اند و زمان و حجم دارند، خودکار وصل می‌شوند.")}
               </p>}
-              {editing?.usageBilling && <p className="text-xs">مصرف ثبت‌شده: {faNum(editing.meteredGB || 0)} گیگ {editing.usageStopped && ' · اعتبار تمام شده'}</p>}
-              {parseNumberInput(form.trafficPoolGB) === 0 && <p className="text-xs">اعتبار صفر یعنی نامحدود و بدون قطع بر اساس مصرف.</p>}
+              {editing?.usageBilling && <p className="text-xs">{uiText("مصرف ثبت‌شده:")} {faNum(editing.meteredGB || 0)} {uiText("گیگ")} {editing.usageStopped && uiText(' · اعتبار تمام شده')}</p>}
+              {parseNumberInput(form.trafficPoolGB) === 0 && <p className="text-xs">{uiText("اعتبار صفر یعنی نامحدود و بدون قطع بر اساس مصرف.")}</p>}
             </div>
             {/* پول ترافیک */}
             <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] p-4 space-y-2">
-              <Label className="text-sm font-bold">پول ترافیک نماینده (گیگابایت)</Label>
+              <Label className="text-sm font-bold">{uiText("پول ترافیک نماینده (گیگابایت)")}</Label>
               <div className="flex items-center gap-3">
                 <NumberInput
                   className="max-w-40"
@@ -485,64 +488,64 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <div className="flex flex-wrap gap-1.5">
                   {[512, 1024, 2048, 4096].map((g) => (
                     <Button key={g} type="button" size="sm" variant="outline" onClick={() => setForm({ ...form, trafficPoolGB: String(g) })}>
-                      {faNum(g)} گیگ
+                      {faNum(g)} {uiText("گیگ")}
                     </Button>
                   ))}
                   <Button type="button" size="sm" variant="outline" onClick={() => setForm({ ...form, trafficPoolGB: "0" })}>
-                    نامحدود
+                    {uiText("نامحدود")}
                   </Button>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
                 {editing && editing.trafficPoolGB > 0 && (
-                  <>تخصیص‌یافته فعلی به کاربران: {faNum(editing.allocatedGB)} گیگ — </>
+                  <>{uiText("تخصیص‌یافته فعلی به کاربران:")} {faNum(editing.allocatedGB)} {uiText("گیگ —")} </>
                 )}
-                ۰ = نامحدود. مثال: با ۲۰۴۸ گیگ، نماینده می‌تواند ۲۰ کاربر ۱۰۰ گیگی یا ۱۰۰ کاربر ۲۰ گیگی بسازد.
+                {uiText("۰ = نامحدود. مثال: با ۲۰۴۸ گیگ، نماینده می‌تواند ۲۰ کاربر ۱۰۰ گیگی یا ۱۰۰ کاربر ۲۰ گیگی بسازد.")}
               </p>
             </div>
 
             <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-3">
-              <Label className="text-sm font-bold">دسترسی‌ها</Label>
+              <Label className="text-sm font-bold">{uiText("دسترسی‌ها")}</Label>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm font-medium">مولتی‌لوکیشن</div>
-                  <div className="text-xs text-muted-foreground">نماینده بتواند برای یک کاربر چند اینباند (لوکیشن) انتخاب کند</div>
+                  <div className="text-sm font-medium">{uiText("مولتی‌لوکیشن")}</div>
+                  <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند برای یک کاربر چند اینباند (لوکیشن) انتخاب کند")}</div>
                 </div>
                 <Switch checked={form.multiLocation} onCheckedChange={(v) => setForm({ ...form, multiLocation: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm font-medium">اجازه محدودیت دستگاه</div>
-                  <div className="text-xs text-muted-foreground">نماینده بتواند تعداد دستگاه هر کاربر را تعیین کند</div>
+                  <div className="text-sm font-medium">{uiText("اجازه محدودیت دستگاه")}</div>
+                  <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند تعداد دستگاه هر کاربر را تعیین کند")}</div>
                 </div>
                 <Switch checked={form.allowIpLimit} onCheckedChange={(v) => setForm({ ...form, allowIpLimit: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm font-medium">وایت‌لیبل (برند و دامنه اختصاصی)</div>
-                  <div className="text-xs text-muted-foreground">نماینده بتواند نام برند و دامنه خودش را برای سابسکریپشن ثبت کند</div>
+                  <div className="text-sm font-medium">{uiText("وایت‌لیبل (برند و دامنه اختصاصی)")}</div>
+                  <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند نام برند و دامنه خودش را برای سابسکریپشن ثبت کند")}</div>
                 </div>
                 <Switch checked={form.allowWhitelabel} onCheckedChange={(v) => setForm({ ...form, allowWhitelabel: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm font-medium">حساب فعال</div>
-                  <div className="text-xs text-muted-foreground">نماینده غیرفعال نتواند وارد شود</div>
+                  <div className="text-sm font-medium">{uiText("حساب فعال")}</div>
+                  <div className="text-xs text-muted-foreground">{uiText("نماینده غیرفعال نتواند وارد شود")}</div>
                 </div>
                 <Switch checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>اینباندهای مجاز {form.multiLocation ? "(قابل انتخاب چندگانه)" : "(فقط یک اینباند برای هر کاربر)"}</Label>
+              <Label>{uiText("اینباندهای مجاز")} {form.multiLocation ? uiText("(قابل انتخاب چندگانه)") : uiText("(فقط یک اینباند برای هر کاربر)")}</Label>
               {!panelConnected && (
                 <p className="text-xs tone-warn border rounded-md px-3 py-2">
-                  پنل متصل نیست؛ لیست اینباندها از آخرین داده‌های ذخیره‌شده نمایش داده می‌شود. ابتدا اتصال پنل را تنظیم کنید.
+                  {uiText("پنل متصل نیست؛ لیست اینباندها از آخرین داده‌های ذخیره‌شده نمایش داده می‌شود. ابتدا اتصال پنل را تنظیم کنید.")}
                 </p>
               )}
               {grouped.length === 0 ? (
                 <p className="text-sm text-muted-foreground py-4 text-center">
-                  اینباندی یافت نشد. از تب «تنظیمات» پنل ثنایی را متصل کنید.
+                  {uiText("اینباندی یافت نشد. از تب «تنظیمات» پنل ثنایی را متصل کنید.")}
                 </p>
               ) : (
                 <ScrollArea className="h-52 rounded-xl border border-border p-3">
@@ -552,7 +555,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                         <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--brand-deep)] mb-1.5">
                           <Server className="h-3.5 w-3.5" />
                           {g.panelName}
-                          <span className="text-muted-foreground font-normal">({faNum(g.items.length)} اینباند)</span>
+                          <span className="text-muted-foreground font-normal">({faNum(g.items.length)} {uiText("اینباند)")}</span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {g.items.map((i) => {
@@ -568,7 +571,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                                 <div className="min-w-0">
                                   <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
                                   <div className="text-xs text-muted-foreground" dir="ltr">
-                                    {i.protocol} : {i.port} · {faNum(i.clientsCount ?? 0)} کاربر
+                                    {i.protocol} : {i.port} · {faNum(i.clientsCount ?? 0)} {uiText("کاربر")}
                                   </div>
                                 </div>
                               </label>
@@ -585,14 +588,14 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
 
           <DialogFooter className="flex-wrap gap-2">
             {editing && (
-              <Button type="button" variant="outline" disabled={disabling2fa} title="اگر نماینده اپ Authenticator را از دست داده باشد" onClick={disableReseller2fa} className="me-auto hover:border-amber-300 hover:text-amber-600">
-                <ShieldOff className="h-4 w-4" /> خاموشی 2FA نماینده
+              <Button type="button" variant="outline" disabled={disabling2fa} title={uiText("اگر نماینده اپ Authenticator را از دست داده باشد")} onClick={disableReseller2fa} className="me-auto hover:border-amber-300 hover:text-amber-600">
+                <ShieldOff className="h-4 w-4" /> {uiText("خاموشی 2FA نماینده")}
               </Button>
             )}
             <Button variant="outline" onClick={() => setDialogOpen(false)}><T text="انصراف"/></Button>
             <Button onClick={save} disabled={saving} className="brand-gradient text-white hover:opacity-90 font-bold">
               {saving && <Spinner className="h-4 w-4" />}
-              {editing ? "ذخیره تغییرات" : "ایجاد نماینده"}
+              {editing ? uiText("ذخیره تغییرات") : uiText("ایجاد نماینده")}
             </Button>
           </DialogFooter>
         </DialogContent>

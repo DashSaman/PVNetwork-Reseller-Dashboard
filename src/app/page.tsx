@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SESSION_RECHECK_EVENT } from "@/lib/browser-api";
 import dynamic from "next/dynamic";
@@ -29,6 +31,7 @@ function ViewSpinner() {
 }
 
 export default function Home() {
+  useDisplayLanguage();
   const [session, setSession] = useState<Session | null>(null);
   const [loginNotice, setLoginNotice] = useState<LoginNotice>();
   const [checking, setChecking] = useState(true);
@@ -72,7 +75,7 @@ export default function Home() {
       <main className="min-h-screen flex flex-col items-center justify-center gap-3 text-muted-foreground">
         <PvLogo size={56} className="animate-pulse" />
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--brand)] border-t-transparent" />
-        <p className="text-sm">در حال بررسی نشست...</p>
+        <p className="text-sm">{uiText("در حال بررسی نشست...")}</p>
       </main>
     );
   }

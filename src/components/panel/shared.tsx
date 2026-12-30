@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -113,27 +115,28 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(
 
 /** تاریخ انقضا با برچسب وضعیت */
 export function expiryLabel(expiryTime: number | null): { text: string; tone: "ok" | "warn" | "danger" | "muted" } {
-  if (expiryTime === null) return { text: "در حال دریافت", tone: "muted" };
-  if (expiryTime < 0) return { text: `${faNum(Math.ceil(Math.abs(expiryTime) / 86400000))} روز از اولین اتصال`, tone: "ok" };
-  if (!expiryTime) return { text: "نامحدود", tone: "muted" };
+  if (expiryTime === null) return { text: uiText("در حال دریافت"), tone: "muted" };
+  if (expiryTime < 0) return { text: uiText("{0} روز از اولین اتصال", faNum(Math.ceil(Math.abs(expiryTime) / 86400000))), tone: "ok" };
+  if (!expiryTime) return { text: uiText("نامحدود"), tone: "muted" };
   const days = Math.ceil((expiryTime - Date.now()) / 86400000);
-  if (days < 0) return { text: `منقضی (${Math.abs(days)} روز پیش)`, tone: "danger" };
-  if (days <= 3) return { text: `${days} روز مانده`, tone: "warn" };
-  return { text: `${days} روز مانده`, tone: "ok" };
+  if (days < 0) return { text: uiText("منقضی ({0} روز پیش)", Math.abs(days)), tone: "danger" };
+  if (days <= 3) return { text: uiText("{0} روز مانده", days), tone: "warn" };
+  return { text: uiText("{0} روز مانده", days), tone: "ok" };
 }
 
 /** مصرف ترافیک — 0 گیگ واقعی است نه نامحدود */
 export function formatUsageGB(gb: number): string {
-  return faNum(Math.round(gb * 100) / 100) + " گیگ";
+  return faNum(Math.round(gb * 100) / 100) + uiText(" گیگ");
 }
 
 export function gbLabel(gb: number): string {
-  if (gb > 0 && gb < 1) return `${faNum(Math.round(gb * 1024 * 100) / 100)} مگابایت`;
-  return gb > 0 ? `${faNum(Math.round(gb * 100) / 100)} گیگ` : "نامحدود";
+  if (gb > 0 && gb < 1) return uiText("{0} مگابایت", faNum(Math.round(gb * 1024 * 100) / 100));
+  return gb > 0 ? uiText("{0} گیگ", faNum(Math.round(gb * 100) / 100)) : uiText("نامحدود");
 }
 
 export function TrafficBar({ used, total }: { used: number | null; total: number }) {
-  if (used === null) return <div className="min-w-32 text-xs text-muted-foreground">در حال دریافت مصرف…</div>;
+  useDisplayLanguage();
+  if (used === null) return <div className="min-w-32 text-xs text-muted-foreground">{uiText("در حال دریافت مصرف…")}</div>;
   const unlimited = total <= 0;
   const unitsPerGiB = total > 0 && total < 1 ? 1024 : 1;
   const pct = unlimited ? Math.min(100, used * 2) : Math.min(100, (used / total) * 100);
@@ -199,14 +202,15 @@ export function StatCard({
 }
 
 export function StatusBadge({ active }: { active: boolean | null }) {
-  if (active === null) return <Badge variant="outline" className="tone-muted">در حال دریافت</Badge>;
+  useDisplayLanguage();
+  if (active === null) return <Badge variant="outline" className="tone-muted">{uiText("در حال دریافت")}</Badge>;
   return active ? (
     <Badge className="tone-ok hover:tone-ok" variant="outline">
-      فعال
+      {uiText("فعال")}
     </Badge>
   ) : (
     <Badge className="tone-danger hover:tone-danger" variant="outline">
-      غیرفعال
+      {uiText("غیرفعال")}
     </Badge>
   );
 }
@@ -255,8 +259,8 @@ export const PasswordInput = forwardRef<HTMLInputElement, React.ComponentProps<"
           tabIndex={-1}
           onClick={() => setShow((v) => !v)}
           className="absolute inset-y-0 end-0 flex items-center justify-center w-10 text-muted-foreground hover:text-[var(--brand)] transition-colors"
-          aria-label={show ? "مخفی کردن رمز" : "نمایش رمز"}
-          title={show ? "مخفی کردن رمز" : "نمایش رمز"}
+          aria-label={show ? uiText("مخفی کردن رمز") : uiText("نمایش رمز")}
+          title={show ? uiText("مخفی کردن رمز") : uiText("نمایش رمز")}
         >
           {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>

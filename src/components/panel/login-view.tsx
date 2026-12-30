@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText } from "@/components/panel/language";
+
 import { T, LanguagePicker, useLanguage } from "./language";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -38,7 +40,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
     });
     setLoading(false);
     if (!r.ok || !r.data) {
-      setFeedback({ message: r.error || "ورود ناموفق بود", supportUrl: r.errorData?.supportUrl });
+      setFeedback({ message: r.error || uiText("ورود ناموفق بود"), supportUrl: r.errorData?.supportUrl });
       if (r.errorData?.need2fa) setNeed2fa(true);
       return;
     }
@@ -86,27 +88,27 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
 
           <div className="relative space-y-6">
             <h2 className="text-2xl font-bold leading-relaxed">
-              مدیریت فروش و نمایندگی
+              {uiText("مدیریت فروش و نمایندگی")}
               <br />
-              با زیرساخت اختصاصی و امن
+              {uiText("با زیرساخت اختصاصی و امن")}
             </h2>
             <ul className="space-y-3 text-sm text-white/90">
               <li className="flex items-center gap-2.5">
                 <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Users className="h-4 w-4" /></span>
-                ساخت کاربر، تعیین تاریخ و ترافیک برای هر نماینده
+                {uiText("ساخت کاربر، تعیین تاریخ و ترافیک برای هر نماینده")}
               </li>
               <li className="flex items-center gap-2.5">
                 <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Gauge className="h-4 w-4" /></span>
-                نمودارهای مصرف و آمار لحظه‌ای
+                {uiText("نمودارهای مصرف و آمار لحظه‌ای")}
               </li>
               <li className="flex items-center gap-2.5">
                 <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Globe className="h-4 w-4" /></span>
-                وایت‌لیبل: دامنه و برند اختصاصی هر نماینده
+                {uiText("وایت‌لیبل: دامنه و برند اختصاصی هر نماینده")}
               </li>
             </ul>
           </div>
 
-          <p className="relative text-[11px] text-white/60">{brand} © {new Date().getFullYear()} — تمام حقوق محفوظ است</p>
+          <p className="relative text-[11px] text-white/60">{brand} © {new Date().getFullYear()} {uiText("— تمام حقوق محفوظ است")}</p>
         </div>
 
         {/* ستون فرم */}
@@ -157,8 +159,8 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                   tabIndex={-1}
                   onClick={() => setShowPass((v) => !v)}
                   className="absolute inset-y-0 end-0 flex items-center justify-center w-11 text-muted-foreground hover:text-[var(--brand)] transition-colors"
-                  aria-label={showPass ? "مخفی کردن رمز" : "نمایش رمز"}
-                  title={showPass ? "مخفی کردن رمز" : "نمایش رمز"}
+                  aria-label={showPass ? uiText("مخفی کردن رمز") : uiText("نمایش رمز")}
+                  title={showPass ? uiText("مخفی کردن رمز") : uiText("نمایش رمز")}
                 >
                   {showPass ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
                 </button>
@@ -171,7 +173,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                   <Button asChild size="sm" variant="outline">
                     <a href={visibleNotice.supportUrl} target="_blank" rel="noopener noreferrer">
                       <Send aria-hidden="true" />
-                      پیام به پشتیبانی
+                      {uiText("پیام به پشتیبانی")}
                     </a>
                   </Button>
                 )}
@@ -203,12 +205,12 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
               disabled={loading}
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              <T text={need2fa ? "تأیید کد و ورود" : "ورود به پنل"}/>
+              <T text={need2fa ? uiText("تأیید کد و ورود") : uiText("ورود به پنل")}/>
             </Button>
           </form>
 
           <p className="lg:hidden text-center text-[11px] text-muted-foreground mt-3">
-            {brand} — زیرساخت امن ابری
+            {brand} {uiText("— زیرساخت امن ابری")}
           </p>
         </div>
       </div>

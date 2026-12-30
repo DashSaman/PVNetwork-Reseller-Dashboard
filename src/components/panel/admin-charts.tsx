@@ -1,5 +1,7 @@
 "use client";
 
+import { displayCalendar, displayLocale, translate as uiText, useLanguage as useDisplayLanguage, displayDirection } from "@/components/panel/language";
+
 import {
   ResponsiveContainer,
   AreaChart,
@@ -21,9 +23,10 @@ import { faNum } from "./shared";
 const CHART_COLORS = ["#0f9e99", "#f37021", "#6366f1", "#f59e0b", "#8b5cf6", "#14b8a6", "#fb7185", "#84cc16"];
 
 function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name?: string; value?: number | string; color?: string }>; label?: string }) {
+  useDisplayLanguage();
   if (!active || !payload?.length) return null;
   return (
-    <div dir="rtl" className="rounded-lg border border-border bg-popover/95 backdrop-blur px-3 py-2 shadow-lg text-xs space-y-1">
+    <div dir={displayDirection()} className="rounded-lg border border-border bg-popover/95 backdrop-blur px-3 py-2 shadow-lg text-xs space-y-1">
       {label !== undefined && <div className="font-bold text-foreground">{label}</div>}
       {payload.map((p, i) => (
         <div key={i} className="flex items-center gap-2">
@@ -37,9 +40,17 @@ function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: 
 }
 
 export function GrowthChart({rows}: {rows: Record<string,unknown>[]}) {
+  useDisplayLanguage();
+  const day = new Intl.DateTimeFormat(displayLocale(), {
+    calendar: displayCalendar(), month: "short", day: "numeric", timeZone: "UTC",
+  });
+  const series = rows.map(row => {
+    const ts = typeof row.date === "string" ? Date.parse(row.date) : NaN;
+    return Number.isFinite(ts) ? { ...row, label: day.format(ts) } : row;
+  });
   return (
     <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={rows} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
+                <AreaChart data={series} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
                   <defs>
                     <linearGradient id="gBrand" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#0f9e99" stopOpacity={0.35} />
@@ -54,7 +65,7 @@ export function GrowthChart({rows}: {rows: Record<string,unknown>[]}) {
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
                   <Tooltip content={<ChartTooltip />} cursor={{ stroke: "#0f9e99", strokeWidth: 1, strokeDasharray: "4 4" }} />
-                  <Area type="monotone" dataKey="count" name="کاربر جدید" stroke="#0f9e99" strokeWidth={2.5} fill="url(#gBrand)" />
+                  <Area type="monotone" dataKey="count" name={uiText("کاربر جدید")} stroke="#0f9e99" strokeWidth={2.5} fill="url(#gBrand)" />
                 </AreaChart>
               </ResponsiveContainer>
   );
@@ -92,6 +103,7 @@ export function DistributionChart({rows}: {rows: Record<string,unknown>[]}) {
 }
 
 export function SellerChart({rows}: {rows: Record<string,unknown>[]}) {
+  useDisplayLanguage();
   return (
     <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={rows} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
@@ -105,13 +117,14 @@ export function SellerChart({rows}: {rows: Record<string,unknown>[]}) {
                     <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} interval={0} angle={-12} height={40} />
                     <YAxis tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
                     <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(15,158,153,0.06)" }} />
-                    <Bar dataKey="users" name="کاربران" fill="url(#gBar)" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                    <Bar dataKey="users" name={uiText("کاربران")} fill="url(#gBar)" radius={[6, 6, 0, 0]} maxBarSize={44} />
                   </BarChart>
                 </ResponsiveContainer>
   );
 }
 
 export function LocationsChart({rows}: {rows: Record<string,unknown>[]}) {
+  useDisplayLanguage();
   return (
     <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={rows} layout="vertical" margin={{ top: 5, right: 12, left: 8, bottom: 0 }}>
@@ -119,7 +132,7 @@ export function LocationsChart({rows}: {rows: Record<string,unknown>[]}) {
                     <XAxis type="number" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
                     <YAxis type="category" dataKey="tag" width={92} tick={{ fontSize: 10, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} />
                     <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(243,112,33,0.06)" }} />
-                    <Bar dataKey="users" name="کاربران" fill="#0f9e99" radius={[0, 6, 6, 0]} maxBarSize={22} />
+                    <Bar dataKey="users" name={uiText("کاربران")} fill="#0f9e99" radius={[0, 6, 6, 0]} maxBarSize={22} />
                   </BarChart>
                 </ResponsiveContainer>
   );

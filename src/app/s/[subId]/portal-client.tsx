@@ -1,5 +1,7 @@
 "use client";
 
+import { LanguagePicker, translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
@@ -42,6 +44,7 @@ const APPS = [
 ];
 
 export function PortalClient({ data }: { data: PortalData }) {
+  useDisplayLanguage();
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
   const [device, setDevice] = useState<keyof typeof guides>("android");
@@ -68,9 +71,10 @@ export function PortalClient({ data }: { data: PortalData }) {
       <main className="min-h-screen flex items-center justify-center p-4">
         <Card className="bg-card card-soft max-w-sm w-full">
           <CardContent className="p-8 text-center space-y-3">
+            <LanguagePicker />
             <XCircle className="h-12 w-12 text-red-400 mx-auto" />
-            <h1 className="font-extrabold text-lg">اشتراک یافت نشد</h1>
-            <p className="text-sm text-muted-foreground">این لینک نامعتبر است یا اشتراک حذف شده. با پشتیبانی خودتان تماس بگیرید.</p>
+            <h1 className="font-extrabold text-lg">{uiText("اشتراک یافت نشد")}</h1>
+            <p className="text-sm text-muted-foreground">{uiText("این لینک نامعتبر است یا اشتراک حذف شده. با پشتیبانی خودتان تماس بگیرید.")}</p>
           </CardContent>
         </Card>
       </main>
@@ -98,10 +102,11 @@ export function PortalClient({ data }: { data: PortalData }) {
       <div className="relative mx-auto max-w-2xl space-y-4">
         {/* هدر برند */}
         <div className="flex items-center justify-center gap-3">
+          <LanguagePicker />
           <PvLogo size={40} />
           <div>
             <div className="text-lg font-extrabold brand-gradient-text">{data.brandName}</div>
-            <div className="text-[11px] text-muted-foreground">صفحه اشتراک شما — همیشه به‌روز</div>
+            <div className="text-[11px] text-muted-foreground">{uiText("صفحه اشتراک شما — همیشه به‌روز")}</div>
           </div>
         </div>
 
@@ -110,18 +115,18 @@ export function PortalClient({ data }: { data: PortalData }) {
           <CardContent className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-xs text-muted-foreground">کاربر</div>
+                <div className="text-xs text-muted-foreground">{uiText("کاربر")}</div>
                 <div className="font-extrabold text-lg" dir="ltr">{data.email}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" size="sm" variant="outline" disabled={refreshing} aria-busy={refreshing}
                   onClick={() => { lastRead.current = Date.now(); startTransition(() => router.refresh()); }}>
                   <RefreshCw className={refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
-                  به‌روزرسانی اشتراک
+                  {uiText("به‌روزرسانی اشتراک")}
                 </Button>
                 <Badge variant="outline" className={data.enable ? "tone-ok" : "tone-danger"}>
                   {data.enable ? <Wifi className="h-3.5 w-3.5 me-1" /> : <WifiOff className="h-3.5 w-3.5 me-1" />}
-                  {data.enable ? "فعال" : "غیرفعال"}
+                  {data.enable ? uiText("فعال") : uiText("غیرفعال")}
                 </Badge>
               </div>
             </div>
@@ -129,7 +134,7 @@ export function PortalClient({ data }: { data: PortalData }) {
             {/* مصرف */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">مصرف ترافیک</span>
+                <span className="text-muted-foreground">{uiText("مصرف ترافیک")}</span>
                 <span dir="ltr" className="font-semibold">
                   {faNum(data.usedGB)} / {unlimited ? "∞" : faNum(data.totalGB)} GB
                 </span>
@@ -146,7 +151,7 @@ export function PortalClient({ data }: { data: PortalData }) {
                   style={{ width: `${unlimited ? Math.min(100, data.usedGB * 2) || 4 : Math.max(3, usagePct)}%` }}
                 />
               </div>
-              {!unlimited && <div className="text-xs text-muted-foreground">{faNum(usagePct)}٪ مصرف شده</div>}
+              {!unlimited && <div className="text-xs text-muted-foreground">{faNum(usagePct)}{uiText("٪ مصرف شده")}</div>}
             </div>
 
             {/* انقضا و لوکیشن */}
@@ -154,20 +159,20 @@ export function PortalClient({ data }: { data: PortalData }) {
               <div className="rounded-xl border border-border p-3 flex items-center gap-2.5">
                 <Clock className="h-4 w-4 text-[var(--brand)]" />
                 <div>
-                  <div className="text-[11px] text-muted-foreground">انقضا</div>
+                  <div className="text-[11px] text-muted-foreground">{uiText("انقضا")}</div>
                   <div className="text-sm font-bold">
                     {data.expiryTime <= 0
-                      ? "نامحدود"
+                      ? uiText("نامحدود")
                       : data.daysLeft !== undefined && data.daysLeft < 0
-                        ? "منقضی شده"
-                        : `${faNum(data.daysLeft ?? 0)} روز مانده`}
+                        ? uiText("منقضی شده")
+                        : uiText("{0} روز مانده", faNum(data.daysLeft ?? 0))}
                   </div>
                 </div>
               </div>
               <div className="rounded-xl border border-border p-3 flex items-center gap-2.5">
                 <CheckCircle2 className="h-4 w-4 text-[var(--brand-orange)]" />
                 <div>
-                  <div className="text-[11px] text-muted-foreground">لوکیشن‌ها</div>
+                  <div className="text-[11px] text-muted-foreground">{uiText("لوکیشن‌ها")}</div>
                   <div className="text-sm font-bold truncate" dir="ltr">{data.locations.join(" · ") || "-"}</div>
                 </div>
               </div>
@@ -179,10 +184,10 @@ export function PortalClient({ data }: { data: PortalData }) {
         <Card className="bg-card card-soft">
           <CardContent className="p-5 space-y-3">
             <h2 className="font-bold text-sm flex items-center gap-1.5">
-              <Link2 className="h-4 w-4 text-[var(--brand)]" /> لینک اشتراک
+              <Link2 className="h-4 w-4 text-[var(--brand)]" /> {uiText("لینک اشتراک")}
             </h2>
             <p className="text-xs text-muted-foreground leading-5">
-              در اپ (V2RayNG / Streisand / Hiddify) گزینه «افزودن از اشتراک» را بزنید و این لینک را وارد کنید — همه لوکیشن‌ها خودکار اضافه و به‌روز می‌شوند.
+              {uiText("در اپ (V2RayNG / Streisand / Hiddify) گزینه «افزودن از اشتراک» را بزنید و این لینک را وارد کنید — همه لوکیشن‌ها خودکار اضافه و به‌روز می‌شوند.")}
             </p>
             <code dir="ltr" className="block bg-muted rounded-lg px-3 py-2.5 font-mono text-[10px] break-all border border-border">
               {subUrl}
@@ -190,19 +195,19 @@ export function PortalClient({ data }: { data: PortalData }) {
             <div className="flex flex-wrap gap-2">
               {v2boxLink && (
                 <Button size="sm" variant="outline" asChild>
-                  <a href={v2boxLink}><Smartphone className="h-3.5 w-3.5" /> افزودن با نام در V2Box</a>
+                  <a href={v2boxLink}><Smartphone className="h-3.5 w-3.5" /> {uiText("افزودن با نام در V2Box")}</a>
                 </Button>
               )}
               <Button size="sm" variant="outline" onClick={() => copy(subUrl, "sub")}>
-                {copied === subUrl ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />} کپی
+                {copied === subUrl ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />} {uiText("کپی")}
               </Button>
               <Button size="sm" variant="outline" onClick={() => setQr(qr === "sub" ? null : "sub")}>
-                <QrCode className="h-3.5 w-3.5" /> نمایش QR
+                <QrCode className="h-3.5 w-3.5" /> {uiText("نمایش QR")}
               </Button>
             </div>
             {v2boxLink && (
               <p className="text-xs text-muted-foreground leading-5">
-                اگر اشتراک قبلاً در V2Box اضافه شده، از منوی همان اشتراک نام آن را به نام کاربر تغییر دهید.
+                {uiText("اگر اشتراک قبلاً در V2Box اضافه شده، از منوی همان اشتراک نام آن را به نام کاربر تغییر دهید.")}
               </p>
             )}
             {qr === "sub" && (
@@ -218,7 +223,7 @@ export function PortalClient({ data }: { data: PortalData }) {
           <Card className="bg-card card-soft">
             <CardContent className="p-5 space-y-3">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
-                <Download className="h-4 w-4 text-[var(--brand-orange)]" /> کانفیگ‌های مستقیم
+                <Download className="h-4 w-4 text-[var(--brand-orange)]" /> {uiText("کانفیگ‌های مستقیم")}
               </h2>
               <div className="space-y-2">
                 {data.links.map((l, i) => (
@@ -246,7 +251,7 @@ export function PortalClient({ data }: { data: PortalData }) {
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground">
-                روش ساده‌تر: فقط لینک اشتراک بالا را در اپ وارد کنید — نیازی به کانفیگ‌های تکی نیست.
+                {uiText("روش ساده‌تر: فقط لینک اشتراک بالا را در اپ وارد کنید — نیازی به کانفیگ‌های تکی نیست.")}
               </p>
             </CardContent>
           </Card>
@@ -254,14 +259,14 @@ export function PortalClient({ data }: { data: PortalData }) {
 
         <Card className="bg-card card-soft">
           <CardContent className="p-5 space-y-3">
-            <h2 className="font-bold text-sm">راهنمای اتصال</h2>
-            <div className="flex flex-wrap gap-2" aria-label="نوع دستگاه">
-              {(Object.keys(guides) as (keyof typeof guides)[]).map(key => <Button key={key} size="sm" variant={device === key ? 'default' : 'outline'} aria-pressed={device === key} onClick={() => setDevice(key)}>{guides[key].label}</Button>)}
+            <h2 className="font-bold text-sm">{uiText("راهنمای اتصال")}</h2>
+            <div className="flex flex-wrap gap-2" aria-label={uiText("نوع دستگاه")}>
+              {(Object.keys(guides) as (keyof typeof guides)[]).map(key => <Button key={key} size="sm" variant={device === key ? 'default' : 'outline'} aria-pressed={device === key} onClick={() => setDevice(key)}>{uiText(guides[key].label)}</Button>)}
             </div>
-            <p className="text-sm leading-6 text-muted-foreground">{guides[device].text}</p>
+            <p className="text-sm leading-6 text-muted-foreground">{uiText(guides[device].text)}</p>
             <div className="flex flex-wrap gap-2">
-              <Button asChild size="sm" variant="outline"><a href={APPS.find(app => app.name === guides[device].app)?.url} target="_blank" rel="noreferrer">دانلود {guides[device].app}</a></Button>
-              {data.supportUrl && <Button asChild size="sm"><a href={data.supportUrl} target="_blank" rel="noreferrer">پیام به پشتیبانی</a></Button>}
+              <Button asChild size="sm" variant="outline"><a href={APPS.find(app => app.name === guides[device].app)?.url} target="_blank" rel="noreferrer">{uiText("دانلود")} {guides[device].app}</a></Button>
+              {data.supportUrl && <Button asChild size="sm"><a href={data.supportUrl} target="_blank" rel="noreferrer">{uiText("پیام به پشتیبانی")}</a></Button>}
             </div>
           </CardContent>
         </Card>
@@ -270,7 +275,7 @@ export function PortalClient({ data }: { data: PortalData }) {
         <Card className="bg-card card-soft">
           <CardContent className="p-5 space-y-3">
             <h2 className="font-bold text-sm flex items-center gap-1.5">
-              <Smartphone className="h-4 w-4 text-[var(--brand)]" /> دانلود اپلیکیشن‌ها
+              <Smartphone className="h-4 w-4 text-[var(--brand)]" /> {uiText("دانلود اپلیکیشن‌ها")}
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {APPS.map((a) => (
@@ -284,7 +289,7 @@ export function PortalClient({ data }: { data: PortalData }) {
                   <span className="h-10 w-10 rounded-lg bg-[var(--brand-soft)] flex items-center justify-center text-[var(--brand-deep)]">{a.icon}</span>
                   <span className="min-w-0">
                     <span className="block text-sm font-bold" dir="ltr">{a.name}</span>
-                    <span className="block text-[11px] text-muted-foreground">{a.platform} — {a.note}</span>
+                    <span className="block text-[11px] text-muted-foreground">{uiText(a.platform)} — {uiText(a.note)}</span>
                   </span>
                 </a>
               ))}
@@ -293,7 +298,7 @@ export function PortalClient({ data }: { data: PortalData }) {
         </Card>
 
         <p className="text-center text-[11px] text-muted-foreground pb-4">
-          {data.brandName} © {new Date().getFullYear()} — این صفحه اختصاصی شماست؛ با دیگران به اشتراک نگذارید.
+          {data.brandName} © {new Date().getFullYear()} {uiText("— این صفحه اختصاصی شماست؛ با دیگران به اشتراک نگذارید.")}
         </p>
       </div>
     </main>

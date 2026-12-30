@@ -1,5 +1,7 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { T, LanguagePicker, useLanguage } from "./language";
 import { Devices } from "./devices";
 import { issueLabel, type ObservationHealth } from "@/lib/observation-health";
@@ -179,7 +181,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <span className="hidden sm:inline text-xs text-muted-foreground">
-              ادمین: <span dir="ltr" className="font-semibold">{session.username}</span>
+              {uiText("ادمین:")} <span dir="ltr" className="font-semibold">{session.username}</span>
             </span>
             <PanelGuideLink />
             <LanguagePicker owner={session.role+":"+session.uid}/><ThemeToggle />
@@ -225,7 +227,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
       </main>
 
       <footer className="border-t border-border/60 py-4 text-center text-xs text-muted-foreground mt-auto bg-background/50">
-        سامانه نمایندگی {brand} — مدیریت نماینده‌ها، کاربران و دسترسی‌ها
+        {uiText("سامانه نمایندگی")} {brand} {uiText("— مدیریت نماینده‌ها، کاربران و دسترسی‌ها")}
       </footer>
     </div>
   );
@@ -240,6 +242,7 @@ function OverviewTab({
   panelConnected: boolean | null;
   reloadInbounds: () => void;
 }) {
+  useDisplayLanguage();
   const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [panelSummary, setPanelSummary] = useState<PanelSummaryData | null>(null);
@@ -254,7 +257,7 @@ function OverviewTab({
     const r = await api<OverviewData>("/api/admin/overview");
     setLoading(false);
     if (r.ok && r.data) setData(r.data);
-    else toast({ title: "خطا", description: r.error, variant: "destructive" });
+    else toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
   }, []);
 
   const loadPanel = useCallback(async () => {
@@ -270,7 +273,7 @@ function OverviewTab({
         setPanelRefreshing(r.data.pending);
       } else if (r.status !== 401) {
         setPanelLoading(false); setPanelRefreshing(false);
-        setPanelError(r.error || "دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود.");
+        setPanelError(r.error || uiText("دریافت آمار زنده ناموفق بود؛ دوباره تلاش می‌شود."));
       }
     } finally { panelRequestPending.current = false; }
   }, []);
@@ -289,7 +292,7 @@ function OverviewTab({
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-muted-foreground">
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-        در حال بارگذاری...
+        {uiText("در حال بارگذاری...")}
       </div>
     );
   }
@@ -307,11 +310,11 @@ function OverviewTab({
     : panelState === "OFFLINE" ? "tone-danger"
     : "";
   const panelStateText =
-    panelState === "ONLINE" ? (panel && panel.panelsCount > 1 ? `${faNum(panel.panelsCount)} پنل متصل است` : "پنل متصل است")
-    : panelState === "DEGRADED" ? "دریافت وضعیت زنده پنل با اختلال موقت مواجه است"
-    : panelState === "OFFLINE" ? "پنل تنظیم شده است اما در حال حاضر پاسخ نمی‌دهد"
-    : panelState === "NOT_CONFIGURED" ? "هیچ پنل فعالی تنظیم نشده است"
-    : "در حال بررسی وضعیت پنل...";
+    panelState === "ONLINE" ? (panel && panel.panelsCount > 1 ? uiText("{0} پنل متصل است", faNum(panel.panelsCount)) : uiText("پنل متصل است"))
+    : panelState === "DEGRADED" ? uiText("دریافت وضعیت زنده پنل با اختلال موقت مواجه است")
+    : panelState === "OFFLINE" ? uiText("پنل تنظیم شده است اما در حال حاضر پاسخ نمی‌دهد")
+    : panelState === "NOT_CONFIGURED" ? uiText("هیچ پنل فعالی تنظیم نشده است")
+    : uiText("در حال بررسی وضعیت پنل...");
 
   return (
     <div className="space-y-6">
@@ -329,54 +332,54 @@ function OverviewTab({
             <div>
               <div className="font-bold">{panelStateText}</div>
               <div className="text-xs text-muted-foreground">
-                {panelLoading ? "در حال دریافت وضعیت زنده..."
+                {panelLoading ? uiText("در حال دریافت وضعیت زنده...")
                 : panelError ? panelError
-                : panelState === "ONLINE" && panel ? `${faNum(panel.inbounds)} اینباند · ${faNum(panel.clients)} عضویت اینباند${panelRefreshing ? " · در حال تازه‌سازی" : ""}`
-                : panelState === "DEGRADED" ? "آخرین وضعیت موفق حفظ شده — در حال تلاش مجدد"
-                : panelState === "NOT_CONFIGURED" ? "از تب تنظیمات یک پنل اضافه کنید"
-                : "مهلت دریافت اطلاعات زنده تمام شد"}
+                : panelState === "ONLINE" && panel ? uiText("{0} اینباند · {1} عضویت اینباند{2}", faNum(panel.inbounds), faNum(panel.clients), panelRefreshing ? uiText(" · در حال تازه‌سازی") : "")
+                : panelState === "DEGRADED" ? uiText("آخرین وضعیت موفق حفظ شده — در حال تلاش مجدد")
+                : panelState === "NOT_CONFIGURED" ? uiText("از تب تنظیمات یک پنل اضافه کنید")
+                : uiText("مهلت دریافت اطلاعات زنده تمام شد")}
               </div>
             </div>
           </div>
           <Button size="sm" variant="outline" onClick={() => { void loadPanel(); void load(); }}>
-            <ArrowUpDown className="h-4 w-4" /> به‌روزرسانی
+            <ArrowUpDown className="h-4 w-4" /> {uiText("به‌روزرسانی")}
           </Button>
         </CardContent>
       </Card>
 
       {panelSummary?.systemHealth && <details className="rounded-lg border p-3 text-xs leading-6" open={panelSummary.systemHealth.low || panelSummary.systemHealth.delivery.length>0 || !panelSummary.systemHealth.lastBackup || Date.now()-panelSummary.systemHealth.lastBackup>36*3600000}>
-        <summary className="cursor-pointer">وضعیت دیسک، پشتیبان و اعلان‌ها</summary>
+        <summary className="cursor-pointer">{uiText("وضعیت دیسک، پشتیبان و اعلان‌ها")}</summary>
         <p className={panelSummary.systemHealth.low ? 'tone-warn' : ''}>
-          {panelSummary.systemHealth.low && 'هشدار کمبود فضا · '}فضای آزاد دیسک پنل {panelSummary.systemHealth.freeBytes===null?'نامشخص':faNum(Math.floor(panelSummary.systemHealth.freeBytes/10737418.24)/100)+' گیگ'}
+          {panelSummary.systemHealth.low && uiText('هشدار کمبود فضا · ')}{uiText("فضای آزاد دیسک پنل")} {panelSummary.systemHealth.freeBytes===null?uiText('نامشخص'):faNum(Math.floor(panelSummary.systemHealth.freeBytes/10737418.24)/100)+uiText(' گیگ')}
         </p>
-        <p>آخرین فایل پشتیبان محلی {panelSummary.systemHealth.lastBackup?faDate(panelSummary.systemHealth.lastBackup):'پیدا نشد'}</p>
-        {panelSummary.systemHealth.lastBackup && Date.now()-panelSummary.systemHealth.lastBackup>36*3600000 && <p className="tone-warn">بیش از ۳۶ ساعت از آخرین پشتیبان گذشته است.</p>}
-        {panelSummary.systemHealth.delivery.map(d=><p key={JSON.stringify(d)} className="tone-warn">تحویل اعلان تأیید نشد · <bdi>{d.owner}</bdi> · {d.channel} · {faDate(d.at)}</p>)}
+        <p>{uiText("آخرین فایل پشتیبان محلی")} {panelSummary.systemHealth.lastBackup?faDate(panelSummary.systemHealth.lastBackup):uiText('پیدا نشد')}</p>
+        {panelSummary.systemHealth.lastBackup && Date.now()-panelSummary.systemHealth.lastBackup>36*3600000 && <p className="tone-warn">{uiText("بیش از ۳۶ ساعت از آخرین پشتیبان گذشته است.")}</p>}
+        {panelSummary.systemHealth.delivery.map(d=><p key={JSON.stringify(d)} className="tone-warn">{uiText("تحویل اعلان تأیید نشد ·")} <bdi>{d.owner}</bdi> · {d.channel} · {faDate(d.at)}</p>)}
       </details>}
       {(stats.users > 0 || !!panelSummary?.observationHealth?.failures) && panelSummary && <div role="status" className={`rounded-lg border p-3 text-xs ${!panelSummary.observationHealth || panelSummary.observationHealth.overdue || panelSummary.observationHealth.failures ? 'tone-warn' : 'text-muted-foreground'}`}>
         {panelSummary.observationHealth
-          ? `آخرین ثبت دوره‌ای مصرف: ${new Date(panelSummary.observationHealth.completedAt).toLocaleString('fa-IR')} · ${faNum(panelSummary.observationHealth.observed)} مشاهدهٔ معتبر · ${faNum(panelSummary.observationHealth.skipped)} در انتظار${panelSummary.observationHealth.overdue ? ' · عقب‌افتادگی زمان‌بند' : ''}${panelSummary.observationHealth.failures ? ' · ' + faNum(panelSummary.observationHealth.failures) + (panelSummary.observationHealth.incident ? ' خطا در این دوره' : ' خطا در نسخهٔ قبلی؛ جزئیات ثبت نشده است') : ''}`
-          : 'هنوز نتیجهٔ ثبت دوره‌ای جدید دریافت نشده است.'}
+          ? uiText("آخرین ثبت دوره‌ای مصرف: {0} · {1} مشاهدهٔ معتبر · {2} در انتظار{3}{4}", faDate(panelSummary.observationHealth.completedAt), faNum(panelSummary.observationHealth.observed), faNum(panelSummary.observationHealth.skipped), panelSummary.observationHealth.overdue ? uiText(' · عقب‌افتادگی زمان‌بند') : '', panelSummary.observationHealth.failures ? ' · ' + faNum(panelSummary.observationHealth.failures) + (panelSummary.observationHealth.incident ? uiText(' خطا در این دوره') : uiText(' خطا در نسخهٔ قبلی؛ جزئیات ثبت نشده است')) : '')
+          : uiText('هنوز نتیجهٔ ثبت دوره‌ای جدید دریافت نشده است.')}
       </div>}
 
       {!!panelSummary?.observationHealth?.waiting?.length && <details className="rounded-lg border p-3 text-xs leading-6">
-        <summary className="cursor-pointer">علت ثبت‌نشدن آمار این نوبت</summary>
+        <summary className="cursor-pointer">{uiText("علت ثبت‌نشدن آمار این نوبت")}</summary>
         {panelSummary.observationHealth.waiting.map(issue => <p key={JSON.stringify(issue)}>
-          <bdi>{issue.username}</bdi> · {faNum(issue.count)} حساب · {issueLabel(issue)}
+          <bdi>{issue.username}</bdi> · {faNum(issue.count)} {uiText("حساب ·")} {issueLabel(issue).split(' — ').map(part => uiText(part)).join(' — ')}
         </p>)}
       </details>}
       {panelSummary?.observationHealth?.incident && (
         <details className="min-w-0 rounded-lg border p-3 text-xs leading-6" open={panelSummary.observationHealth.failures > 0}>
           <summary className="cursor-pointer font-semibold">
-            {panelSummary.observationHealth.failures ? 'جزئیات خطای ثبت مصرف' : 'آخرین خطای قبلی ثبت مصرف'}
-            {' · '}{new Date(panelSummary.observationHealth.incident.at).toLocaleString('fa-IR')}
+            {panelSummary.observationHealth.failures ? uiText('جزئیات خطای ثبت مصرف') : uiText('آخرین خطای قبلی ثبت مصرف')}
+            {' · '}{faDate(panelSummary.observationHealth.incident.at)}
           </summary>
           <ul className="mt-2 space-y-2">
             {panelSummary.observationHealth.incident.issues.map(issue => (
               <li key={JSON.stringify([issue.username, issue.stage, issue.reason])} className="flex flex-wrap items-baseline gap-x-2 rounded-md bg-muted/50 px-3 py-2">
                 <bdi dir="ltr" className="min-w-0 break-all font-bold">{issue.username}</bdi>
-                <span>{issueLabel(issue)}</span>
-                {issue.count > 1 && <span>{faNum(issue.count)} مورد</span>}
+                <span>{issueLabel(issue).split(' — ').map(part => uiText(part)).join(' — ')}</span>
+                {issue.count > 1 && <span>{faNum(issue.count)} {uiText("مورد")}</span>}
               </li>
             ))}
           </ul>
@@ -385,15 +388,15 @@ function OverviewTab({
 
       {/* آمار */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="نماینده‌ها" value={faNum(stats.resellers)} sub={`فعال: ${faNum(stats.activeResellers)}`} icon={<Users className="h-4 w-4" />} tone="brand" />
-        <StatCard title="کل کاربران نماینده‌ها" value={faNum(stats.users)} icon={<UserCheck className="h-4 w-4" />} tone="orange" />
+        <StatCard title={uiText("نماینده‌ها")} value={faNum(stats.resellers)} sub={uiText("فعال: {0}", faNum(stats.activeResellers))} icon={<Users className="h-4 w-4" />} tone="brand" />
+        <StatCard title={uiText("کل کاربران نماینده‌ها")} value={faNum(stats.users)} icon={<UserCheck className="h-4 w-4" />} tone="orange" />
         <StatCard
-          title="ترافیک کل زیرساخت (آپلود)"
+          title={uiText("ترافیک کل زیرساخت (آپلود)")}
           value={panel?.connected ? formatUsageGB(Math.round((panel.totalUp / 1073741824) * 100) / 100) : "—"}
           icon={<ArrowUpDown className="h-4 w-4" />}
         />
         <StatCard
-          title="ترافیک کل زیرساخت (دانلود)"
+          title={uiText("ترافیک کل زیرساخت (دانلود)")}
           value={panel?.connected ? formatUsageGB(Math.round((panel.totalDown / 1073741824) * 100) / 100) : "—"}
           icon={<ArrowUpDown className="h-4 w-4" />}
           tone="success"
@@ -403,18 +406,18 @@ function OverviewTab({
       {/* نمودارها */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="font-bold text-sm">گردش سهمیه کاربران نماینده‌ها</h3>
-          <span className="text-[11px] text-muted-foreground">فقط کاربران ثبت‌شده در پنل نماینده‌ها</span>
+          <h3 className="font-bold text-sm">{uiText("گردش سهمیه کاربران نماینده‌ها")}</h3>
+          <span className="text-[11px] text-muted-foreground">{uiText("فقط کاربران ثبت‌شده در پنل نماینده‌ها")}</span>
         </div>
-        <p className="text-xs text-muted-foreground">مصرف واقعی و فروش مصرف‌نشده از شمارنده کاربران متعلق به نماینده‌ها محاسبه می‌شود. ترافیک کل زیرساخت آمار جداگانه‌ای است. مصرف تاریخی حذف/ریست: {faNum(businessLedger.totals.consumedHistoricalGB)} GB؛ رزرو عملیات فعال: {faNum(businessLedger.totals.reservedGB)} GB.</p>
+        <p className="text-xs text-muted-foreground">{uiText("مصرف واقعی و فروش مصرف‌نشده از شمارنده کاربران متعلق به نماینده‌ها محاسبه می‌شود. ترافیک کل زیرساخت آمار جداگانه‌ای است. مصرف تاریخی حذف/ریست:")} {faNum(businessLedger.totals.consumedHistoricalGB)} {uiText("GB؛ رزرو عملیات فعال:")} {faNum(businessLedger.totals.reservedGB)} GB.</p>
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <StatCard title="سهمیه اختصاص‌یافته به نماینده‌ها" value={businessLedger.totals.allocatedToResellersGB === null ? "نامحدود" : `${faNum(businessLedger.totals.allocatedToResellersGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} />
-          <StatCard title="سهمیه کاربران فعلی" value={`${faNum(businessLedger.totals.soldToUsersGB)} GB${businessLedger.totals.soldUnlimitedUsers ? " + نامحدود" : ""}`} sub={businessLedger.totals.soldUnlimitedUsers ? `${faNum(businessLedger.totals.soldUnlimitedUsers)} کاربر نامحدود` : undefined} icon={<Users className="h-4 w-4" />} tone="orange" />
-          <StatCard title="باقی‌مانده تخصیص‌نیافته" value={businessLedger.totals.unsoldGB === null ? "نامحدود" : `${faNum(businessLedger.totals.unsoldGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} tone="brand" />
-          <StatCard title="فروش مصرف‌نشده کاربران" value={businessLedger.totals.soldButUnusedGB === null ? "نامشخص" : `${faNum(businessLedger.totals.soldButUnusedGB)} GB`} icon={<TrendingUp className="h-4 w-4" />} />
-          <StatCard title="مصرف واقعی کاربران" value={businessLedger.totals.actualUsedGB === null ? "نامشخص" : `${faNum(businessLedger.totals.actualUsedGB)} GB`} sub={!businessLedger.available ? "در انتظار داده زنده کامل" : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
+          <StatCard title={uiText("سهمیه اختصاص‌یافته به نماینده‌ها")} value={businessLedger.totals.allocatedToResellersGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.allocatedToResellersGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} />
+          <StatCard title={uiText("سهمیه کاربران فعلی")} value={`${faNum(businessLedger.totals.soldToUsersGB)} GB${businessLedger.totals.soldUnlimitedUsers ? uiText(" + نامحدود") : ""}`} sub={businessLedger.totals.soldUnlimitedUsers ? uiText("{0} کاربر نامحدود", faNum(businessLedger.totals.soldUnlimitedUsers)) : undefined} icon={<Users className="h-4 w-4" />} tone="orange" />
+          <StatCard title={uiText("باقی‌مانده تخصیص‌نیافته")} value={businessLedger.totals.unsoldGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.unsoldGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} tone="brand" />
+          <StatCard title={uiText("فروش مصرف‌نشده کاربران")} value={businessLedger.totals.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.soldButUnusedGB)} GB`} icon={<TrendingUp className="h-4 w-4" />} />
+          <StatCard title={uiText("مصرف واقعی کاربران")} value={businessLedger.totals.actualUsedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.actualUsedGB)} GB`} sub={!businessLedger.available ? uiText("در انتظار داده زنده کامل") : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
         </div>
-        <TrafficQuotaChart label="نمودار تخصیص و مصرف نماینده‌ها" data={{ poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: businessLedger.totals.actualUsedGB, soldButUnusedGB: businessLedger.totals.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
+        <TrafficQuotaChart label={uiText("نمودار تخصیص و مصرف نماینده‌ها")} data={{ poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: businessLedger.totals.actualUsedGB, soldButUnusedGB: businessLedger.totals.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
         <Card className="bg-card card-soft">
           <CardContent className="p-4 sm:p-5">
             <div className="overflow-x-auto">
@@ -424,15 +427,15 @@ function OverviewTab({
                 </tr></thead>
                 <tbody>{businessLedger.resellers.map((row) => <tr key={row.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2.5 font-semibold">{row.name}</td>
-                  <td className="py-2.5">{row.poolGB === null ? "نامحدود" : `${faNum(row.poolGB)} GB`}</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300">فروخته‌شده: {faNum(row.soldGB)} GB{row.unlimitedUsers ? ` + ${faNum(row.unlimitedUsers)} نامحدود` : ""}</Badge></td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">باقی‌مانده: {row.unsoldGB === null ? "نامحدود" : `${faNum(row.unsoldGB)} GB`}</Badge></td>
+                  <td className="py-2.5">{row.poolGB === null ? uiText("نامحدود") : `${faNum(row.poolGB)} GB`}</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300">{uiText("فروخته‌شده:")} {faNum(row.soldGB)} GB{row.unlimitedUsers ? uiText(" + {0} نامحدود", faNum(row.unlimitedUsers)) : ""}</Badge></td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">{uiText("باقی‌مانده:")} {row.unsoldGB === null ? uiText("نامحدود") : `${faNum(row.unsoldGB)} GB`}</Badge></td>
                   <td className="py-2.5">{faNum(row.consumedHistoricalGB)} GB</td><td className="py-2.5">{faNum(row.reservedGB)} GB</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">استفاده‌شده: {row.actualUsedGB === null ? "نامشخص" : `${faNum(row.actualUsedGB)} GB`}</Badge>{row.actualUsedGB === null ? "" : ` (${faNum(row.usageKnownUsers)}/${faNum(row.users)} کاربر)`}</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? "شامل نامحدود" : row.soldButUnusedGB === null ? "نامشخص" : `${faNum(row.soldButUnusedGB)} GB`}</Badge></td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">{uiText("استفاده‌شده:")} {row.actualUsedGB === null ? uiText("نامشخص") : `${faNum(row.actualUsedGB)} GB`}</Badge>{row.actualUsedGB === null ? "" : uiText(" ({0}/{1} کاربر)", faNum(row.usageKnownUsers), faNum(row.users))}</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? uiText("شامل نامحدود") : row.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(row.soldButUnusedGB)} GB`}</Badge></td>
                 </tr>)}</tbody>
               </table>
-              {businessLedger.totals.reservedGB > 0 && <p className="mt-3 text-xs text-muted-foreground">رزرو در حال انجام: {faNum(businessLedger.totals.reservedGB)} GB</p>}
+              {businessLedger.totals.reservedGB > 0 && <p className="mt-3 text-xs text-muted-foreground">{uiText("رزرو در حال انجام:")} {faNum(businessLedger.totals.reservedGB)} GB</p>}
             </div>
           </CardContent>
         </Card>
@@ -445,7 +448,7 @@ function OverviewTab({
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-bold text-sm flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-[var(--brand)]" />
-                روند ساخت کاربران (۱۴ روز اخیر)
+                {uiText("روند ساخت کاربران (۱۴ روز اخیر)")}
               </h3>
             </div>
             <div dir="ltr" className="h-64">
@@ -459,14 +462,14 @@ function OverviewTab({
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <Globe className="h-4 w-4 text-[var(--brand-orange)]" />
-              ترافیک به تفکیک لوکیشن
+              {uiText("ترافیک به تفکیک لوکیشن")}
             </h3>
             {panelLoading ? (
               <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground text-sm">
-                <Loader2 className="h-4 w-4 animate-spin" /> در حال دریافت...
+                <Loader2 className="h-4 w-4 animate-spin" /> {uiText("در حال دریافت...")}
               </div>
             ) : donutData.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">داده مصرفی موجود نیست</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{uiText("داده مصرفی موجود نیست")}</p>
             ) : (
               <div dir="ltr" className="h-64">
                 <DistributionChart rows={donutData} />
@@ -480,10 +483,10 @@ function OverviewTab({
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <Users className="h-4 w-4 text-[var(--brand)]" />
-              کاربران به تفکیک نماینده
+              {uiText("کاربران به تفکیک نماینده")}
             </h3>
             {charts.resellersBreakdown.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">هنوز نماینده‌ای ساخته نشده است</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{uiText("هنوز نماینده‌ای ساخته نشده است")}</p>
             ) : (
               <div dir="ltr" className="h-60">
                 <SellerChart rows={charts.resellersBreakdown} />
@@ -497,14 +500,14 @@ function OverviewTab({
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <ShieldCheck className="h-4 w-4 text-[var(--brand-orange)]" />
-              کاربران به تفکیک اینباند
+              {uiText("کاربران به تفکیک اینباند")}
             </h3>
             {panelLoading ? (
               <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground text-sm">
-                <Loader2 className="h-4 w-4 animate-spin" /> در حال دریافت...
+                <Loader2 className="h-4 w-4 animate-spin" /> {uiText("در حال دریافت...")}
               </div>
             ) : usersPerInbound.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">داده‌ای موجود نیست</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{uiText("داده‌ای موجود نیست")}</p>
             ) : (
               <div dir="ltr" className="h-60">
                 <LocationsChart rows={usersPerInbound} />
@@ -520,12 +523,12 @@ function OverviewTab({
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-bold text-sm flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--brand)]" />
-              اینباندهای پنل ({faNum(inbounds.length)})
+              {uiText("اینباندهای پنل (")}{faNum(inbounds.length)})
             </h3>
           </div>
           {inbounds.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4 text-center">
-              {panelConnected === null ? "برای مشاهدهٔ جزئیات اینباندها، تب «نماینده‌ها» را باز کنید." : panelConnected ? "پنل فاقد اینباند است." : "پل تنظیم شده — داده زنده موقتاً در دسترس نیست."}
+              {panelConnected === null ? uiText("برای مشاهدهٔ جزئیات اینباندها، تب «نماینده‌ها» را باز کنید.") : panelConnected ? uiText("پنل فاقد اینباند است.") : uiText("پل تنظیم شده — داده زنده موقتاً در دسترس نیست.")}
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto">
@@ -533,7 +536,7 @@ function OverviewTab({
                 <div key={`${i.panelId}-${i.inboundId}-${idx}`} className="rounded-xl border border-border p-3 hover:border-[var(--brand)]/40 transition-colors bg-card">
                   <div className="text-sm font-semibold truncate" dir="ltr">{i.remark || i.tag}</div>
                   <div className="text-xs text-muted-foreground mt-1" dir="ltr">
-                    {i.protocol} : {i.port} · {faNum(i.clientsCount ?? 0)} کاربر
+                    {i.protocol} : {i.port} · {faNum(i.clientsCount ?? 0)} {uiText("کاربر")}
                   </div>
                 </div>
               ))}
@@ -547,14 +550,14 @@ function OverviewTab({
         <CardContent className="p-4 sm:p-5">
           <h3 className="font-bold text-sm flex items-center gap-2 mb-3">
             <History className="h-4 w-4 text-[var(--brand)]" />
-            آخرین فعالیت‌ها
+            {uiText("آخرین فعالیت‌ها")}
           </h3>
           <div className="space-y-1.5">
             {data.recentLogs.map((l) => (
               <div key={l.id} className="flex items-center gap-2 text-sm rounded-lg border border-border px-3 py-2">
                 <span className="text-xs text-muted-foreground whitespace-nowrap">{faDate(l.createdAt)}</span>
                 <span className="font-semibold text-xs">{l.actorName}</span>
-                <span className="text-xs text-muted-foreground">{l.action}</span>
+                <span className="text-xs text-muted-foreground">{uiText(l.action)}</span>
               </div>
             ))}
           </div>

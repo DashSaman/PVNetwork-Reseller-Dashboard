@@ -1,17 +1,19 @@
 "use client";
 
+import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
 import { parseRenewalPlan, type AutomaticRenewalEntry, type ManualRenewalDraft, type ManualRenewalOutcome, type PreviousRenewalPeriod } from '@/lib/renewal-plan';
 import { isTrafficQuotaGB } from '@/lib/traffic-quota';
-import { api, faNum, NumberInput, parseNumberInput } from './shared';
+import { api, faNum, faDate, NumberInput, parseNumberInput } from './shared';
 
 type SavedPackage = { draft: ManualRenewalDraft | null; inProgress: boolean };
 type EditRenewalState = SavedPackage & { previousPeriod: PreviousRenewalPeriod | null; automaticRenewals: AutomaticRenewalEntry[] };
-const dateTime = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
 
 export function EditRenewal({ email, quota, onRenewed }: { email: string; quota: number; onRenewed: () => void }) {
+  useDisplayLanguage();
   const endpoint = `/api/reseller/users/${encodeURIComponent(email)}/renew/edit`;
   const [state, setState] = useState<EditRenewalState | null>(null);
   const [traffic, setTraffic] = useState(quota > 0 ? String(quota) : '');
@@ -30,7 +32,7 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
     void api<EditRenewalState>(endpoint).then(response => {
       if (!current) return;
       if (!response.ok || !response.data) {
-        setError(response.error || 'بسته و سابقهٔ کاربر قابل دریافت نیست');
+        setError(response.error || uiText('بسته و سابقهٔ کاربر قابل دریافت نیست'));
         return;
       }
       setState(response.data);
@@ -58,19 +60,19 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
       if (outcome === 'completed') {
         setChecking(null);
         setUnconfirmed(null);
-        toast({ title: 'بستهٔ جدید شروع شد' });
+        toast({ title: uiText('بستهٔ جدید شروع شد') });
         onRenewedRef.current();
       } else if (outcome === 'pending') {
         attempts = 0;
         setState(current => current ? { ...current, inProgress: true } : current);
-        setStatus('درخواست ثبت شده و در انتظار تأیید لوکیشن‌هاست. نتیجه همین‌جا به‌روز می‌شود.');
+        setStatus(uiText('درخواست ثبت شده و در انتظار تأیید لوکیشن‌هاست. نتیجه همین‌جا به‌روز می‌شود.'));
         timer = setTimeout(lookup, 5000);
       } else if (outcome === 'failed' || result.status === 404) {
         setChecking(null);
         setUnconfirmed(null);
         setState(current => current ? { ...current, draft: null, inProgress: false } : current);
         setStatus('');
-        setError('این درخواست قابل ادامه نیست. حجم و مدت بسته را دوباره ثبت کنید.');
+        setError(uiText('این درخواست قابل ادامه نیست. حجم و مدت بسته را دوباره ثبت کنید.'));
       } else if (++attempts < 4) {
         timer = setTimeout(lookup, 2500);
       } else {
@@ -79,8 +81,8 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
         setUnconfirmed(outcome === 'not_started' ? null : checking);
         if (outcome === 'not_started') setState(current => current ? { ...current, inProgress: false } : current);
         setError(outcome === 'not_started'
-          ? 'عملیات شروع این بسته هنوز ثبت نشده است. حجم و مدت ذخیره‌شده‌اند.'
-          : 'وضعیت درخواست دریافت نشد. برای دیدن نتیجه، «بررسی وضعیت بسته» را بزنید.');
+          ? uiText('عملیات شروع این بسته هنوز ثبت نشده است. حجم و مدت ذخیره‌شده‌اند.')
+          : uiText('وضعیت درخواست دریافت نشد. برای دیدن نتیجه، «بررسی وضعیت بسته» را بزنید.'));
       }
     }
     void lookup();
@@ -101,11 +103,11 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
     const response = await api<SavedPackage>(endpoint, { method: 'PUT', body: JSON.stringify(plan) });
     setBusy(false);
     if (!response.ok || !response.data?.draft) {
-      setError(response.error || 'ثبت حجم و مدت بسته ناموفق بود');
+      setError(response.error || uiText('ثبت حجم و مدت بسته ناموفق بود'));
       return;
     }
     setState({ ...state, ...response.data });
-    setStatus('حجم و مدت بسته ذخیره شد. برای اعمال آن «شروع بستهٔ جدید» را بزنید.');
+    setStatus(uiText('حجم و مدت بسته ذخیره شد. برای اعمال آن «شروع بستهٔ جدید» را بزنید.'));
   }
 
   async function startPackage() {
@@ -118,15 +120,15 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
     });
     setBusy(false);
     if (!response.ok && response.status && response.status < 500 && response.error !== 'خطای نامشخص') {
-      setError(response.error || 'شروع بسته انجام نشد.');
+      setError(response.error || uiText('شروع بسته انجام نشد.'));
       return;
     }
     if (!response.ok || response.data?.ok !== true || response.data.pending) {
-      setStatus('در حال بررسی نتیجهٔ همان درخواست…');
+      setStatus(uiText('در حال بررسی نتیجهٔ همان درخواست…'));
       setChecking(draft.requestId);
       return;
     }
-    toast({ title: 'بستهٔ جدید شروع شد' });
+    toast({ title: uiText('بستهٔ جدید شروع شد') });
     onRenewed();
   }
 
@@ -140,11 +142,11 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
     });
     setBusy(false);
     if (!response.ok || !response.data) {
-      setError(response.error || 'ثبت سهمیهٔ دورهٔ قبلی ناموفق بود');
+      setError(response.error || uiText('ثبت سهمیهٔ دورهٔ قبلی ناموفق بود'));
       return;
     }
     setState({ ...state, previousPeriod: response.data.previousPeriod });
-    setStatus('سهمیهٔ نمایشی دورهٔ قبلی در سابقه ثبت شد.');
+    setStatus(uiText('سهمیهٔ نمایشی دورهٔ قبلی در سابقه ثبت شد.'));
   }
 
   return (
@@ -152,56 +154,56 @@ export function EditRenewal({ email, quota, onRenewed }: { email: string; quota:
       {state && (
         <>
           <details className="min-w-0 rounded-lg border px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium">تاریخچهٔ تمدید خودکار</summary>
-            {(state.automaticRenewals || []).length === 0 ? <p className="mt-2 text-sm text-muted-foreground">تمدید خودکار تکمیل‌شده‌ای برای این حساب ثبت نشده است.</p>
+            <summary className="cursor-pointer text-sm font-medium">{uiText("تاریخچهٔ تمدید خودکار")}</summary>
+            {(state.automaticRenewals || []).length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{uiText("تمدید خودکار تکمیل‌شده‌ای برای این حساب ثبت نشده است.")}</p>
               : <ul className="mt-2 max-h-52 divide-y overflow-auto text-sm">
                 {state.automaticRenewals.map(entry => <li key={entry.id} className="grid gap-1 py-2 sm:flex sm:flex-wrap sm:justify-between">
-                  <time dateTime={new Date(entry.startedAt).toISOString()}>{dateTime.format(entry.startedAt)}</time>
-                  <span className="text-muted-foreground">{faNum(entry.trafficGB)} گیگ · {faNum(entry.days)} روز</span>
+                  <time dateTime={new Date(entry.startedAt).toISOString()}>{faDate(entry.startedAt)}</time>
+                  <span className="text-muted-foreground">{faNum(entry.trafficGB)} {uiText("گیگ ·")} {faNum(entry.days)} {uiText("روز")}</span>
                 </li>)}
               </ul>}
           </details>
           {previous ? (
             <div className="grid gap-2">
               <label className="grid gap-1 text-sm">
-                سهمیهٔ ثبت‌شدهٔ دورهٔ قبلی (گیگابایت)
+                {uiText("سهمیهٔ ثبت‌شدهٔ دورهٔ قبلی (گیگابایت)")}
                 <NumberInput value={previousQuota} onValueChange={setPreviousQuota} allowDecimal disabled={busy} />
               </label>
-              {previous.usedGB !== null && <p className="text-sm text-muted-foreground">مصرف ثبت‌شدهٔ دورهٔ قبلی {faNum(previous.usedGB)} گیگ</p>}
+              {previous.usedGB !== null && <p className="text-sm text-muted-foreground">{uiText("مصرف ثبت‌شدهٔ دورهٔ قبلی")} {faNum(previous.usedGB)} {uiText("گیگ")}</p>}
               <Button type="button" variant="outline" className="w-fit max-w-full"
                 disabled={busy || !previousQuota.trim() || !isTrafficQuotaGB(correctedQuota) || correctedQuota === previous.trafficGB}
-                onClick={() => void savePreviousQuota()}>ذخیرهٔ سهمیهٔ دورهٔ قبلی</Button>
+                onClick={() => void savePreviousQuota()}>{uiText("ذخیرهٔ سهمیهٔ دورهٔ قبلی")}</Button>
             </div>
-          ) : <p className="text-sm text-muted-foreground">سهمیهٔ دورهٔ قبلی بعد از نخستین شروع بسته در اینجا ثبت می‌شود.</p>}
+          ) : <p className="text-sm text-muted-foreground">{uiText("سهمیهٔ دورهٔ قبلی بعد از نخستین شروع بسته در اینجا ثبت می‌شود.")}</p>}
           <div className="grid min-w-0 gap-2 border-t pt-3">
-            <p className="text-sm text-muted-foreground">پس از اتمام حجم یا انقضا، حجم کل و مدت را ثبت کنید و شروع بسته را جداگانه تأیید کنید.</p>
+            <p className="text-sm text-muted-foreground">{uiText("پس از اتمام حجم یا انقضا، حجم کل و مدت را ثبت کنید و شروع بسته را جداگانه تأیید کنید.")}</p>
             <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-              <label className="grid min-w-0 gap-1 text-sm">حجم کل بستهٔ جدید (گیگابایت)
+              <label className="grid min-w-0 gap-1 text-sm">{uiText("حجم کل بستهٔ جدید (گیگابایت)")}
                 <NumberInput value={traffic} onValueChange={setTraffic} allowDecimal disabled={busy || !!checking || !!unconfirmed || state.inProgress} />
               </label>
-              <label className="grid min-w-0 gap-1 text-sm">مدت بستهٔ جدید (روز)
+              <label className="grid min-w-0 gap-1 text-sm">{uiText("مدت بستهٔ جدید (روز)")}
                 <NumberInput value={days} onValueChange={setDays} disabled={busy || !!checking || !!unconfirmed || state.inProgress} />
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={() => void savePackage()} disabled={!plan || matchesDraft || busy || !!checking || !!unconfirmed || state.inProgress}>
-                ثبت حجم و مدت بسته
+                {uiText("ثبت حجم و مدت بسته")}
               </Button>
               <Button type="button" onClick={() => void startPackage()} disabled={!matchesDraft || busy || !!checking || !!unconfirmed}>
-                {state.inProgress ? 'ادامهٔ شروع بسته' : 'شروع بستهٔ جدید'}
+                {state.inProgress ? uiText('ادامهٔ شروع بسته') : uiText('شروع بستهٔ جدید')}
               </Button>
               {unconfirmed && !checking && <Button type="button" variant="outline" onClick={() => {
                 setError('');
-                setStatus('در حال بررسی نتیجهٔ همان درخواست…');
+                setStatus(uiText('در حال بررسی نتیجهٔ همان درخواست…'));
                 setChecking(unconfirmed);
-              }}>بررسی وضعیت بسته</Button>}
+              }}>{uiText("بررسی وضعیت بسته")}</Button>}
             </div>
           </div>
         </>
       )}
-      {!state && !error && <p role="status" className="text-sm text-muted-foreground">در حال دریافت سابقه و بستهٔ ثبت‌شده…</p>}
-      {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
-      {error && <p role="alert" className="text-sm tone-danger">{error}</p>}
+      {!state && !error && <p role="status" className="text-sm text-muted-foreground">{uiText("در حال دریافت سابقه و بستهٔ ثبت‌شده…")}</p>}
+      {status && <p role="status" className="text-sm text-muted-foreground">{uiText(status)}</p>}
+      {error && <p role="alert" className="text-sm tone-danger">{uiText(error)}</p>}
     </div>
   );
 }

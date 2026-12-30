@@ -1,5 +1,7 @@
 'use client';
 
+import { translate as uiText, useLanguage as useDisplayLanguage, displayDirection } from "@/components/panel/language";
+
 import { T } from "./language";
 import { useState } from 'react';
 import { Folder, Pencil, Trash2 } from 'lucide-react';
@@ -21,6 +23,7 @@ type Props = {
 };
 
 export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onChanged }: Props) {
+  useDisplayLanguage();
   const [open, setOpen] = useState(false);
   const [groupId, setGroupId] = useState('');
   const [newName, setNewName] = useState('');
@@ -46,7 +49,7 @@ export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onC
     });
     setBusy(false);
     if (!response.ok || !response.data) {
-      setError(response.error || 'تغییر گروه ذخیره نشد');
+      setError(response.error || uiText('تغییر گروه ذخیره نشد'));
       return;
     }
     const next = response.data.groups;
@@ -58,63 +61,63 @@ export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onC
     if (action === 'delete' && current?.id === filter) onFilter('');
     setRename(null);
     setConfirmDelete(false);
-    setFeedback(action === 'create' ? 'گروه ساخته شد.' : action === 'delete' ? 'گروه حذف شد.' : 'تغییر گروه ذخیره شد.');
+    setFeedback(action === 'create' ? uiText('گروه ساخته شد.') : action === 'delete' ? uiText('گروه حذف شد.') : uiText('تغییر گروه ذخیره شد.'));
   }
 
   return <>
     <Button size="sm" variant="outline" onClick={() => {
       setGroupId(filter); setError(''); setFeedback(''); setRename(null); setConfirmDelete(false); setOpen(true);
     }}><Folder className="size-4" /> <T text="گروه‌های اشتراک"/></Button>
-    <select aria-label="فیلتر گروه اشتراک" className="h-9 max-w-full rounded-lg border bg-background px-2 text-xs"
+    <select aria-label={uiText("فیلتر گروه اشتراک")} className="h-9 max-w-full rounded-lg border bg-background px-2 text-xs"
       value={filter} onChange={event => onFilter(event.target.value)}>
-      <option value="">همهٔ گروه‌های اشتراک</option>
-      <option value="ungrouped">اشتراک‌های بدون گروه</option>
+      <option value="">{uiText("همهٔ گروه‌های اشتراک")}</option>
+      <option value="ungrouped">{uiText("اشتراک‌های بدون گروه")}</option>
       {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({faNum(g.emails.length)})</option>)}
     </select>
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
-      <DialogContent dir="rtl" className="max-h-[90dvh] overflow-y-auto" showCloseButton={!busy}>
+      <DialogContent dir={displayDirection()} className="max-h-[90dvh] overflow-y-auto" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle><T text="گروه‌های اشتراک"/></DialogTitle>
-          <DialogDescription>با تیک‌زدن ردیف اشتراک‌ها، می‌توانید آن‌ها را به یک یا چند گروه اضافه کنید.</DialogDescription>
+          <DialogDescription>{uiText("با تیک‌زدن ردیف اشتراک‌ها، می‌توانید آن‌ها را به یک یا چند گروه اضافه کنید.")}</DialogDescription>
         </DialogHeader>
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void change('create'); }}>
-          <Label htmlFor="subscription-group-name">نام گروه جدید</Label>
+          <Label htmlFor="subscription-group-name">{uiText("نام گروه جدید")}</Label>
           <div className="flex flex-wrap gap-2">
             <Input id="subscription-group-name" className="min-w-24 flex-1" maxLength={40} value={newName} disabled={busy}
               onChange={event => setNewName(event.target.value)} />
-            <Button disabled={busy || !newName.trim()}>ساخت گروه</Button>
+            <Button disabled={busy || !newName.trim()}>{uiText("ساخت گروه")}</Button>
           </div>
         </form>
         {current && <section className="grid min-w-0 gap-3 border-t pt-3">
-          <Label htmlFor="subscription-group-id">گروه برای مدیریت</Label>
+          <Label htmlFor="subscription-group-id">{uiText("گروه برای مدیریت")}</Label>
           <select id="subscription-group-id" className="h-10 min-w-0 w-full rounded-md border bg-background px-2 text-sm"
             value={current.id} disabled={busy} onChange={event => {
               setGroupId(event.target.value); setRename(null); setConfirmDelete(false); setFeedback(''); setError('');
             }}>
             {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({faNum(g.emails.length)})</option>)}
           </select>
-          <p className="text-sm text-muted-foreground">{faNum(selected.length)} اشتراک انتخاب شده است.</p>
+          <p className="text-sm text-muted-foreground">{faNum(selected.length)} {uiText("اشتراک انتخاب شده است.")}</p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" className="h-auto whitespace-normal py-2" disabled={busy || !toAdd.length} onClick={() => void change('add')}>افزودن انتخاب‌شده‌ها</Button>
-            <Button size="sm" variant="outline" className="h-auto whitespace-normal py-2" disabled={busy || !toRemove.length} onClick={() => void change('remove')}>خارج‌کردن انتخاب‌شده‌ها</Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => { onFilter(current.id); setOpen(false); }}>نمایش اعضا</Button>
+            <Button size="sm" className="h-auto whitespace-normal py-2" disabled={busy || !toAdd.length} onClick={() => void change('add')}>{uiText("افزودن انتخاب‌شده‌ها")}</Button>
+            <Button size="sm" variant="outline" className="h-auto whitespace-normal py-2" disabled={busy || !toRemove.length} onClick={() => void change('remove')}>{uiText("خارج‌کردن انتخاب‌شده‌ها")}</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => { onFilter(current.id); setOpen(false); }}>{uiText("نمایش اعضا")}</Button>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setRename(current.name); setConfirmDelete(false); }}><Pencil className="size-4" /> تغییر نام</Button>
-            <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => { setConfirmDelete(true); setRename(null); }}><Trash2 className="size-4" /> حذف گروه</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setRename(current.name); setConfirmDelete(false); }}><Pencil className="size-4" /> {uiText("تغییر نام")}</Button>
+            <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => { setConfirmDelete(true); setRename(null); }}><Trash2 className="size-4" /> {uiText("حذف گروه")}</Button>
           </div>
           {rename !== null && <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void change('rename'); }}>
-            <Label htmlFor="subscription-group-rename">نام تازهٔ گروه</Label>
+            <Label htmlFor="subscription-group-rename">{uiText("نام تازهٔ گروه")}</Label>
             <Input id="subscription-group-rename" maxLength={40} value={rename} disabled={busy} onChange={event => setRename(event.target.value)} />
-            <Button className="w-fit" disabled={busy || !rename.trim() || rename.trim() === current.name}>ذخیرهٔ نام</Button>
+            <Button className="w-fit" disabled={busy || !rename.trim() || rename.trim() === current.name}>{uiText("ذخیرهٔ نام")}</Button>
           </form>}
           {confirmDelete && <div className="grid gap-2">
-            <p className="text-sm break-words">گروه «{current.name}» حذف می‌شود و اشتراک‌های آن در فهرست کاربران باقی می‌مانند.</p>
-            <Button variant="destructive" className="w-fit" disabled={busy} onClick={() => void change('delete')}>تأیید حذف گروه</Button>
+            <p className="text-sm break-words">{uiText("گروه «")}{current.name}{uiText("» حذف می‌شود و اشتراک‌های آن در فهرست کاربران باقی می‌مانند.")}</p>
+            <Button variant="destructive" className="w-fit" disabled={busy} onClick={() => void change('delete')}>{uiText("تأیید حذف گروه")}</Button>
           </div>}
         </section>}
         {feedback && <p className="text-sm" role="status">{feedback}</p>}
-        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        {error && <p className="text-sm text-destructive" role="alert">{uiText(error)}</p>}
         <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setOpen(false)}><T text="بستن"/></Button></DialogFooter>
       </DialogContent>
     </Dialog>
