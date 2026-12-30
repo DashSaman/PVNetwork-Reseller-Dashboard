@@ -1,12 +1,12 @@
-import { readMembershipState, type MembershipUser } from './membership-state';
+import { readMembershipState, type MembershipUser, type MembershipPage } from './membership-state';
 import { getPanelConnection, type PanelBundle } from './panel-manager';
 import { getClientProfile, getVerifiedClientUsage } from './panel';
 
 /** Internal accounting/edit snapshot only: a deliberately detached native
  * record is still authoritative. This synthetic row is never a selectable
  * inbound, grant, subscription link or persisted connection. */
-export async function retainDetachedAccounting(panels: PanelBundle[], user: MembershipUser, recordedDeletionPanels: ReadonlySet<string> = new Set()): Promise<PanelBundle[]> {
-  const state = await readMembershipState(user);
+export async function retainDetachedAccounting(panels: PanelBundle[], user: MembershipUser, recordedDeletionPanels: ReadonlySet<string> = new Set(), membership?: MembershipPage): Promise<PanelBundle[]> {
+  const state = await readMembershipState(user, membership);
   if (!state) return panels;
   const result = panels.map(p => ({ ...p, inbounds: [...p.inbounds] }));
   for (const panelId of state.panels) {

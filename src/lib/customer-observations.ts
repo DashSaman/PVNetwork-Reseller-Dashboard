@@ -12,7 +12,8 @@ import { reconcileInboundRevocations } from './inbound-revocation';
 import { retainDetachedAccounting } from './retained-accounting';
 import { scopeBridgeBundles } from './bridge-snapshot';
 
-import { observationReason, readObservationHealth, recordIssue, type ObservationIssue, type observationStages } from './observation-health';
+import { readMembershipPage } from './membership-state';
+import { addWaiting, observationReason, readObservationHealth, recordIssue, type ObservationIssue, type observationStages } from './observation-health';
 
 // A single SQLite statement checks the lease and writes the sample. No open
 // interactive transaction while another worker waits for the SQLite writer.
@@ -56,7 +57,7 @@ export async function collectCustomerObservations() {
   if (previous?.expires && previous.expires > now) return { busy: true, observed: 0, skipped: 0 };
   const acquired = await db.setting.updateMany({ where: { key, value: lease.value }, data: { value: JSON.stringify({ token, expires: now + 20 * 60000 }) } });
   if (!acquired.count) return { busy: true, observed: 0, skipped: 0 };
-  const issues: ObservationIssue[] = [];
+  const issues: ObservationIssue[] = [], waiting: ObservationIssue[] = [];
   let observed = 0, skipped = 0, registered = 0, creationsConfirmed = 0, failures = 0;
   let leaseValue = JSON.stringify({ token, expires: now + 20 * 60000 });
   async function renewLease() {
@@ -133,15 +134,20 @@ export async function collectCustomerObservations() {
             const currentRows = new Map((await db.resellerUser.findMany({
               where: { id: { in: users.map(user => user.id) }, resellerId: reseller.id },
             })).map(user => [user.id, user]));
+            const membership = await readMembershipPage([...currentRows.values()]);
+            const skip = (reason: Parameters<typeof addWaiting>[2]) => {
+              skipped++;
+              addWaiting(waiting, reseller.username, reason);
+            };
             const candidates = new Map<string, { user: typeof users[number]; panelIds: string[] }>();
             for (const user of users) {
-              if (changed.has(user.email) || user.createdAt.getTime() >= sampledAt) { skipped++; continue; }
+              if (changed.has(user.email) || user.createdAt.getTime() >= sampledAt) { skip('changed'); continue; }
               const current = currentRows.get(user.id);
               if (!current || current.createdAt.getTime() !== user.createdAt.getTime() ||
                   current.email !== user.email || current.subId !== user.subId || current.inboundIds !== user.inboundIds ||
-                  current.panelId !== user.panelId || current.trafficGB !== user.trafficGB) { skipped++; continue; }
-              const required = await getRequiredUserPanelIds(current);
-              if (!required.ok) { skipped++; continue; }
+                  current.panelId !== user.panelId || current.trafficGB !== user.trafficGB) { skip('changed'); continue; }
+              const required = await getRequiredUserPanelIds(current, membership);
+              if (!required.ok) { skip('membership'); continue; }
               candidates.set(current.email, { user: current, panelIds: required.panelIds });
             }
             const scoped = scopeBridgeBundles(snapshot.panels, new Map([...candidates].map(([email, entry]) =>
@@ -162,10 +168,10 @@ export async function collectCustomerObservations() {
                   clientStats: inbound.clientStats.filter(stat => stat.email === current.email),
                 })),
               }));
-              try { panels = await retainDetachedAccounting(panels, current); }
-              catch { skipped++; continue; }
+              try { panels = await retainDetachedAccounting(panels, current, undefined, membership); }
+              catch { skip('membership'); continue; }
               const stats = panels.flatMap(p => p.inbounds.flatMap(i => i.clientStats));
-              if (!panelIds.every(id => panels.some(p => p.panelId === id && p.inbounds.some(i => i.clientStats.length))) || !stats.length) { skipped++; continue; }
+              if (!panelIds.every(id => panels.some(p => p.panelId === id && p.inbounds.some(i => i.clientStats.length))) || !stats.length) { skip('counters'); continue; }
               const usedGB = canonicalUserUsage(panels, current.email).usedBytes / 1073741824;
               const debit = resetTotals.get(current.id) || 0;
               let step: 'history' | 'write' = 'history';
@@ -175,7 +181,7 @@ export async function collectCustomerObservations() {
                 const history = nextUsageObservation(previousHistory, usedGB + debit, sampledAt);
                 step = 'write';
                 const written = await saveObservation(key, leaseValue, customerHistoryKey(current.id), JSON.stringify(history));
-                if (!written) { skipped++; continue; }
+                if (!written) { skip('lease'); continue; }
               } catch (error) {
                 failures++;
                 recordIssue(issues, reseller.username, step, error);
@@ -205,7 +211,7 @@ export async function collectCustomerObservations() {
     const healthKey = 'customerObservationHealth';
     const prior = await db.setting.findUnique({ where: { key: healthKey }, select: { value: true } });
     const incident = issues.length ? { at: completedAt, issues } : readObservationHealth(prior?.value)?.incident;
-    const value = JSON.stringify({ observed, skipped, failures, completedAt, incident });
+    const value = JSON.stringify({ observed, skipped, failures, completedAt, incident, waiting: waiting.length ? waiting : undefined });
     if (!await saveObservation(key, leaseValue, healthKey, value)) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
     return { busy: false, observed, skipped, registered, creationsConfirmed, failures };
   } finally {

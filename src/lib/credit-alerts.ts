@@ -1,3 +1,4 @@
+import { recordDelivery } from './panel-health';
 import { db } from './db';
 import { decryptSecret } from './crypto';
 import { billingKey, parseMeter, meteredBalance, type Meter } from './usage-billing';
@@ -70,8 +71,9 @@ export async function deliverCreditAlerts(owner: ResellerTg & { trafficPoolGB: n
     if (!current?.active || current.trafficPoolGB !== owner.trafficPoolGB ||
         creditWarning(current.trafficPoolGB, current.consumedGB, parseMeter(policy?.value))?.level !== alert.level) return;
     await Promise.all(pending.map(async channel => {
-      try { if ((await targets[channel]()).ok) state[channel].retryAt = 0; }
-      catch { /* Retry only the unsuccessful channel on a later reading. */ }
+      const delivered = await Promise.resolve().then(targets[channel]).then(r=>r.ok,()=>false);
+      recordDelivery(owner.username, 'credit-'+channel, delivered);
+      if (delivered) state[channel].retryAt = 0;
     }));
     await db.setting.updateMany({ where: { key, value }, data: { value: JSON.stringify(state) } });
   } finally { sending.delete(owner.id); }

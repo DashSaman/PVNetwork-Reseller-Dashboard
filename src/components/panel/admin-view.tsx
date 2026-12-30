@@ -1,5 +1,7 @@
 "use client";
 
+import { T, LanguagePicker, useLanguage } from "./language";
+import { Devices } from "./devices";
 import { issueLabel, type ObservationHealth } from "@/lib/observation-health";
 import { CreditAlerts } from "./credit-alerts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -32,21 +34,12 @@ import {
   Loader2,
   Download,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  Legend,
-} from "recharts";
+import dynamic from "next/dynamic";
+const GrowthChart = dynamic(() => import("./admin-charts").then(m=>m.GrowthChart), {ssr:false});
+const DistributionChart = dynamic(() => import("./admin-charts").then(m=>m.DistributionChart), {ssr:false});
+const SellerChart = dynamic(() => import("./admin-charts").then(m=>m.SellerChart), {ssr:false});
+const LocationsChart = dynamic(() => import("./admin-charts").then(m=>m.LocationsChart), {ssr:false});
+
 
 type Tab = "overview" | "resellers" | "users" | "settings" | "logs" | "backups" | "operations";
 
@@ -98,6 +91,7 @@ type TrafficLedger = {
 
 type PanelSummaryData = {
   observationHealth?: ObservationHealth | null;
+  systemHealth?: {freeBytes:number|null;low:boolean;lastBackup:number|null;delivery:{owner:string;channel:string;at:number}[]};
   panel: {
     connected: boolean;
     panelsCount: number;
@@ -117,26 +111,13 @@ type PanelSummaryData = {
   stale: boolean;
 };
 
-const CHART_COLORS = ["#0f9e99", "#f37021", "#6366f1", "#f59e0b", "#8b5cf6", "#14b8a6", "#fb7185", "#84cc16"];
+
 
 /** تول‌تیپ سفارشی نمودارها */
-function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name?: string; value?: number | string; color?: string }>; label?: string }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div dir="rtl" className="rounded-lg border border-border bg-popover/95 backdrop-blur px-3 py-2 shadow-lg text-xs space-y-1">
-      {label !== undefined && <div className="font-bold text-foreground">{label}</div>}
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
-          <span className="text-muted-foreground">{p.name}:</span>
-          <span className="font-bold">{typeof p.value === "number" ? faNum(Math.round(p.value * 100) / 100) : p.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
+
 
 export function AdminView({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  useLanguage();
   const [tab, setTab] = useState<Tab>("overview");
   const [inbounds, setInbounds] = useState<InboundInfo[]>([]);
   const [panelConnected, setPanelConnected] = useState<boolean | null>(null); // null = هنوز بررسی نشده
@@ -191,9 +172,9 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
             <PvLogo size={38} className="shrink-0" />
             <div className="min-w-0 leading-tight [overflow-wrap:anywhere]">
               <div className="text-sm font-extrabold">
-                سامانه نمایندگی <span className="brand-gradient-text">{brand}</span>
+                <T text="سامانه نمایندگی"/> <span className="brand-gradient-text">{brand}</span>
               </div>
-              <div className="text-[10px] text-muted-foreground">مدیریت کل سامانه</div>
+              <div className="text-[10px] text-muted-foreground"><T text="مدیریت کل سامانه"/></div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
@@ -201,9 +182,9 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
               ادمین: <span dir="ltr" className="font-semibold">{session.username}</span>
             </span>
             <PanelGuideLink />
-            <ThemeToggle />
+            <LanguagePicker owner={session.role+":"+session.uid}/><ThemeToggle />
             <Button size="sm" variant="outline" onClick={logout} className="hover:border-red-300 hover:text-red-500">
-              <LogOut className="h-4 w-4" /> خروج
+              <LogOut className="h-4 w-4" /><span className="sr-only sm:not-sr-only"><T text="خروج"/></span>
             </Button>
           </div>
         </div>
@@ -226,7 +207,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
               }`}
             >
               {t.icon}
-              {t.label}
+              <T text={t.label}/>
             </button>
           ))}
         </div>
@@ -237,7 +218,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
         {tab === "overview" && <OverviewTab inbounds={inbounds} panelConnected={panelConnected} reloadInbounds={loadInbounds} />}
         {tab === "resellers" && <ResellersTab inbounds={inbounds} panelConnected={panelConnected} />}
         {tab === "users" && <AdminUsersTab />}
-        {tab === "settings" && <div className="space-y-5"><PanelSettingsTab /><EventWebhook /></div>}
+        {tab === "settings" && <div className="space-y-5"><PanelSettingsTab /><Devices /><EventWebhook /></div>}
         {tab === "logs" && <LogsTab />}
         {tab === "operations" && <OperationsTab scope="admin" />}
         {tab === "backups" && <BackupsTab />}
@@ -363,12 +344,27 @@ function OverviewTab({
         </CardContent>
       </Card>
 
+      {panelSummary?.systemHealth && <details className="rounded-lg border p-3 text-xs leading-6" open={panelSummary.systemHealth.low || panelSummary.systemHealth.delivery.length>0 || !panelSummary.systemHealth.lastBackup || Date.now()-panelSummary.systemHealth.lastBackup>36*3600000}>
+        <summary className="cursor-pointer">وضعیت دیسک، پشتیبان و اعلان‌ها</summary>
+        <p className={panelSummary.systemHealth.low ? 'tone-warn' : ''}>
+          {panelSummary.systemHealth.low && 'هشدار کمبود فضا · '}فضای آزاد دیسک پنل {panelSummary.systemHealth.freeBytes===null?'نامشخص':faNum(Math.floor(panelSummary.systemHealth.freeBytes/10737418.24)/100)+' گیگ'}
+        </p>
+        <p>آخرین فایل پشتیبان محلی {panelSummary.systemHealth.lastBackup?faDate(panelSummary.systemHealth.lastBackup):'پیدا نشد'}</p>
+        {panelSummary.systemHealth.lastBackup && Date.now()-panelSummary.systemHealth.lastBackup>36*3600000 && <p className="tone-warn">بیش از ۳۶ ساعت از آخرین پشتیبان گذشته است.</p>}
+        {panelSummary.systemHealth.delivery.map(d=><p key={JSON.stringify(d)} className="tone-warn">تحویل اعلان تأیید نشد · <bdi>{d.owner}</bdi> · {d.channel} · {faDate(d.at)}</p>)}
+      </details>}
       {(stats.users > 0 || !!panelSummary?.observationHealth?.failures) && panelSummary && <div role="status" className={`rounded-lg border p-3 text-xs ${!panelSummary.observationHealth || panelSummary.observationHealth.overdue || panelSummary.observationHealth.failures ? 'tone-warn' : 'text-muted-foreground'}`}>
         {panelSummary.observationHealth
           ? `آخرین ثبت دوره‌ای مصرف: ${new Date(panelSummary.observationHealth.completedAt).toLocaleString('fa-IR')} · ${faNum(panelSummary.observationHealth.observed)} مشاهدهٔ معتبر · ${faNum(panelSummary.observationHealth.skipped)} در انتظار${panelSummary.observationHealth.overdue ? ' · عقب‌افتادگی زمان‌بند' : ''}${panelSummary.observationHealth.failures ? ' · ' + faNum(panelSummary.observationHealth.failures) + (panelSummary.observationHealth.incident ? ' خطا در این دوره' : ' خطا در نسخهٔ قبلی؛ جزئیات ثبت نشده است') : ''}`
           : 'هنوز نتیجهٔ ثبت دوره‌ای جدید دریافت نشده است.'}
       </div>}
 
+      {!!panelSummary?.observationHealth?.waiting?.length && <details className="rounded-lg border p-3 text-xs leading-6">
+        <summary className="cursor-pointer">علت ثبت‌نشدن آمار این نوبت</summary>
+        {panelSummary.observationHealth.waiting.map(issue => <p key={JSON.stringify(issue)}>
+          <bdi>{issue.username}</bdi> · {faNum(issue.count)} حساب · {issueLabel(issue)}
+        </p>)}
+      </details>}
       {panelSummary?.observationHealth?.incident && (
         <details className="min-w-0 rounded-lg border p-3 text-xs leading-6" open={panelSummary.observationHealth.failures > 0}>
           <summary className="cursor-pointer font-semibold">
@@ -424,7 +420,7 @@ function OverviewTab({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] text-sm text-right">
                 <thead><tr className="border-b border-border text-muted-foreground">
-                  <th className="py-2 font-medium">نماینده</th><th className="py-2 font-medium">سهمیه نماینده</th><th className="py-2 font-medium">سهمیه کاربران</th><th className="py-2 font-medium">باقی‌مانده</th><th className="py-2 font-medium">مصرف تاریخی</th><th className="py-2 font-medium">رزرو</th><th className="py-2 font-medium">مصرف واقعی</th><th className="py-2 font-medium">مصرف‌نشده</th>
+                  <th className="py-2 font-medium"><T text="نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه کاربران"/></th><th className="py-2 font-medium"><T text="باقی‌مانده"/></th><th className="py-2 font-medium"><T text="مصرف تاریخی"/></th><th className="py-2 font-medium"><T text="رزرو"/></th><th className="py-2 font-medium"><T text="مصرف واقعی"/></th><th className="py-2 font-medium"><T text="مصرف‌نشده"/></th>
                 </tr></thead>
                 <tbody>{businessLedger.resellers.map((row) => <tr key={row.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2.5 font-semibold">{row.name}</td>
@@ -453,25 +449,7 @@ function OverviewTab({
               </h3>
             </div>
             <div dir="ltr" className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={charts.usersSeries} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="gBrand" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#0f9e99" stopOpacity={0.35} />
-                      <stop offset="100%" stopColor="#0f9e99" stopOpacity={0.02} />
-                    </linearGradient>
-                    <linearGradient id="gOrange" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#f37021" stopOpacity={0.3} />
-                      <stop offset="100%" stopColor="#f37021" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--grid-line)" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <Tooltip content={<ChartTooltip />} cursor={{ stroke: "#0f9e99", strokeWidth: 1, strokeDasharray: "4 4" }} />
-                  <Area type="monotone" dataKey="count" name="کاربر جدید" stroke="#0f9e99" strokeWidth={2.5} fill="url(#gBrand)" />
-                </AreaChart>
-              </ResponsiveContainer>
+              <GrowthChart rows={charts.usersSeries} />
             </div>
           </CardContent>
         </Card>
@@ -491,32 +469,7 @@ function OverviewTab({
               <p className="text-sm text-muted-foreground py-16 text-center">داده مصرفی موجود نیست</p>
             ) : (
               <div dir="ltr" className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={donutData}
-                      dataKey="usedGB"
-                      nameKey="tag"
-                      innerRadius={52}
-                      outerRadius={85}
-                      paddingAngle={3}
-                      strokeWidth={2}
-                      stroke="var(--card)"
-                    >
-                      {donutData.map((_, i) => (
-                        <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip content={<ChartTooltip />} />
-                    <Legend
-                      verticalAlign="bottom"
-                      height={36}
-                      iconType="circle"
-                      iconSize={8}
-                      formatter={(v) => <span style={{ fontSize: 11, color: "var(--tick-text)" }}>{v}</span>}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                <DistributionChart rows={donutData} />
               </div>
             )}
           </CardContent>
@@ -533,21 +486,7 @@ function OverviewTab({
               <p className="text-sm text-muted-foreground py-16 text-center">هنوز نماینده‌ای ساخته نشده است</p>
             ) : (
               <div dir="ltr" className="h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={charts.resellersBreakdown} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="gBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#f37021" />
-                        <stop offset="100%" stopColor="#0f9e99" />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--grid-line)" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} interval={0} angle={-12} height={40} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(15,158,153,0.06)" }} />
-                    <Bar dataKey="users" name="کاربران" fill="url(#gBar)" radius={[6, 6, 0, 0]} maxBarSize={44} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <SellerChart rows={charts.resellersBreakdown} />
               </div>
             )}
           </CardContent>
@@ -568,15 +507,7 @@ function OverviewTab({
               <p className="text-sm text-muted-foreground py-16 text-center">داده‌ای موجود نیست</p>
             ) : (
               <div dir="ltr" className="h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={usersPerInbound} layout="vertical" margin={{ top: 5, right: 12, left: 8, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--grid-line)" horizontal={false} />
-                    <XAxis type="number" tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} allowDecimals={false} />
-                    <YAxis type="category" dataKey="tag" width={92} tick={{ fontSize: 10, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(243,112,33,0.06)" }} />
-                    <Bar dataKey="users" name="کاربران" fill="#0f9e99" radius={[0, 6, 6, 0]} maxBarSize={22} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <LocationsChart rows={usersPerInbound} />
               </div>
             )}
           </CardContent>

@@ -379,6 +379,18 @@ remove_dashboard_container_if_present() {
 
 run_dashboard_container() {
   local image="$1"
+  local -a runtime=()
+  # Existing dashboards keep their ownership until a verified migration.
+  # Fresh empty directories may use the isolated uid when it is unclaimed.
+  if [[ "$(docker image inspect -f '{{index .Config.Labels "ir.softarg.pv.runtime"}}' "$image")" == unprivileged-v1 ]]; then
+    [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "Unsafe dashboard data directory"
+    if [[ -z "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]] && ! getent passwd 24430 >/dev/null && ! getent group 24430 >/dev/null; then
+      chown 24430:24430 "$DATA_DIR"
+    fi
+    if [[ "$(stat -c '%u:%g' "$DATA_DIR")" == "24430:24430" ]]; then
+      runtime=(--user 24430:24430 --cap-drop ALL)
+    fi
+  fi
   ensure_network
   remove_dashboard_container_if_present
   docker run -d \
@@ -386,6 +398,7 @@ run_dashboard_container() {
     --restart unless-stopped \
     --log-driver json-file --log-opt max-size=20m --log-opt max-file=5 \
     --security-opt no-new-privileges:true \
+    "${runtime[@]}" \
     --network "$NETWORK_NAME" \
     --env-file "$INSTALL_DIR/.env" \
     -e NODE_ENV=production \

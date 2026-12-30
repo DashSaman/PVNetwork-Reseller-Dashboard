@@ -31,7 +31,9 @@ export async function GET(req: NextRequest) {
     const operations = await db.operationJournal.findMany({ where: { userId: id, resellerId: user.resellerId }, orderBy: { createdAt: 'desc' }, take: 30, select: { type: true, status: true, createdAt: true, updatedAt: true } });
     return NextResponse.json({ history: await customerHistory(id), operations }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
-  const users = await db.resellerUser.findMany();
-  const [meta, online] = await Promise.all([customerMetadata(users), customerLastOnline(users)]);
-  return NextResponse.json({ users: meta.map(u => ({ ...u, lastOnline: online.get(u.email) ?? null })) }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const ids = req.nextUrl.searchParams.get('ids')?.split('|');
+  if (ids && (ids.length > 30 || ids.some(id=>!id || id.length>128))) return NextResponse.json({error:'انتخاب نامعتبر'}, {status:400});
+  const users = await db.resellerUser.findMany({where: ids ? {id:{in:ids}} : undefined});
+  const [meta, online] = await Promise.all([customerMetadata(users, false), customerLastOnline(users)]);
+  return NextResponse.json({ users: meta.map(u => ({ ...u, lastOnline: online.get(u.id) ?? null })) }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyPassword, signAccountSession, decryptSecret, type SessionAccount } from "@/lib/crypto";
+import { registerLogin } from '@/lib/dashboard-devices';
 import { SESSION_COOKIE, sessionExpiry, setDashboardSessionCookie } from "@/lib/session";
 import { RESELLER_DISABLED_NOTICE } from "@/lib/auth-state";
 import { getSupportMember } from "@/lib/support-members";
@@ -11,24 +12,16 @@ import { logActivity } from "@/lib/logger";
 import { isBlocked, recordFailure, clearFailures, clientIp, LIMITS } from "@/lib/rate-limit";
 
 // اطمینان از وجود اکانت ادمین — هیچ رمز عبور پیش‌فرض ثابتی وجود ندارد.
-// اگر ADMIN_PASSWORD تنظیم نشده باشد، یک رمز کاملاً تصادفی تولید می‌شود که
-// فقط یک‌بار در لاگ سرور چاپ می‌شود (الگوی امن استاندارد، مشابه Grafana/Jenkins).
+// The installer supplies this credential. Never print a bootstrap password to service logs.
 async function ensureAdmin() {
   const count = await db.adminUser.count();
   if (count === 0) {
     const { hashPassword } = await import("@/lib/crypto");
     const username = process.env.ADMIN_USERNAME || "admin";
-    let password = process.env.ADMIN_PASSWORD;
+    const password = process.env.ADMIN_PASSWORD;
     if (!password) {
-      password =
-        globalThis.crypto.randomUUID().replace(/-/g, "") +
-        globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-      console.log("==============================================================");
-      console.log("[SECURITY] حساب ادمین با رمز تصادفی ساخته شد — این پیام فقط یک‌بار نمایش داده می‌شود:");
-      console.log(`[SECURITY] username: ${username}`);
-      console.log(`[SECURITY] password: ${password}`);
-      console.log("[SECURITY] آن را در جای امنی ذخیره کنید و این لاگ را حذف کنید.");
-      console.log("==============================================================");
+      console.warn("[setup] ADMIN_PASSWORD is required to initialize the first administrator");
+      return;
     }
     await db.adminUser.create({
       data: { username, password: hashPassword(password) },
@@ -77,9 +70,10 @@ export async function POST(req: NextRequest) {
     }
 
     /** صدور نشست مشترک */
-    const issue = (role: "ADMIN" | "RESELLER" | "SUPPORT", account: SessionAccount) => {
+    const issue = async (role: "ADMIN" | "RESELLER" | "SUPPORT", account: SessionAccount) => {
       const token = signAccountSession(role, account, "dashboard", sessionExpiry());
       const res = NextResponse.json({ role, username: account.username });
+      await registerLogin(token, req.headers.get('user-agent') || '').catch(()=>console.warn('[login] device list unavailable'));
       setDashboardSessionCookie(res, token);
       return { res };
     };
@@ -123,7 +117,7 @@ export async function POST(req: NextRequest) {
       if (gate) return gate;
       clearFailures(unameKey);
       clearFailures(ipKey);
-      const issued = issue("ADMIN", admin);
+      const issued = await issue("ADMIN", admin);
       await logActivity({ actorType: "ADMIN", actorName: admin.username, action: "ورود ادمین" });
       return issued.res;
     }
@@ -151,7 +145,7 @@ export async function POST(req: NextRequest) {
       if (gate) return gate;
       clearFailures(unameKey);
       clearFailures(ipKey);
-      const issued = issue("RESELLER", reseller);
+      const issued = await issue("RESELLER", reseller);
       await logActivity({
         actorType: "RESELLER",
         actorName: reseller.username,
@@ -171,7 +165,7 @@ export async function POST(req: NextRequest) {
       clearFailures(unameKey);
       clearFailures(ipKey);
       await logActivity({ actorType: "RESELLER", actorName: helper.username, action: "ورود همکار پشتیبانی", resellerId: helper.resellerId });
-      return issue("SUPPORT", helper).res;
+      return (await issue("SUPPORT", helper)).res;
     }
 
     // ---- ثبت تلاش ناموفق (ضد بشکن) ----
@@ -183,7 +177,7 @@ export async function POST(req: NextRequest) {
       { status: 401 }
     );
   } catch (e) {
-    console.error("login error:", e);
+    console.error('[login] failed to process request');
     return NextResponse.json({ error: "خطای داخلی سرور" }, { status: 500 });
   }
 }

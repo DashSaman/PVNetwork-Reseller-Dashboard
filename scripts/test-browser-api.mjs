@@ -25,6 +25,20 @@ test('only rejected dashboard sessions trigger a session recheck', async () => {
   } finally { globalThis.fetch=originalFetch; globalThis.window=originalWindow; }
 });
 
+test('incomplete success responses cannot replace a valid list or confirm a write',async()=>{
+  const original=globalThis.fetch;
+  try {
+    for(const text of ['<html>unavailable</html>', '{','{}','null']) {
+      globalThis.fetch=async()=>new Response(text);
+      assert.equal((await api('/api/admin/users?live=1')).ok,false);
+      assert.equal((await api('/api/reseller/live-users')).ok,false);
+    }
+    globalThis.fetch=async()=>new Response('<html/>');
+    assert.equal((await api('/api/reseller/users/example',{method:'PUT'})).ok,false);
+    globalThis.fetch=async()=>Response.json({users:[]});
+    assert.equal((await api('/api/admin/users')).ok,true);
+  } finally { globalThis.fetch=original; }
+});
 test('display metadata removes backend identity without touching useful location names', () => {
   assert.equal(publicLocationLabel('Private backend · Germany','Private backend'),'Germany');
   assert.equal(publicLocationLabel('ثنایی 3x-ui · Germany'),'Germany');

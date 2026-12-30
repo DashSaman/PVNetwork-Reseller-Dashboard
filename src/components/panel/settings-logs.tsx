@@ -1,5 +1,6 @@
 "use client";
 
+import { T } from "./language";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,7 +40,8 @@ import {
   Star,
   ShieldCheck,
 } from "lucide-react";
-import QRCodeLib from "react-qr-code";
+import dynamic from "next/dynamic";
+const QRCodeLib = dynamic(() => import("react-qr-code"), {ssr:false});
 
 const emptyPanelForm = {
   id: "",
@@ -293,9 +295,9 @@ export function PanelSettingsTab() {
                           </Badge>
                         )}
                         {p.active ? (
-                          <Badge variant="outline" className="text-[10px] tone-ok">فعال</Badge>
+                          <Badge variant="outline" className="text-[10px] tone-ok"><T text="فعال"/></Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">غیرفعال</Badge>
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground"><T text="غیرفعال"/></Badge>
                         )}
                       </div>
                       <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-3" dir="ltr">
@@ -306,7 +308,7 @@ export function PanelSettingsTab() {
                     </div>
                     <div className="flex items-center gap-1" dir="ltr">
                       <div className="flex items-center gap-1.5 me-2">
-                        <span className="text-[10px] text-muted-foreground">فعال</span>
+                        <span className="text-[10px] text-muted-foreground"><T text="فعال"/></span>
                         <Switch checked={p.active} onCheckedChange={() => toggleActive(p)} disabled={toggling === p.id} />
                       </div>
                       <Button size="icon" variant="ghost" title="ویرایش" onClick={() => openEdit(p)}>
@@ -426,8 +428,8 @@ export function PanelSettingsTab() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>انصراف</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-500 text-white">حذف کن</AlertDialogAction>
+            <AlertDialogCancel><T text="انصراف"/></AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-500 text-white"><T text="حذف کن"/></AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -469,10 +471,10 @@ export function LogsTab() {
               <Table className="min-w-0">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>زمان</TableHead>
+                    <TableHead><T text="زمان"/></TableHead>
                     <TableHead>عامل</TableHead>
-                    <TableHead>عملیات</TableHead>
-                    <TableHead className="hidden md:table-cell">جزئیات</TableHead>
+                    <TableHead><T text="عملیات"/></TableHead>
+                    <TableHead className="hidden md:table-cell"><T text="جزئیات"/></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -668,7 +670,7 @@ function AdminAccountCard() {
                   <Label>رمز عبور برای تأیید</Label>
                   <PasswordInput dir="ltr" className="latin-input" value={disablePass} onChange={(e) => setDisablePass(e.target.value)} />
                 </div>
-                <Button variant="outline" onClick={() => { setShowDisable(false); setDisablePass(""); }}>انصراف</Button>
+                <Button variant="outline" onClick={() => { setShowDisable(false); setDisablePass(""); }}><T text="انصراف"/></Button>
                 <Button onClick={disable2fa} disabled={totpBusy} className="bg-red-600 hover:bg-red-500 text-white">خاموش کن</Button>
               </div>
             )
@@ -685,11 +687,11 @@ function AdminAccountCard() {
               </div>
               <div className="flex flex-wrap items-end gap-2">
                 <div className="space-y-2">
-                  <Label>کد ۶ رقمی</Label>
+                  <Label><T text="کد ۶ رقمی"/></Label>
                   <Input dir="ltr" className="latin-input w-32" inputMode="numeric" maxLength={6} value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="------" />
                 </div>
                 <Button onClick={enable2fa} disabled={totpBusy} className="brand-gradient text-white hover:opacity-90 font-bold">تأیید و فعال‌سازی</Button>
-                <Button variant="outline" onClick={() => setOtpauth("")}>انصراف</Button>
+                <Button variant="outline" onClick={() => setOtpauth("")}><T text="انصراف"/></Button>
               </div>
             </div>
           ) : (

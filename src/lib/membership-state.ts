@@ -12,8 +12,22 @@ export const membershipStateKey = (id: string) => `customerMembershipState:${id}
  * subscription rotations preserve this read-only target history. Every native
  * read still verifies the customer's CURRENT subscription; automatic mutations
  * additionally require their own current-installation journal. */
-export async function readMembershipState(user: MembershipUser): Promise<MembershipState | null> {
-  const row = await db.setting.findUnique({ where: { key: membershipStateKey(user.id) } });
+// A snapshot is valid only for the current locked page, never across requests.
+export type MembershipPage = ReadonlyMap<string, {value: string} | null>;
+export async function readMembershipPage(users: readonly MembershipUser[]): Promise<MembershipPage> {
+  const page = new Map<string, {value: string} | null>();
+  for (let start=0; start<users.length; start+=400) {
+    const keys = users.slice(start,start+400).map(user => membershipStateKey(user.id));
+    const rows = await db.setting.findMany({ where: { key: { in: keys } }, select: { key: true, value: true } });
+    for (const key of keys) page.set(key,null);
+    for (const row of rows) page.set(row.key,row);
+  }
+  return page;
+}
+
+export async function readMembershipState(user: MembershipUser, page?: MembershipPage): Promise<MembershipState | null> {
+  const key = membershipStateKey(user.id);
+  const row = page?.has(key) ? page.get(key) : await db.setting.findUnique({ where: { key } });
   if (!row) return null;
   const state = JSON.parse(row.value) as MembershipState;
   if (state.version !== 1 || state.userId !== user.id || state.email !== user.email || typeof state.subId !== 'string' || !state.subId

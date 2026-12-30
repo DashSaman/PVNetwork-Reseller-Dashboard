@@ -46,7 +46,7 @@ test('overlapping readers share a slow flight and reuse completion briefly; muta
 });
 
 test('observation pages cover 101 owners and 2001 customers with one shared read; failures are isolated', async () => {
-  const owners=Array.from({length:101},(_,i)=>({id:'owner-'+String(i).padStart(3,'0'),active:true}));
+  const owners=Array.from({length:101},(_,i)=>({id:'owner-'+String(i).padStart(3,'0'),username:'fixture-'+i,active:true}));
   const users=Array.from({length:2001},(_,i)=>({id:'user-'+String(i).padStart(4,'0'),resellerId:owners[100].id,email:'fixture-'+i,
     subId:'sub-'+i,panelId:'panel',inboundIds:'[1]',trafficGB:10,createdAt:new Date(1)}));
   const map=new Map(), measured=new Set();
@@ -70,13 +70,19 @@ test('observation pages cover 101 owners and 2001 customers with one shared read
         page(users.filter(row=>row.resellerId===query.where.resellerId),query),
     },
     operationJournal:{count:async()=>0,findMany:async()=>[]},
-    $transaction:async fn=>fn({setting:settings}),
+    $executeRaw:async (_sql,key,value,updatedAt,leaseKey,leaseValue,expires)=>{
+      if(map.get(leaseKey)?.value!==leaseValue || expires<=Date.now())return 0;
+      await settings.upsert({where:{key},create:{key,value,updatedAt},update:{value,updatedAt}});
+      return 1;
+    },
   };
   const snapshot={ok:true,panels:[{panelId:'panel',inbounds:[{id:1,clients:users.map(u=>({email:u.email,subId:u.subId,id:u.id})),
     clientStats:users.map(u=>({email:u.email,up:0,down:0,total:10*2**30,expiryTime:2000000000000,enable:true}))}]}]};
   const scope=compile(fs.readFileSync('src/lib/bridge-snapshot.ts','utf8'),{}).scopeBridgeBundles;
   const mocks={
     './db':{db},
+    './membership-state':{readMembershipPage:async()=>new Map()},
+    './observation-health':compile(fs.readFileSync('src/lib/observation-health.ts','utf8'),{console:{warn:()=>{}}}),
     'node:crypto':{randomUUID:()=> 'lease-test'},
     './customer-model':{nextUsageObservation:(_prev,_used,at)=>({observedAt:at})},
     './customer-management':{CUSTOMER_ACTIVE:['PENDING','RUNNING','PARTIAL','NEEDS_REPAIR'],customerHistory:async()=>null,customerHistoryKey:id=>'history:'+id,parseSetting:(value,fallback)=>{try{return JSON.parse(value)}catch{return fallback}}},
@@ -97,6 +103,7 @@ test('observation pages cover 101 owners and 2001 customers with one shared read
   assert.equal(recovered,101);
   assert.equal(result.observed,2001);
   assert.equal(measured.size,2001);
+  assert.equal(JSON.parse(map.get('customerObservationHealth').value).incident.issues[0].username,'fixture-1');
   assert.equal(result.failures,1);
   assert.equal(map.get('customerObservationLease').value,'0');
 });

@@ -1,4 +1,5 @@
 'use client';
+import { T } from "./language";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,8 +9,8 @@ import { Tags, Bell } from 'lucide-react';
 import { api, faDate, faNum } from './shared';
 import { toast } from '@/hooks/use-toast';
 
-type Metadata = { email: string; labels: string[]; lastOnline: number | null; deleted?: boolean; pendingUpdate?: { trafficGB: number; localCommitted: boolean } | null; pendingCreate?: boolean; pendingRenewal?: boolean; pendingOperation?: 'DELETE' | 'RESET' | null; pendingOperationId?: string | null; canCancelReset?: boolean; canCancelOperation?: boolean };
-type Customer = { email: string; name?: string | null; usedGB?: number | null; lastSubFetch?: number | null };
+type Metadata = { id: string; email: string; labels: string[]; lastOnline: number | null; deleted?: boolean; pendingUpdate?: { trafficGB: number; localCommitted: boolean } | null; pendingCreate?: boolean; pendingRenewal?: boolean; pendingOperation?: 'DELETE' | 'RESET' | null; pendingOperationId?: string | null; canCancelReset?: boolean; canCancelOperation?: boolean };
+type Customer = { id?: string; email: string; name?: string | null; usedGB?: number | null; lastSubFetch?: number | null };
 type Batch = { emails: string[]; enable: boolean; requestId: string };
 type ItemResult = { email: string; ok: boolean; error?: string };
 export function useCustomerMetadata(scope: 'admin' | 'reseller', users: Customer[], onDeleted?: () => void) {
@@ -18,12 +19,19 @@ export function useCustomerMetadata(scope: 'admin' | 'reseller', users: Customer
   const deletedCallback = useRef(onDeleted);
   useEffect(() => { deletedCallback.current = onDeleted; }, [onDeleted]);
   const pendingRecovery = [...data.values()].some(m => m.pendingOperation === 'DELETE' || m.pendingRenewal);
-  const signature = users.map(u => u.email).sort().join('|');
+  const signature = users.map(u => scope==='admin' ? u.id || '' : u.email).sort().join('|');
+  const sequence = useRef(0);
+  const needsFollowup = useRef(false);
   const reload = useCallback(async () => {
-    const r = await api<{ users: Metadata[] }>(scope === 'admin' ? '/api/admin/customer-observations' : '/api/reseller/customer-tools?live=1', { signal: AbortSignal.timeout(20000) });
-    if (r.ok && r.data) { setData(new Map(r.data.users.map(u => [u.email, u]))); setError('');if (r.data.users.some(u => u.deleted)) deletedCallback.current?.(); }
+    const current = ++sequence.current;
+    if (!signature) { setData(new Map()); return; }
+    const r = await api<{ users: Metadata[] }>(scope === 'admin' ? '/api/admin/customer-observations?ids='+encodeURIComponent(signature) : `/api/reseller/customer-tools?live=1&passive=${needsFollowup.current?'0':'1'}`, { signal: AbortSignal.timeout(20000) });
+    if (current!==sequence.current) return;
+    if (r.ok && Array.isArray(r.data?.users)) {
+      needsFollowup.current = r.data.users.some(m=>m.pendingOperation==='DELETE' || m.pendingUpdate || m.pendingCreate);
+      setData(new Map(r.data.users.map(u => [scope==='admin'?u.id:u.email, u]))); setError('');if (r.data.users.some(u => u.deleted)) deletedCallback.current?.(); }
     else setError('اطلاعات گروه‌ها و آخرین اتصال فعلاً دریافت نشد.');
-  }, [scope]);
+  }, [scope, signature]);
   useEffect(() => { let alive = true; const run = () => { if (alive && document.visibilityState === 'visible') void reload(); };run();const t = setInterval(run, pendingRecovery ? 5000 : 60000);return () => { alive = false;clearInterval(t); }; }, [reload, signature, pendingRecovery]);
   return { data, reload, error };
 }
@@ -100,7 +108,7 @@ export function CustomerToolsBar({ users, visible, metadata, selected, setSelect
         <p className="text-xs text-muted-foreground">حجم، مصرف، انقضا و مشخصات اتصال حفظ می‌شوند؛ حساب منقضی یا بدون حجم با این دکمه تمدید نمی‌شود.</p>
         <div className="max-h-48 overflow-y-auto text-xs space-y-1">{(results || (pending?.emails || chosen.map(u => u.email)).map(email => ({ email, ok: true }))).map(r => <div key={r.email} className="flex justify-between gap-2 rounded border p-2"><span dir="ltr">{r.email}</span><span className={r.ok ? 'text-teal-500' : 'text-rose-500'}>{results ? r.ok ? 'موفق' : r.error : 'انتخاب‌شده'}</span></div>)}</div>
       </div>}
-      <DialogFooter className="flex-wrap gap-2">{action === 'status' && pending && <Button variant="outline" disabled={busy} onClick={() => void closeUnattempted()}>بستن موارد اجرا‌نشده</Button>}<Button variant="outline" disabled={busy} onClick={() => setAction(null)}>بستن</Button>{!(action === 'status' && results?.every(r => r.ok)) && <Button disabled={busy} onClick={() => void save()}>{busy ? 'در حال انجام…' : action === 'status' ? results ? 'ادامهٔ موارد ناموفق' : 'تأیید تغییر وضعیت' : 'ذخیره'}</Button>}</DialogFooter>
+      <DialogFooter className="flex-wrap gap-2">{action === 'status' && pending && <Button variant="outline" disabled={busy} onClick={() => void closeUnattempted()}>بستن موارد اجرا‌نشده</Button>}<Button variant="outline" disabled={busy} onClick={() => setAction(null)}><T text="بستن"/></Button>{!(action === 'status' && results?.every(r => r.ok)) && <Button disabled={busy} onClick={() => void save()}>{busy ? 'در حال انجام…' : action === 'status' ? results ? 'ادامهٔ موارد ناموفق' : 'تأیید تغییر وضعیت' : 'ذخیره'}</Button>}</DialogFooter>
     </DialogContent></Dialog>
   </div>;
 }

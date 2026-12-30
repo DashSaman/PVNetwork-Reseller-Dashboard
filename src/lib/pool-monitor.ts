@@ -1,3 +1,4 @@
+import { readMembershipPage } from './membership-state';
 import { deliverCreditAlerts } from './credit-alerts';
 import { db } from './db';
 import { getAllPanelInboundsFresh, type AllPanelsResult } from './panel-manager';
@@ -23,9 +24,10 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
     if (changed) return previous.stopped ? stop : undefined;
     let complete = snapshot.ok && !snapshot.stale && !snapshot.pending;
     const users = await db.resellerUser.findMany({ where: { resellerId: id } });
+    const membership = await readMembershipPage(users);
     const identities = new Map<string, { subId: string; panelIds: Set<string> }>();
     for (const user of users) {
-      const required = await getRequiredUserPanelIds(user);
+      const required = await getRequiredUserPanelIds(user, membership);
       if (!required.ok || !user.subId || identities.has(user.email) || user.createdAt.getTime() >= started) {
         complete = false;
         continue;
@@ -39,7 +41,7 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
       const required = identities.get(user.email)?.panelIds;
       if (!required) continue;
       let panels = scoped.filter(p => required.has(p.panelId));
-      try { panels = await retainDetachedAccounting(panels, user); }
+      try { panels = await retainDetachedAccounting(panels, user, undefined, membership); }
       catch { complete = false; continue; }
       const valid = panels.filter(panel => {
         const stats = panel.inbounds.flatMap(i => i.clientStats.filter(row => row.email === user.email));

@@ -1,5 +1,6 @@
 'use client';
 
+import { T } from "./language";
 import { useState } from 'react';
 import { Folder, Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -63,7 +64,7 @@ export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onC
   return <>
     <Button size="sm" variant="outline" onClick={() => {
       setGroupId(filter); setError(''); setFeedback(''); setRename(null); setConfirmDelete(false); setOpen(true);
-    }}><Folder className="size-4" /> گروه‌های اشتراک</Button>
+    }}><Folder className="size-4" /> <T text="گروه‌های اشتراک"/></Button>
     <select aria-label="فیلتر گروه اشتراک" className="h-9 max-w-full rounded-lg border bg-background px-2 text-xs"
       value={filter} onChange={event => onFilter(event.target.value)}>
       <option value="">همهٔ گروه‌های اشتراک</option>
@@ -73,7 +74,7 @@ export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onC
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
       <DialogContent dir="rtl" className="max-h-[90dvh] overflow-y-auto" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>گروه‌های اشتراک</DialogTitle>
+          <DialogTitle><T text="گروه‌های اشتراک"/></DialogTitle>
           <DialogDescription>با تیک‌زدن ردیف اشتراک‌ها، می‌توانید آن‌ها را به یک یا چند گروه اضافه کنید.</DialogDescription>
         </DialogHeader>
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void change('create'); }}>
@@ -114,7 +115,7 @@ export function SubscriptionGroupTools({ groups, filter, onFilter, selected, onC
         </section>}
         {feedback && <p className="text-sm" role="status">{feedback}</p>}
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>بستن</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setOpen(false)}><T text="بستن"/></Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>;

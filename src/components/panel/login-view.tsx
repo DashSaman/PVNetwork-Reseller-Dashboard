@@ -1,5 +1,6 @@
 "use client";
 
+import { T, LanguagePicker, useLanguage } from "./language";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ import { ThemeToggle } from "./theme";
 import type { DashboardSessionResponse, LoginNotice, Session } from "./types";
 
 export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; notice?: LoginNotice }) {
+  useLanguage();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
@@ -37,7 +39,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
     setLoading(false);
     if (!r.ok || !r.data) {
       setFeedback({ message: r.error || "ورود ناموفق بود", supportUrl: r.errorData?.supportUrl });
-      if (r.errorData?.need2fa || (r.error || "").includes("دومرحله")) setNeed2fa(true);
+      if (r.errorData?.need2fa) setNeed2fa(true);
       return;
     }
     if (r.data.need2fa) {
@@ -57,7 +59,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
 
       {/* دکمه تم */}
       <div className="absolute top-4 end-4 z-10">
-        <ThemeToggle />
+        <LanguagePicker /><ThemeToggle />
       </div>
 
       <div className="w-full max-w-4xl my-auto grid lg:grid-cols-2 rounded-3xl overflow-hidden bg-card card-soft border border-border/60 animate-rise">
@@ -77,7 +79,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
           <div className="relative flex items-center gap-3">
             <PvLogo size={44} />
             <div>
-              <div className="text-lg font-extrabold tracking-tight">سامانه نمایندگی {brand}</div>
+              <div className="text-lg font-extrabold tracking-tight"><T text="سامانه نمایندگی"/> {brand}</div>
               <div className="text-xs text-white/80">Reseller Dashboard</div>
             </div>
           </div>
@@ -111,20 +113,20 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
         <div className="p-8 sm:p-10 flex flex-col justify-center">
           <div className="lg:hidden flex items-center gap-3 mb-6">
             <PvLogo size={40} />
-            <div className="text-lg font-extrabold">سامانه نمایندگی <span className="brand-gradient-text">{brand}</span></div>
+            <div className="text-lg font-extrabold"><T text="سامانه نمایندگی"/> <span className="brand-gradient-text">{brand}</span></div>
           </div>
 
           <div className="mb-6">
             <h1 className="text-xl font-extrabold flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-[var(--brand)]" />
-              ورود به سامانه
+              <T text="ورود به سامانه"/>
             </h1>
-            <p className="text-sm text-muted-foreground mt-1.5">با حساب ادمین یا حساب نماینده وارد شوید</p>
+            <p className="text-sm text-muted-foreground mt-1.5"><T text="با حساب ادمین یا حساب نماینده وارد شوید"/></p>
           </div>
 
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="username">نام کاربری</Label>
+              <Label htmlFor="username"><T text="نام کاربری"/></Label>
               <Input
                 id="username"
                 dir="ltr"
@@ -137,7 +139,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">رمز عبور</Label>
+              <Label htmlFor="password"><T text="رمز عبور"/></Label>
               <div className="relative">
                 <Input
                   id="password"
@@ -164,7 +166,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
             </div>
             {visibleNotice && (
               <div className="tone-danger border rounded-md px-3 py-2 space-y-2">
-                <p role="alert" className="text-sm">{visibleNotice.message}</p>
+                <p role="alert" className="text-sm"><T text={visibleNotice.message}/></p>
                 {visibleNotice.supportUrl && (
                   <Button asChild size="sm" variant="outline">
                     <a href={visibleNotice.supportUrl} target="_blank" rel="noopener noreferrer">
@@ -179,7 +181,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
               <div className="space-y-2 rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] p-3">
                 <Label htmlFor="totp" className="flex items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-[var(--brand)]" />
-                  کد ورود دومرحله‌ای
+                  <T text="کد ورود دومرحله‌ای"/>
                 </Label>
                 <Input
                   id="totp"
@@ -192,7 +194,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                   onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ""))}
                   placeholder="------"
                 />
-                <p className="text-[11px] text-muted-foreground">کد ۶ رقمی اپ Authenticator را وارد کنید</p>
+                <p className="text-[11px] text-muted-foreground"><T text="کد ۶ رقمی اپ Authenticator را وارد کنید"/></p>
               </div>
             )}
             <Button
@@ -201,7 +203,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
               disabled={loading}
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {need2fa ? "تأیید کد و ورود" : "ورود به پنل"}
+              <T text={need2fa ? "تأیید کد و ورود" : "ورود به پنل"}/>
             </Button>
           </form>
 

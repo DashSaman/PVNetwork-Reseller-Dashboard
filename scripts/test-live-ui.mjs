@@ -230,7 +230,32 @@ try{
    await page.getByRole('button',{name:'پیگیری عملیات',exact:true}).click();
    await page.getByRole('heading',{name:'پیگیری عملیات کاربران',exact:true}).waitFor();
    await responsive('reseller operations');
+   await page.setViewportSize({width:320,height:740});
+   for (const [lang,label,tab] of [['en','English','My users'],['ar','العربية','المستخدمون لدي'],['tr','Türkçe','Kullanıcılarım'],['ru','Русский','Мои пользователи'],['fa','فارسی','کاربران من']]) {
+    await page.getByRole('button',{name:'زبان / Language',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:tab,exact:true}).waitFor({timeout:5000});
+    const layout=await page.evaluate(()=>[document.documentElement.lang,document.documentElement.dir,document.documentElement.scrollWidth<=document.documentElement.clientWidth+1]);
+    check('320px navigation '+lang,()=>assert.deepEqual(layout,[lang,['fa','ar'].includes(lang)?'rtl':'ltr',true]));
+   }
    await context.close();
+   async function deviceLogin(){
+    const r=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({username:'live_owner',password:'LocalDemo123!'})});
+    assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0];
+   }
+   const firstLogin=await deviceLogin(), secondLogin=await deviceLogin();
+   const devices=(await api('/api/auth/devices',secondLogin)).data.devices;
+   check('both synthetic sessions are visible',()=>{assert.equal(devices.length,2);assert.equal(devices.filter(d=>d.current).length,1);});
+   async function disconnectDevice(cookie,id){
+    return (await fetch(base+'/api/auth/devices',{method:'DELETE',headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:JSON.stringify({id})})).status;
+   }
+   const otherDevice=devices.find(d=>!d.current).id;
+   assert.equal(await disconnectDevice(ac,otherDevice),409);
+   assert.equal(await disconnectDevice(secondLogin,devices.find(d=>d.current).id),409);
+   assert.equal(await disconnectDevice(secondLogin,otherDevice),200);
+   const disconnected=await api('/api/auth/devices',firstLogin),remaining=await api('/api/auth/devices',secondLogin);
+   check('owner can revoke only its other session',()=>{assert.equal(disconnected.status,401);assert.equal(remaining.data.devices.length,1);assert.ok(remaining.data.devices[0].current);});
   }finally{await browser.close();}
  }
  fail=false;await db.panelConfig.update({where:{id:panel.id},data:{name:'Delayed panel'}});delay=2600;

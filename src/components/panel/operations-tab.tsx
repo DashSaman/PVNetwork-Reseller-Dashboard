@@ -1,5 +1,6 @@
 "use client";
 
+import { T } from "./language";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -89,7 +90,7 @@ export function OperationsTab({ scope }: { scope: 'admin' | 'reseller' }) {
       <h2 className="text-lg font-bold">پیگیری عملیات کاربران</h2>
       <div className="flex gap-2">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pending} onChange={e => { setFeed(null); setPending(e.target.checked); }} /> فقط عملیات باز</label>
-        <Button variant="outline" disabled={busy} onClick={() => void load()}>به‌روزرسانی</Button>
+        <Button variant="outline" disabled={busy} onClick={() => void load()}><T text="به‌روزرسانی"/></Button>
       </div>
     </div>
     {error && <p role="alert" className="tone-danger text-sm">{error}</p>}

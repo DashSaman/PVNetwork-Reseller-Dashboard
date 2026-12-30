@@ -13,6 +13,10 @@ export const observationStages = {
   alerts: 'بررسی شرایط اعلان',
 };
 const reasons = {
+  changed: 'حساب در حال تغییر است. در نوبت بعد دوباره بررسی می‌شود.',
+  membership: 'عضویت یا سابقهٔ لوکیشن قابل تأیید نیست.',
+  counters: 'آمار کامل همهٔ لوکیشن‌های لازم نرسیده است.',
+  lease: 'مهلت ثبت این نوبت پایان یافته است.',
   busy: 'دیتابیس مشغول بود و فرصت ثبت تمام شد.',
   transaction: 'زمان تراکنش به پایان رسید یا تراکنش بسته شد.',
   unavailable: 'ارتباط با دیتابیس برقرار نشد.',
@@ -30,6 +34,7 @@ export type ObservationIncident = { at: number; issues: ObservationIssue[] };
 export type ObservationHealth = {
   completedAt: number; observed: number; skipped: number; failures: number; overdue: boolean;
   incident?: ObservationIncident;
+  waiting?: ObservationIssue[];
 };
 
 export function observationReason(error: unknown): Reason {
@@ -49,6 +54,12 @@ export function observationReason(error: unknown): Reason {
   return 'unknown';
 }
 
+export function addWaiting(list: ObservationIssue[], username: string, reason: 'changed'|'membership'|'counters'|'lease') {
+  const prior = list.find(i => i.username === username && i.reason === reason);
+  if (prior) prior.count++;
+  else list.push({ username, stage: 'accounting', reason, count: 1 });
+}
+
 export function recordIssue(issues: ObservationIssue[], username: string, stage: Stage, error: unknown) {
   const reason = observationReason(error);
   const known = issues.find(i => i.username === username && i.stage === stage && i.reason === reason);
@@ -65,6 +76,10 @@ export function readObservationHealth(value?: string | null): ObservationHealth 
     if (!row || !count(row.completedAt) || !count(row.observed) || !count(row.skipped) || !count(row.failures)) return null;
     const { observed, skipped, failures, completedAt } = row;
     const result: ObservationHealth = { observed, skipped, failures, completedAt, overdue: Date.now() - completedAt > 65 * 60000 };
+    if (skipped && Array.isArray(row.waiting)) {
+      result.waiting = row.waiting.filter((i: ObservationIssue) => typeof i?.username === 'string' &&
+        i.username.length <= 128 && i.stage === 'accounting' && Object.hasOwn(reasons,i.reason) && count(i.count) && i.count);
+    }
     const incident = row.incident;
     if (incident && count(incident.at) && incident.at <= completedAt && Array.isArray(incident.issues)) {
       const issues: ObservationIssue[] = [];

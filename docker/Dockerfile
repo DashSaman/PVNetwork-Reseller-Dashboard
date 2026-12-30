@@ -68,7 +68,10 @@ COPY scripts/dashboard-restore.py scripts/restore-crypto.cjs scripts/runtime-sec
 ENV DASHBOARD_RESTORE_ENABLED=1
 ENV DASHBOARD_RESTORE_DATA_DIR=/app/data
 
-RUN chmod +x /app/entrypoint.sh && mkdir -p /app/data
+# Only the image payload is made readable. The private data bind is never
+# attached during the build and retains its own permissions.
+RUN chmod +x /app/entrypoint.sh && chmod -R a+rX /app && mkdir -p /app/data
+LABEL ir.softarg.pv.runtime="unprivileged-v1"
 
 EXPOSE 3000
 

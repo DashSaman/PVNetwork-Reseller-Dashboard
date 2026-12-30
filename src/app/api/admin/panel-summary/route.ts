@@ -1,3 +1,4 @@
+import { panelHealth } from '@/lib/panel-health';
 import { readObservationHealth } from '@/lib/observation-health';
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -104,6 +105,7 @@ export async function GET() {
   const observationHealth = readObservationHealth(observation?.value);
   const res = NextResponse.json({
     observationHealth,
+    systemHealth: await panelHealth(),
     panel: {
       connected: snapshot.ok,
       panelsCount: snapshot.panels.length,

@@ -1,4 +1,5 @@
 import { db } from './db';
+import { readMembershipPage } from './membership-state';
 import { saveManualUserStatus } from './renewal-status';
 import { normalizedLabels, onlineTimestamp, type UsageHistory } from './customer-model';
 import { getResellerWithAccess, withResellerLock, parseInboundRefs, validateInboundSelection } from './reseller-helpers';
@@ -27,8 +28,8 @@ export async function ownedCustomers(resellerId: string, input: unknown) {
   return users.length === emails.length ? users : null;
 }
 
-export async function customerMetadata(users: ResellerUser[]) {
-  await Promise.all([...new Set(users.map(u => u.resellerId))].map(async id => { await confirmAcknowledgedDeletions(id);await confirmQueuedUserUpdates(id, false, 4000);await confirmQueuedCreations(id, { budgetMs: 4000 }); }));
+export async function customerMetadata(users: ResellerUser[], reconcile = true) {
+  if (reconcile) await Promise.all([...new Set(users.map(u => u.resellerId))].map(async id => { await confirmAcknowledgedDeletions(id);await confirmQueuedUserUpdates(id, false, 4000);await confirmQueuedCreations(id, { budgetMs: 4000 }); }));
   const present = new Set((await db.resellerUser.findMany({ where: { id: { in: users.map(u => u.id) } }, select: { id: true } })).map(u => u.id));
   const entries = await db.setting.findMany({ where: { key: { in: users.map(u => customerMetaKey(u.id)) } } });
   const values = new Map(entries.map(s => [s.key, s.value]));
@@ -42,7 +43,7 @@ export async function customerMetadata(users: ResellerUser[]) {
     const pendingUpdate = pending && !pending.kind && !pending.bulkJobId && isTrafficQuotaGB(pending.newTrafficGB) ? { trafficGB: pending.newTrafficGB, localCommitted: !!operation && isSavedQueuedUpdate(u, operation) } : null;
     const destructive = updates.find(j => j.userId === u.id && j.resellerId === u.resellerId && j.email === u.email && ['DELETE', 'RESET'].includes(j.type) && parseSetting<{ explicitDestructive?: boolean }>(j.metadata, {}).explicitDestructive === true);
     const pendingRenewal = updates.some(j => j.userId === u.id && j.resellerId === u.resellerId && j.email === u.email && j.type === 'RESET' && !!readRenewalJournal(parseSetting<{ renewal?: unknown }>(j.metadata, {}).renewal));
-    return { email: u.email, labels, deleted: !present.has(u.id), pendingUpdate, pendingRenewal, pendingCreate: updates.some(j => j.userId === u.id && j.type === 'CREATE' && j.resellerId === u.resellerId && j.email === u.email), pendingOperation: destructive?.type || null, pendingOperationId: destructive?.id || null, canCancelReset: !!destructive && canCancelUnstartedReset(destructive, operationInstallation()), canCancelOperation: !!destructive && canCancelUnstartedOperation(destructive, operationInstallation()) };
+    return { id: u.id, email: u.email, labels, deleted: !present.has(u.id), pendingUpdate, pendingRenewal, pendingCreate: updates.some(j => j.userId === u.id && j.type === 'CREATE' && j.resellerId === u.resellerId && j.email === u.email), pendingOperation: destructive?.type || null, pendingOperationId: destructive?.id || null, canCancelReset: !!destructive && canCancelUnstartedReset(destructive, operationInstallation()), canCancelOperation: !!destructive && canCancelUnstartedOperation(destructive, operationInstallation()) };
   });
 }
 
@@ -60,7 +61,8 @@ export async function setCustomerLabels(resellerId: string, emails: unknown, inp
 // One read-only native map per panel per 30 seconds. Missing values remain unknown.
 const onlineCache = new Map<string, { at: number; value: Promise<Record<string, number | null>> }>();
 export async function customerLastOnline(users: { email: string; panelId: string; inboundIds: string; id: string; trafficGB: number }[]) {
-  const required = await Promise.all(users.map(async u => ({ user: u, panels: await getRequiredUserPanelIds(u) })));
+  const membership = await readMembershipPage(users);
+  const required = await Promise.all(users.map(async u => ({ user: u, panels: await getRequiredUserPanelIds(u, membership) })));
   const panelIds = [...new Set(required.flatMap(r => r.panels.ok ? r.panels.panelIds : []))];
   const maps = new Map(await Promise.all(panelIds.map(async id => {
     const entry = onlineCache.get(id);
@@ -73,7 +75,7 @@ export async function customerLastOnline(users: { email: string; panelId: string
   })));
   return new Map(required.map(({ user, panels }) => {
     const stamps = panels.ok ? panels.panelIds.map(id => maps.get(id)?.[user.email] ?? null) : [];
-    return [user.email, stamps.length && stamps.every(n => n !== null) ? Math.max(...stamps as number[]) : null];
+    return [user.id, stamps.length && stamps.every(n => n !== null) ? Math.max(...stamps as number[]) : null];
   }));
 }
 

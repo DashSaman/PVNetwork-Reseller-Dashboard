@@ -1,5 +1,6 @@
 "use client";
 
+import { T } from "./language";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -239,13 +240,13 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>کاربر</TableHead>
-                    <TableHead>وضعیت</TableHead>
+                    <TableHead><T text="کاربر"/></TableHead>
+                    <TableHead><T text="وضعیت"/></TableHead>
                     <TableHead className="hidden md:table-cell">اینباندهای مجاز</TableHead>
                     <TableHead className="hidden lg:table-cell">پول ترافیک</TableHead>
                     <TableHead className="hidden xl:table-cell">وایت‌لیبل</TableHead>
-                    <TableHead>کاربران</TableHead>
-                    <TableHead className="text-left">عملیات</TableHead>
+                    <TableHead><T text="کاربران"/></TableHead>
+                    <TableHead className="text-left"><T text="عملیات"/></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -352,7 +353,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                               </>
                             ) : (
                               <div className="space-y-1">
-                                <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">نامحدود</div>
+                                <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400"><T text="نامحدود"/></div>
                                 <div className="text-[10px] text-muted-foreground" dir="ltr">
                                   {"تخصیص: "}{faNum(r.allocatedGB)} GB{r.consumedGB > 0 ? ` · مصرف: ${faNum(Math.round(r.consumedGB * 100) / 100)} GB` : ""}
                                 </div>
@@ -588,7 +589,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <ShieldOff className="h-4 w-4" /> خاموشی 2FA نماینده
               </Button>
             )}
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>انصراف</Button>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}><T text="انصراف"/></Button>
             <Button onClick={save} disabled={saving} className="brand-gradient text-white hover:opacity-90 font-bold">
               {saving && <Spinner className="h-4 w-4" />}
               {editing ? "ذخیره تغییرات" : "ایجاد نماینده"}

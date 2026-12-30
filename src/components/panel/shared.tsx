@@ -12,17 +12,19 @@ export function PanelGuideLink() {
   return (
     <Button asChild size="sm" variant="outline">
       <Link href="/guide/reseller-operations" prefetch={false}>
-        <BookOpen className="h-4 w-4" aria-hidden /> راهنما
+        <BookOpen className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only"><T text="راهنما"/></span>
       </Link>
     </Button>
   );
 }
 
 /** فرمت تاریخ شمسی */
+import {T,displayLocale,displayCalendar} from './language';
 export function faDate(ts: number | string | Date): string {
   try {
     const d = new Date(ts);
-    return new Intl.DateTimeFormat("fa-IR", {
+    return new Intl.DateTimeFormat(displayLocale(), {
+      calendar: displayCalendar(), timeZone: "Asia/Tehran",
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -36,7 +38,7 @@ export function faDate(ts: number | string | Date): string {
 
 /** عدد فارسی */
 export function faNum(n: number | string): string {
-  return Number(n || 0).toLocaleString("fa-IR");
+  return Number(n || 0).toLocaleString(displayLocale());
 }
 
 const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";

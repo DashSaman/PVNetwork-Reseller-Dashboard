@@ -1,3 +1,4 @@
+import { recordDelivery } from './panel-health';
 import { db } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { logActivity } from "./logger";
@@ -175,6 +176,7 @@ async function sendThresholdAlertsLocked(reseller: ResellerTg & { brandName: str
         ? `• ${escapeHtml(alert.email)} — ${alert.pct ?? 100}٪ مصرف شده`
         : `• ${escapeHtml(alert.email)} — ${alert.days ?? 0} روز مانده`);
       const result = await channel.send(current, lines.join("\n")).catch(() => ({ ok: false }));
+      recordDelivery(current.username, channel.name, result.ok);
       if (result.ok) {
         for (const key of keys) { map[key] = Date.now(); delete map['attempt:' + key]; }
         await saveAlertMap(reseller.id, map);

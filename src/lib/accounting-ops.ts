@@ -1,7 +1,7 @@
 import { USAGE_BLOCK, billingKey, parseMeter, meteredBalance } from './usage-billing';
 import { db } from "@/lib/db";
 import { withResellerLock, canonicalUserUsage, parseInboundRefs, validateInboundSelection, type ResellerWithInbounds, type InboundRef } from "./reseller-helpers";
-import { readMembershipState } from './membership-state';
+import { readMembershipState, type MembershipPage } from './membership-state';
 import { retainDetachedAccounting, verifiedCentralAccountingRow } from './retained-accounting';
 import { scopeBridgeBundles } from './bridge-snapshot';
 import { getAllPanelInboundsFresh, getPanelConnection, type PanelBundle } from "./panel-manager";
@@ -109,9 +109,7 @@ export async function getActiveReservationsGB(resellerId: string): Promise<numbe
 type TrackedUser = { id: string; email: string; subId?: string | null; inboundIds: string; panelId: string; trafficGB: number };
 
 /** پنل‌های مرتبط با کاربر — خالی/خراب = خطای تعمیر */
-export async function getRequiredUserPanelIds(tracked: TrackedUser): Promise<{ ok: true; panelIds: string[] } | { ok: false; msg: string }> {
-  const { getPrimaryPanel } = await import("./panel-manager");
-  const primary = (await getPrimaryPanel())?.id || "";
+export async function getRequiredUserPanelIds(tracked: TrackedUser, membership?: MembershipPage): Promise<{ ok: true; panelIds: string[] } | { ok: false; msg: string }> {
   let refs: InboundRef[] = [];
   try {
     refs = parseInboundRefs(tracked.inboundIds, tracked.panelId);
@@ -119,7 +117,8 @@ export async function getRequiredUserPanelIds(tracked: TrackedUser): Promise<{ o
     refs = [];
   }
   let retained: string[] = [];
-  try { retained = (await readMembershipState(tracked))?.panels || []; }
+  const primary = refs.some(r => !r.panelId) ? (await (await import("./panel-manager")).getPrimaryPanel())?.id || "" : "";
+  try { retained = (await readMembershipState(tracked, membership))?.panels || []; }
   catch { return { ok: false, msg: 'اطلاعات حسابداری لوکیشن‌های جداشده نیاز به بررسی مدیر دارد' }; }
   const panelIds = [...new Set([...refs.map((r) => r.panelId || primary).filter(Boolean), ...retained])];
   if (panelIds.length === 0) {

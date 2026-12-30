@@ -15,4 +15,8 @@ test('dashboard installs bound their own logs and prohibit privilege escalation'
   const installer=readFileSync('install.sh','utf8').split('run_dashboard_container() {')[1].split('\n}')[0];
   assert.match(installer,/--log-driver json-file --log-opt max-size=20m --log-opt max-file=5/);
   assert.match(installer,/--security-opt no-new-privileges:true/);
+  assert.match(installer,/--user 24430:24430 --cap-drop ALL/);
+  assert.match(installer,/unprivileged-v1/);
+  assert.match(readFileSync('docker/Dockerfile','utf8'), /ir\.softarg\.pv\.runtime="unprivileged-v1"/);
+  assert.doesNotMatch(readFileSync('src/app/api/auth/login/route.ts','utf8'), /console\.log\(.*password/i);
 });

@@ -193,7 +193,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       actorType: "ADMIN",
       actorName: admin.username,
       action: "ویرایش نماینده",
-      detail: `نماینده ${current.username} به‌روزرسانی شد | روش محاسبه: ${metered ? "مصرف واقعی" : "تخصیص"}${data.trafficPoolGB !== undefined ? ` — پول جدید: ${data.trafficPoolGB as number} گیگ` : ""}`,
+      detail: `نماینده ${current.username} به‌روزرسانی شد | روش محاسبه: ${metered ? "مصرف واقعی" : "تخصیص"}${data.trafficPoolGB !== undefined ? ` — اعتبار قبلی ${current.trafficPoolGB}، جدید ${data.trafficPoolGB as number} گیگ` : ""}${current.active !== data.active ? ` — وضعیت از ${current.active?'فعال':'غیرفعال'} به ${data.active?'فعال':'غیرفعال'}` : ''}`,
       resellerId: id,
     });
     return NextResponse.json({ ok: true, revocationsScheduled: scheduled });

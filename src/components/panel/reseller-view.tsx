@@ -1,7 +1,9 @@
 "use client";
 
+import { T, LanguagePicker, useLanguage } from "./language";
+import { Devices } from "./devices";
 import { CreditAlerts } from "./credit-alerts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,36 +72,13 @@ import {
   Plug,
   Send as SendIcon2,
 } from "lucide-react";
-import QRCode from "react-qr-code";
-import {
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-  Legend,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-} from "recharts";
+import dynamic from "next/dynamic";
+const QRCode = dynamic(() => import('react-qr-code'), { ssr: false });
+const StatusChart = dynamic(() => import("./reseller-charts").then(m=>m.StatusChart), {ssr:false});
+const TrafficChart = dynamic(() => import("./reseller-charts").then(m=>m.TrafficChart), {ssr:false});
 
-function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name?: string; value?: number | string; color?: string }>; label?: string }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div dir="rtl" className="rounded-lg border border-border bg-popover/95 backdrop-blur px-3 py-2 shadow-lg text-xs space-y-1">
-      {label !== undefined && <div className="font-bold text-foreground">{label}</div>}
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
-          <span className="text-muted-foreground">{p.name}:</span>
-          <span className="font-bold">{typeof p.value === "number" ? faNum(Math.round(p.value * 100) / 100) : p.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
+
+
 
 type WhitelabelInfo = {
   allowWhitelabel: boolean;
@@ -127,6 +106,7 @@ function localDateValue(date: Date) {
 }
 
 export function ResellerView({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  useLanguage();
   const [tab, setTab] = useState<"users" | "stats" | "brand" | "account" | "operations" | "support">("users");
   const [users, setUsers] = useState<ResellerUserRow[]>([]);
   const [alerts, setAlerts] = useState<UserAlert[]>([]);
@@ -357,8 +337,8 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     };
   }, [tab, statsRequestVersion]);
 
-  const catalogByRef = new Map(inbounds.map(i => [refKey({ panelId: i.panelId, inboundId: i.inboundId }), i]));
-  const visibleUsers = users.map(u => ({ ...u, inboundTags: (u.inboundRefs || []).flatMap(r => { const i = catalogByRef.get(refKey(r));return i ? [i.remark || i.tag] : []; }) }));
+  const catalogByRef = useMemo(() => new Map(inbounds.map(i => [refKey({ panelId: i.panelId, inboundId: i.inboundId }), i])), [inbounds]);
+  const visibleUsers = useMemo(() => users.map(u => ({ ...u, inboundTags: (u.inboundRefs || []).flatMap(r => { const i = catalogByRef.get(refKey(r));return i ? [i.remark || i.tag] : []; }) })), [users, catalogByRef]);
 
 
   async function logout() {
@@ -384,9 +364,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <PvLogo size={38} className="shrink-0" />
             <div className="min-w-0 leading-tight [overflow-wrap:anywhere]">
-              <div className="text-sm font-extrabold">{brandTitle}</div>
+              <div className="text-sm font-extrabold">{whitelabel?.brandName || <T text="پنل نمایندگی"/>}</div>
               <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                سامانه نمایندگی PvNetWork
+                <T text="سامانه نمایندگی"/> PvNetWork
                 {whitelabel?.customDomain && whitelabel.domainVerified && (
                   <Badge variant="outline" className="min-h-4 max-w-full whitespace-normal px-1 text-[9px] tone-ok sm:ms-1">
                     <BadgeCheck className="me-0.5 h-3 w-3" /> وایت‌لیبل فعال
@@ -400,9 +380,9 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
               <span dir="ltr" className="font-semibold">{session.username}</span>
             </span>
             <PanelGuideLink />
-            <ThemeToggle />
+            <LanguagePicker owner={session.role+":"+session.uid}/><ThemeToggle />
             <Button size="sm" variant="outline" onClick={logout} className="hover:border-red-300 hover:text-red-500">
-              <LogOut className="h-4 w-4" /> خروج
+              <LogOut className="h-4 w-4" /><span className="sr-only sm:not-sr-only"><T text="خروج"/></span>
             </Button>
           </div>
         </div>
@@ -421,7 +401,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
               }`}
             >
               {t.icon}
-              {t.label}
+              <T text={t.label}/>
             </button>
           ))}
         </div>
@@ -430,15 +410,15 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
         <CreditAlerts />
         {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} currentUsageGB={currentUsageGB} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
-        {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}>تلاش مجدد</Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
+        {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{statsError} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}><T text="تلاش مجدد"/></Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
         {tab === "brand" && <BrandTab whitelabel={whitelabel} reload={load} />}
-        {tab === "account" && <AccountSettingsTab username={session.username} />}
+        {tab === "account" && <div className="space-y-4"><AccountSettingsTab username={session.username} /><Devices /></div>}
       </main>
 
       <footer className="border-t border-border/60 py-4 text-center text-xs text-muted-foreground mt-auto bg-background/50">
-        {brandTitle} — سامانه نمایندگی PvNetWork
+        {brandTitle} — <T text="سامانه نمایندگی"/> PvNetWork
       </footer>
     </div>
   );
@@ -486,17 +466,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
               <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? 'هنوز کاربری ندارید' : unavailableText}</p>
             ) : (
               <div dir="ltr" className="h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={50} outerRadius={82} paddingAngle={3} strokeWidth={2} stroke="var(--card)">
-                      {statusData.map((entry, i) => (
-                        <Cell key={i} fill={entry.name === "فعال" ? "#0f9e99" : entry.name === "منقضی/پر" ? "#f37021" : "#94a3b8"} />
-                      ))}
-                    </Pie>
-                    <Tooltip content={<ChartTooltip />} />
-                    <Legend verticalAlign="bottom" height={36} iconType="circle" iconSize={8} formatter={(v) => <span style={{ fontSize: 11, color: "var(--tick-text)" }}>{v}</span>} />
-                  </PieChart>
-                </ResponsiveContainer>
+                <StatusChart rows={statusData} />
               </div>
             )}
           </CardContent>
@@ -513,21 +483,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
               <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? 'داده مصرفی موجود نیست' : unavailableText}</p>
             ) : (
               <div dir="ltr" className="h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={charts!.trafficByInbound} margin={{ top: 5, right: 5, left: -14, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="gUsage" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#f37021" />
-                        <stop offset="100%" stopColor="#0f9e99" />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--grid-line)" vertical={false} />
-                    <XAxis dataKey="tag" tick={{ fontSize: 10, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} interval={0} angle={-10} height={44} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--tick-text)" }} axisLine={false} tickLine={false} />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(15,158,153,0.06)" }} />
-                    <Bar dataKey="usedGB" name="مصرف (گیگ)" fill="url(#gUsage)" radius={[6, 6, 0, 0]} maxBarSize={46} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <TrafficChart rows={charts!.trafficByInbound} />
               </div>
             )}
           </CardContent>
@@ -1335,7 +1291,7 @@ function UsersTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-lg font-extrabold">کاربران من</h2>
+          <h2 className="text-lg font-extrabold"><T text="کاربران من"/></h2>
           <Badge variant="outline" className="bg-[var(--brand-soft)] text-[var(--brand-deep)] border-[var(--brand)]/30">
             {faNum(users.length)} کاربر
           </Badge>
@@ -1402,8 +1358,8 @@ function UsersTab({
                         کاربر {renderSortIcon("email")}
                       </button>
                     </TableHead>
-                    <TableHead>پیگیری و گروه</TableHead>
-                    <TableHead>لوکیشن‌ها</TableHead>
+                    <TableHead><T text="پیگیری و گروه"/></TableHead>
+                    <TableHead><T text="لوکیشن‌ها"/></TableHead>
                     <TableHead>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("traffic")}>
                         ترافیک {renderSortIcon("traffic")}
@@ -1419,7 +1375,7 @@ function UsersTab({
                         وضعیت {renderSortIcon("enable")}
                       </button>
                     </TableHead>
-                    <TableHead className="text-left">عملیات</TableHead>
+                    <TableHead className="text-left"><T text="عملیات"/></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1527,8 +1483,8 @@ function UsersTab({
                 {faNum(sorted.length)} کاربر — صفحه {faNum(safePage)} از {faNum(totalPages)}
               </span>
               <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>قبلی</Button>
-                <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>بعدی</Button>
+                <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}><T text="قبلی"/></Button>
+                <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}><T text="بعدی"/></Button>
               </div>
             </div>
           )}
@@ -1539,7 +1495,7 @@ function UsersTab({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="w-[calc(100%-1rem)] max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden p-3 sm:p-6">
           <DialogHeader>
-            <DialogTitle>ساخت کاربر جدید</DialogTitle>
+            <DialogTitle><T text="ساخت کاربر جدید"/></DialogTitle>
             <DialogDescription>
               {permissions.multiLocation
                 ? "حساب شما مولتی‌لوکیشن دارد — می‌توانید چند لوکیشن برای یک کاربر انتخاب کنید."
@@ -1576,7 +1532,7 @@ function UsersTab({
               </div>
             )}
             <details className="min-w-0 rounded-lg border px-3 py-2">
-              <summary className="cursor-pointer text-sm font-medium">بسته‌های آماده</summary>
+              <summary className="cursor-pointer text-sm font-medium"><T text="بسته‌های آماده"/></summary>
               <SavedPlanPicker disabled={busy} draft={{ trafficGB: parseNumberInput(trafficGB),
                 days: expiryMode === 'first-use' ? parseNumberInput(firstUseDays) : expiryCalendarDays,
                 expiryMode, ipLimit: parseNumberInput(ipLimit) || 0, refs: selectedInbounds,
@@ -1643,9 +1599,9 @@ function UsersTab({
               )}
             </div>
             <div className="space-y-2">
-              <Label>شروع اعتبار</Label>
-              <select aria-label="شروع اعتبار کاربر" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now">از زمان ساخت / تاریخ ثابت</option><option value="first-use">از اولین اتصال</option></select>
-              {expiryMode === 'first-use' ? <label className="block text-sm">تعداد روز از اولین اتصال<Input aria-label="روز اعتبار از اولین اتصال" type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
+              <Label><T text="شروع اعتبار"/></Label>
+              <select aria-label="شروع اعتبار کاربر" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now"><T text="از زمان ساخت / تاریخ ثابت"/></option><option value="first-use"><T text="از اولین اتصال"/></option></select>
+              {expiryMode === 'first-use' ? <label className="block text-sm"><T text="تعداد روز از اولین اتصال"/><Input aria-label="روز اعتبار از اولین اتصال" type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
               <p className="text-xs text-muted-foreground">{expiryMode === 'first-use' ? 'تا اولین اتصال، روزهای اعتبار کم نمی‌شود.' : 'تاریخ خالی = نامحدود'}</p>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -1696,7 +1652,7 @@ function UsersTab({
                             >
                               <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
                               <div className="text-xs text-muted-foreground" dir="ltr">{i.protocol} : {i.port}</div>
-                              {i.syncing && <div className="text-xs text-amber-500">در حال همگام‌سازی</div>}
+                              {i.syncing && <div className="text-xs text-amber-500"><T text="در حال همگام‌سازی"/></div>}
                             </button>
                           );
                         })}
@@ -1708,7 +1664,7 @@ function UsersTab({
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>انصراف</Button>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}><T text="انصراف"/></Button>
             <Button onClick={createUser} disabled={busy || permissions.usageBlocked || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? `ساخت ${faNum(parseNumberInput(count))} کاربر` : "ساخت کاربر"}
             </Button>
@@ -1744,8 +1700,8 @@ function UsersTab({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>کاربر</TableHead>
-                      <TableHead className="text-left">لینک ساب</TableHead>
+                      <TableHead><T text="کاربر"/></TableHead>
+                      <TableHead className="text-left"><T text="لینک ساب"/></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1776,7 +1732,7 @@ function UsersTab({
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkResult(null)}>بستن</Button>
+            <Button variant="outline" onClick={() => setBulkResult(null)}><T text="بستن"/></Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1812,7 +1768,7 @@ function UsersTab({
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIpsUser(null)}>بستن</Button>
+            <Button variant="outline" onClick={() => setIpsUser(null)}><T text="بستن"/></Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1840,7 +1796,7 @@ function UsersTab({
             <div className="grid gap-4 py-2">
               {editing && tools.data.get(editing.email)?.pendingUpdate && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-xs text-amber-700 dark:text-amber-300">ویرایش قبلی هنوز کامل نشده است. سهمیهٔ همان ویرایش در فرم قرار گرفته است؛ برای پیگیری دوباره ذخیره کنید. مصرف کاربر ریست نمی‌شود.</p>}
               <div className="space-y-2">
-                <Label>نام/یادداشت</Label>
+                <Label><T text="نام/یادداشت"/></Label>
                 <Input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -1876,7 +1832,7 @@ function UsersTab({
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="edit-expiry-date">تاریخ انقضا</Label>
+                <Label htmlFor="edit-expiry-date"><T text="تاریخ انقضا"/></Label>
                 <Input id="edit-expiry-date" dir="ltr" className="latin-input" type="date" value={editForm.expiryDate} onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value, extraDays: "" })} />
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -1890,7 +1846,7 @@ function UsersTab({
                   ))}
                 </div>
                 {!!editing?.expiryTime && <div className="space-y-2 rounded-lg border p-3">
-                  <Label htmlFor="edit-extra-days">روز اضافه به همین اشتراک</Label>
+                  <Label htmlFor="edit-extra-days"><T text="روز اضافه به همین اشتراک"/></Label>
                   <NumberInput id="edit-extra-days" value={editForm.extraDays} onValueChange={v => setEditForm({
                     ...editForm, extraDays: v,
                     expiryDate: originalExpiryDate,
@@ -1903,7 +1859,7 @@ function UsersTab({
                 </div>}
               </div>
               <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-3">
-                <Label>فعال بودن کاربر</Label>
+                <Label><T text="فعال بودن کاربر"/></Label>
                 <Switch checked={editForm.enable} onCheckedChange={(v) => setEditForm({ ...editForm, enable: v })} />
               </div>
               <div className="space-y-2">
@@ -1941,7 +1897,7 @@ function UsersTab({
                             >
                               <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
                               <div className="text-xs text-muted-foreground" dir="ltr">{i.protocol} : {i.port}</div>
-                              {i.syncing && <div className="text-xs text-amber-500">در حال همگام‌سازی</div>}
+                              {i.syncing && <div className="text-xs text-amber-500"><T text="در حال همگام‌سازی"/></div>}
                             </button>
                           );
                         })}
@@ -1953,7 +1909,7 @@ function UsersTab({
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)}>انصراف</Button>
+            <Button variant="outline" onClick={() => setEditing(null)}><T text="انصراف"/></Button>
             <Button onClick={saveEdit} disabled={busy || invalidExtraDays} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} ذخیره
             </Button>
@@ -2100,8 +2056,8 @@ function UsersTab({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>انصراف</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-500 text-white">حذف کن</AlertDialogAction>
+            <AlertDialogCancel><T text="انصراف"/></AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete} className="bg-red-600 hover:bg-red-500 text-white"><T text="حذف کن"/></AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2501,7 +2457,7 @@ function AccountSettingsTab({ username }: { username: string }) {
                     <Label>رمز عبور برای تأیید</Label>
                     <Input dir="ltr" className="latin-input" type="password" value={disablePass} onChange={(e) => setDisablePass(e.target.value)} />
                   </div>
-                  <Button variant="outline" onClick={() => { setShowDisable(false); setDisablePass(""); }}>انصراف</Button>
+                  <Button variant="outline" onClick={() => { setShowDisable(false); setDisablePass(""); }}><T text="انصراف"/></Button>
                   <Button onClick={disable2fa} disabled={totpBusy} className="bg-red-600 hover:bg-red-500 text-white">
                     {totpBusy && <Spinner className="h-4 w-4" />} خاموش کن
                   </Button>
@@ -2523,13 +2479,13 @@ function AccountSettingsTab({ username }: { username: string }) {
               </div>
               <div className="flex flex-wrap items-end gap-2">
                 <div className="space-y-1.5">
-                  <Label>کد ۶ رقمی</Label>
+                  <Label><T text="کد ۶ رقمی"/></Label>
                   <Input dir="ltr" className="latin-input w-32" inputMode="numeric" maxLength={6} value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="۱۲۳۴۵۶" />
                 </div>
                 <Button onClick={enable2fa} disabled={totpBusy} className="brand-gradient text-white hover:opacity-90 font-bold">
                   {totpBusy && <Spinner className="h-4 w-4" />} تأیید و فعال‌سازی
                 </Button>
-                <Button variant="outline" onClick={() => setOtpauth("")}>انصراف</Button>
+                <Button variant="outline" onClick={() => setOtpauth("")}><T text="انصراف"/></Button>
               </div>
             </div>
           ) : (
@@ -2615,7 +2571,7 @@ function AccountSettingsTab({ username }: { username: string }) {
                 <p className="text-[11px] leading-5 text-muted-foreground">با توکن API فروش، آدرس اصلی پنل نیز برای اتصال معتبر است. آدرس بالا برای نسخه‌های قدیمی‌تر میرزا هم کار می‌کند.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="rounded-lg border border-border bg-card px-3 py-2">
-                    <div className="text-[10px] text-muted-foreground">نام کاربری</div>
+                    <div className="text-[10px] text-muted-foreground"><T text="نام کاربری"/></div>
                     <div className="text-xs font-mono" dir="ltr">{username}</div>
                   </div>
                   <div className="rounded-lg border border-border bg-card px-3 py-2">
@@ -2690,7 +2646,7 @@ function AccountSettingsTab({ username }: { username: string }) {
           )}
 
           <Dialog open={bridgeKeyAction !== null} onOpenChange={open => { if (!open) setBridgeKeyAction(null); }}>
-            <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{bridgeKeyAction === 'rotate' ? 'تعویض توکن اتصال فروش' : 'لغو توکن اتصال فروش'}</DialogTitle><DialogDescription>توکن فعلی بلافاصله از کار می‌افتد. برای ادامهٔ فروش، توکن جدید را در اتصال میرزا جایگزین کنید.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setBridgeKeyAction(null)}>انصراف</Button><Button disabled={bridgeKeyBusy} onClick={() => bridgeKeyAction && void changeBridgeKey(bridgeKeyAction)}>تأیید {bridgeKeyAction === 'rotate' ? 'تعویض' : 'لغو'}</Button></DialogFooter></DialogContent>
+            <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{bridgeKeyAction === 'rotate' ? 'تعویض توکن اتصال فروش' : 'لغو توکن اتصال فروش'}</DialogTitle><DialogDescription>توکن فعلی بلافاصله از کار می‌افتد. برای ادامهٔ فروش، توکن جدید را در اتصال میرزا جایگزین کنید.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setBridgeKeyAction(null)}><T text="انصراف"/></Button><Button disabled={bridgeKeyBusy} onClick={() => bridgeKeyAction && void changeBridgeKey(bridgeKeyAction)}>تأیید {bridgeKeyAction === 'rotate' ? 'تعویض' : 'لغو'}</Button></DialogFooter></DialogContent>
           </Dialog>
           <div className="text-xs font-bold">اعلان‌های تلگرام (اختیاری)</div>
           <p className="text-[11px] text-muted-foreground leading-5">برای دریافت هشدار ماندهٔ ۱۰٪ و ۵٪ اعتبار در تلگرام، توکن بات خودتان و شناسهٔ چت را اینجا وارد کنید. اتصال فروش با توکن API بخش بالا کار می‌کند.</p>

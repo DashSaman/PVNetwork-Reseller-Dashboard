@@ -1,5 +1,6 @@
 "use client";
 
+import { T, LanguagePicker } from "./language";
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, expiryLabel, PvLogo, StatusBadge } from './shared';
@@ -34,9 +35,9 @@ export function SupportView({ session, onLogout }: { session: Session; onLogout:
   return <main className="mx-auto max-w-4xl p-4 space-y-4" dir="rtl">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
       <div className="flex items-center gap-3"><PvLogo size={36} /><div><h1 className="font-bold">پشتیبانی نماینده</h1><bdi className="text-xs text-muted-foreground">{session.username}</bdi></div></div>
-      <Button variant="outline" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); onLogout(); }}>خروج</Button>
+      <LanguagePicker owner={session.role+":"+session.uid}/><Button variant="outline" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); onLogout(); }}><T text="خروج"/></Button>
     </header>
-    <div className="flex items-center justify-between gap-2"><h2 className="font-bold">کاربران نماینده</h2><Button variant="outline" onClick={() => setRefresh(n => n + 1)}>به‌روزرسانی</Button></div>
+    <div className="flex items-center justify-between gap-2"><h2 className="font-bold">کاربران نماینده</h2><Button variant="outline" onClick={() => setRefresh(n => n + 1)}><T text="به‌روزرسانی"/></Button></div>
     {notice ? <p role="alert" className="tone-danger">{notice}</p> : !result && <p role="status">در حال دریافت…</p>}
     {result?.users.length === 0 && <p className="text-muted-foreground">کاربری ثبت نشده است.</p>}
     {result?.users.map(user => <article key={user.email} className="flex flex-wrap justify-between items-center rounded-lg border bg-card p-3 gap-2">
@@ -44,8 +45,8 @@ export function SupportView({ session, onLogout }: { session: Session; onLogout:
       <div className="flex items-center gap-3"><StatusBadge active={user.enabled} /><span className="text-sm">{expiryLabel(user.expiry).text}</span></div>
     </article>)}
     <div className="flex gap-2">
-      <Button variant="outline" disabled={!page} onClick={() => { setResult(null); setPage(page - 1); }}>قبلی</Button>
-      <Button variant="outline" disabled={!result?.more} onClick={() => { setResult(null); setPage(page + 1); }}>بعدی</Button>
+      <Button variant="outline" disabled={!page} onClick={() => { setResult(null); setPage(page - 1); }}><T text="قبلی"/></Button>
+      <Button variant="outline" disabled={!result?.more} onClick={() => { setResult(null); setPage(page + 1); }}><T text="بعدی"/></Button>
     </div>
   </main>;
 }

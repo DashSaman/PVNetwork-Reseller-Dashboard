@@ -27,7 +27,13 @@ test('unexplained native reset rebaselines and marks incomplete interval',()=>{
  let h=nextUsageObservation(null,10,1000);h=nextUsageObservation(h,1,2000);h=nextUsageObservation(h,3,3000);
  assert.equal(h.days[0].usedGB,2);assert.equal(h.gaps,1);
 });
-test('history rejects bad samples and retains at most 90 UTC days',()=>{
+test('next delta belongs to the Tehran calendar day without reassigning previous entries',()=>{
+ const first=nextUsageObservation(null,1,Date.parse('2026-12-29T20:00:00Z'));
+ const second=nextUsageObservation(first,2,Date.parse('2026-12-29T20:29:00Z'));
+ const third=nextUsageObservation(second,5,Date.parse('2026-12-29T20:30:00Z'));
+ assert.deepEqual(third.days,[{day:'2026-12-29',usedGB:1},{day:'2026-12-30',usedGB:3}]);
+});
+test('history rejects bad samples and retains at most 90 Tehran days',()=>{
  assert.throws(()=>nextUsageObservation(null,NaN,1000));
  let h=null;for(let i=0;i<100;i++)h=nextUsageObservation(h,i,i*86400000+1);
  assert.ok(h.days.length<=90);assert.equal(h.days.at(-1).usedGB,1);
