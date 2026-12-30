@@ -27,7 +27,7 @@ import {
   type PanelAuth,
 } from "@/lib/panel";
 import { randomUuid } from "@/lib/crypto";
-import { deleteUserByJournal, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, confirmQueuedUserUpdates, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
+import { deleteUserByJournal, readUserForEdit, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, confirmQueuedUserUpdates, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
 import { logActivity } from "@/lib/logger";
 import { readBridgeClient } from '@/lib/bridge-client';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
@@ -72,10 +72,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     if (await hasActiveOperation(reseller.id, email, ['UPDATE'])) {
       await confirmQueuedUserUpdates(reseller.id, false, 9000, email);
     }
-    const snapshotStartedAt = Date.now();
-    const tracked = await db.resellerUser.findUnique({
-      where: { resellerId_email: { resellerId: reseller.id, email } },
-    });
+    const { tracked, editVersion } = await readUserForEdit(reseller.id, email);
     if (!tracked) return NextResponse.json({ error: "کاربر پیدا نشد" }, { status: 404 });
 
     if (await hasActiveOperation(reseller.id, email, ['REVOKE'])) {
@@ -126,7 +123,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       }));
       if (targets.some(t => !t)) return NextResponse.json({ error: 'هویت حساب روی همهٔ لوکیشن‌ها تأیید نشد' }, { status: 502 });
       const result = await updateUserByJournal(reseller.id, email, {
-        trafficGB: tracked.trafficGB, enable, snapshotStartedAt, inboundRefs: enable ? currentRefs : undefined,
+        trafficGB: tracked.trafficGB, enable, editVersion, inboundRefs: enable ? currentRefs : undefined,
         expectedInboundIds: tracked.inboundIds, statusOnly: { userId: tracked.id, subId: tracked.subId },
       }, async () => {
         const updates = await Promise.all(targets.map(t => updateClient(t!.conn, email, '', { id: t!.identity, enable })));
@@ -382,7 +379,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     const updateRes = await updateUserByJournal(
       reseller.id,
       email,
-      { trafficGB, quotaOnly: Object.keys(body).length === 1 && body.trafficGB !== undefined, enable: body.enable, snapshotStartedAt, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds,
+      { trafficGB, quotaOnly: Object.keys(body).length === 1 && body.trafficGB !== undefined, enable: body.enable, editVersion, inboundRefs: newRefs, expectedInboundIds: tracked.inboundIds,
         expectedAccount: { id: tracked.id, subId: tracked.subId }, newSubId: body.subId },
       applyRemote,
       async (tx) => {

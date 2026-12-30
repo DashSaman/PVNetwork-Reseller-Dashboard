@@ -17,7 +17,7 @@ import {
   type InboundRef,
   type ResellerWithInbounds,
 } from "@/lib/reseller-helpers";
-import { deleteUserByJournal, resetUserByJournal, updateUserByJournal, getQuotaState, pendingUpdateQuota, confirmAcknowledgedDeletion } from "@/lib/accounting-ops";
+import { deleteUserByJournal, resetUserByJournal, readUserForEdit, updateUserByJournal, getQuotaState, pendingUpdateQuota, confirmAcknowledgedDeletion } from "@/lib/accounting-ops";
 import { createResellerUserCore, createResellerUserFromSavedPlan } from "@/lib/user-create";
 import { listResellerPlans } from "@/lib/reseller-plans";
 import { getSelectableInboundCatalog } from '@/lib/inbound-catalog';
@@ -507,10 +507,7 @@ async function bridgeUpdateClient(req: NextRequest, reseller: ResellerWithInboun
     }
   }
 
-  const snapshotStartedAt = Date.now();
-  const tracked = await db.resellerUser.findUnique({
-    where: { resellerId_email: { resellerId: reseller.id, email } },
-  });
+  const { tracked, editVersion } = await readUserForEdit(reseller.id, email);
   if (!tracked) return xui(false, "کاربر یافت نشد");
 
   // سهمیه — با اعتبارسنجی پول (مصرف قطعی لحاظ می‌شود)
@@ -572,7 +569,7 @@ async function bridgeUpdateClient(req: NextRequest, reseller: ResellerWithInboun
   const updateRes = await updateUserByJournal(
     reseller.id,
     email,
-    { trafficGB, enable, snapshotStartedAt, inboundRefs: refs, expectedInboundIds: tracked.inboundIds,
+    { trafficGB, enable, editVersion, inboundRefs: refs, expectedInboundIds: tracked.inboundIds,
       expectedAccount: { id: tracked.id, subId: tracked.subId }, newSubId },
     applyRemote,
     async (tx) => {

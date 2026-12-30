@@ -4,7 +4,7 @@ import { getAllPanelInbounds, getAllPanelInboundsFresh, getPanelConnection, getP
 import { attachClient, arePanelNodesSynchronized, areLinkedClientMembershipsSaved, getClientProfile, getLastOnline, type PanelClient } from './panel';
 import { canonicalUserUsage, getResellerWithAccess, parseInboundRefs, refKey, stringifyInboundRefs, validateInboundSelection, type InboundRef, type ResellerWithInbounds } from './reseller-helpers';
 import { validateSelectableInboundSelection } from './inbound-catalog';
-import { updateUserByJournal } from './accounting-ops';
+import { readUserForEdit, updateUserByJournal } from './accounting-ops';
 import { onlineTimestamp } from './customer-model';
 import { readMembershipState } from './membership-state';
 import { retainDetachedAccounting } from './retained-accounting';
@@ -61,8 +61,7 @@ export async function readBridgeClient(reseller: ResellerWithInbounds, email: st
 /** Native attach means an existing central account; no orphan account is created. */
 export async function attachBridgeClient(reseller: ResellerWithInbounds, email: string, input: unknown) {
   if (!Array.isArray(input) || !input.length || input.length > 500 || input.some(n => !Number.isSafeInteger(n) || n <= 0)) return { ok: false as const, error: 'شناسهٔ لوکیشن نامعتبر است' };
-  const snapshotStartedAt = Date.now();
-  const tracked = await db.resellerUser.findUnique({ where: { resellerId_email: { resellerId: reseller.id, email } } });
+  const { tracked, editVersion } = await readUserForEdit(reseller.id, email);
   if (!tracked) return { ok: false as const, error: 'کاربر یافت نشد' };
   const primary = tracked.panelId || (await getPrimaryPanel())?.id || '';
   const current = parseInboundRefs(tracked.inboundIds, primary);
@@ -104,7 +103,7 @@ export async function attachBridgeClient(reseller: ResellerWithInbounds, email: 
   const availability = await validateSelectableInboundSelection(selected, snapshot);
   if (!availability.ok) return { ok: false as const, error: availability.msg };
   const intent = 'BRIDGE_ATTACH:' + createHash('sha256').update(JSON.stringify(combined.map(refKey).sort())).digest('hex');
-  const result = await updateUserByJournal(reseller.id, email, { trafficGB: tracked.trafficGB, snapshotStartedAt, intent, inboundRefs: combined, expectedInboundIds: tracked.inboundIds, expectedAccount: { id: tracked.id, subId: tracked.subId } }, async () => {
+  const result = await updateUserByJournal(reseller.id, email, { trafficGB: tracked.trafficGB, editVersion, intent, inboundRefs: combined, expectedInboundIds: tracked.inboundIds, expectedAccount: { id: tracked.id, subId: tracked.subId } }, async () => {
     const owner = await getResellerWithAccess(reseller.id);
     if (!owner?.mirzaEnabled) return { errors: ['اتصال فروش این حساب فعال نیست'], pending: false };
     const access = await validateInboundSelection(owner, combined);

@@ -164,17 +164,15 @@ function assertRequiredPanelsReadable(
 }
 
 /** ژورنال قابل-ادامه — tenant-safe: scoped با resellerId+email+type */
-async function findResumableJournal(
+function findResumableJournal(
   resellerId: string,
   email: string,
   type: "DELETE" | "RESET" | "UPDATE"
-): Promise<{ id: string; idempotencyKey: string; status: string; usageSnapshotGB: number | null; accountingCommitted: boolean; targetPanels: string; completedPanels: string } | null> {
-  const rows = await db.operationJournal.findMany({
+) {
+  return db.operationJournal.findFirst({
     where: { resellerId, email, type, status: { in: ["PENDING", "RUNNING", "PARTIAL"] } },
-    orderBy: { createdAt: "desc" },
-    take: 1,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
-  return rows[0] ?? null;
 }
 
 export const INBOUND_REVOCATION_PENDING_MESSAGE = 'جداسازی لوکیشن‌های لغوشده در جریان است. مصرف و سهمیه محفوظ است. پس از تأیید جداسازی، دوباره تلاش کنید.';
@@ -929,6 +927,34 @@ export async function cancelUnstartedOperation(resellerId: string, email: string
 }
 
 
+// Successful operations are terminal and retained. Count them for this owner and
+// email, independent of the wall clock (which can go backwards or repeat a ms).
+function completedEditCount(resellerId: string, email: string) {
+  return db.operationJournal.count({
+    where: { resellerId, email, type: { in: ["UPDATE", "REVOKE", "RESET"] }, status: "SUCCESS" },
+  });
+}
+
+function pendingEditVersion(row: Awaited<ReturnType<typeof findResumableJournal>>) {
+  // A retry can change an existing journal in place. Compare values, never age.
+  return row && JSON.stringify([
+    row.id, row.status, row.updatedAt.getTime(), row.metadata, row.reservedGB,
+    row.accountingCommitted, row.targetPanels, row.completedPanels, row.failedPanels,
+  ]);
+}
+
+export async function readUserForEdit(resellerId: string, email: string) {
+  // Take one consistent SQLite snapshot, then release it before any panel calls.
+  const [tracked, completed, pending] = await db.$transaction([
+    db.resellerUser.findUnique({ where: { resellerId_email: { resellerId, email } } }),
+    completedEditCount(resellerId, email),
+    findResumableJournal(resellerId, email, "UPDATE"),
+  ]);
+  return { tracked, editVersion: { completed, pending: pendingEditVersion(pending) } };
+}
+
+type EditVersion = Awaited<ReturnType<typeof readUserForEdit>>["editVersion"];
+
 /**
  * ویرایش کاربر — سرویس مشترک داشبورد و پل، ژورنال RESUMABLE:
  * retry همان ژورنال PARTIAL را ادامه می‌دهد (RUNNING → SUCCESS)، هرگز ژورنال دوم نمی‌سازد.
@@ -938,7 +964,7 @@ export async function cancelUnstartedOperation(resellerId: string, email: string
 export async function updateUserByJournal(
   resellerId: string,
   email: string,
-  desired: { trafficGB: number; quotaOnly?: boolean; enable?: boolean; note?: string; snapshotStartedAt?: number; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; expectedAccount?: { id: string; subId: string | null }; newSubId?: string; statusOnly?: { userId: string; subId: string } },
+  desired: { trafficGB: number; quotaOnly?: boolean; enable?: boolean; note?: string; editVersion: EditVersion; intent?: string; inboundRefs?: InboundRef[]; expectedInboundIds?: string; expectedAccount?: { id: string; subId: string | null }; newSubId?: string; statusOnly?: { userId: string; subId: string } },
   applyRemote: () => Promise<string[] | { errors: string[]; pending: boolean }>,
   commitLocal: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>
 ): Promise<{ ok: true; pending?: boolean; refundedGB: number } | OpFailure> {
@@ -967,19 +993,23 @@ export async function updateUserByJournal(
     if (conflict) return conflict;
 
     // Resolve an unfinished target before validating a stale inherited quota.
-    const existingJournal = await findResumableJournal(resellerId, email, "UPDATE");
-    const existingRow = existingJournal ? await db.operationJournal.findUnique({ where: { id: existingJournal.id } }) : null;
+    const [completed, existingRow] = await db.$transaction([
+      completedEditCount(resellerId, email),
+      findResumableJournal(resellerId, email, "UPDATE"),
+    ]);
+    if (desired.editVersion.completed !== completed || desired.editVersion.pending !== pendingEditVersion(existingRow)) {
+      return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
+    }
     const meta = updateMetadata(existingRow?.metadata || null);
     const savedQueue = !!existingRow && isSavedQueuedUpdate({ ...loaded.tracked, resellerId }, existingRow);
-    if (existingJournal) {
+    if (existingRow) {
       if (desired.statusOnly) return { ok: false, status: 409, msg: 'تغییر دیگری در حال تکمیل است. دوباره تلاش کنید.' };
       if (meta.newSubId !== undefined && meta.newSubId !== (desired.newSubId ?? loaded.tracked.subId)) return { ok: false, status: 409, msg: 'تغییر لینک قبلی باید با همان شناسه تکمیل شود' };
       if ((meta.intent || undefined) !== desired.intent) return { ok: false, status: 409, msg: 'عملیات قبلی این حساب باید از همان مسیر و با همان لوکیشن‌ها ادامه پیدا کند' };
-      if (meta.localCommitted && desired.snapshotStartedAt !== undefined && existingRow!.updatedAt.getTime() >= desired.snapshotStartedAt) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
       if (meta.kind === "SUBSCRIPTION_ROTATION") return { ok: false, status: 409, msg: "تغییر لینک اشتراک در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
       if (meta.kind === "CUSTOMER_STATUS") return { ok: false, status: 409, msg: "تغییر گروهی وضعیت در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
       if (meta.bulkJobId) return { ok: false, status: 409, msg: "افزایش گروهی این کاربر در جریان است؛ ابتدا همان عملیات را ادامه دهید" };
-      if (existingRow && pendingReductionGB({ ...loaded.tracked, subId: loaded.tracked.subId ?? null, resellerId }, existingRow) !== undefined) {
+      if (pendingReductionGB({ ...loaded.tracked, subId: loaded.tracked.subId ?? null, resellerId }, existingRow) !== undefined) {
         if (desired.quotaOnly && desired.trafficGB === meta.newTrafficGB) return { ok: true, pending: true, refundedGB: 0 };
         return { ok: false, status: 409, msg: 'کاهش قبلی در حال بررسی است. پس از تأیید خودکار حجم روی همهٔ لوکیشن‌ها، صفحه را تازه و سهمیهٔ جدید را ثبت کنید.' };
       }
@@ -988,12 +1018,6 @@ export async function updateUserByJournal(
     const ownReserved = existingRow?.reservedGB ?? 0;
 
     // C1: نمایندهٔ محدود هرگز کاربر نامحدود نمی‌سازد
-    if (desired.snapshotStartedAt !== undefined) {
-      const newer = await db.operationJournal.findFirst({ where: {
-        resellerId, email, type: { in: ['UPDATE', 'REVOKE', 'RESET'] }, status: "SUCCESS", updatedAt: { gte: new Date(desired.snapshotStartedAt) },
-      } });
-      if (newer) return { ok: false, status: 409, msg: "کاربر هنگام آماده‌سازی درخواست تغییر کرده؛ صفحه را بازخوانی و دوباره ویرایش کنید" };
-    }
     const quotaBefore = await getQuotaState(resellerId);
     const vq = validateRequestedUserQuota(quotaBefore, desired.trafficGB);
     if (!vq.ok) return { ok: false, status: 403, msg: vq.msg };
@@ -1002,7 +1026,7 @@ export async function updateUserByJournal(
     if (!required.ok) return { ok: false, status: 409, msg: required.msg };
     const finalPanelIds = [...new Set([...required.panelIds, ...(desired.inboundRefs || []).map(ref => ref.panelId)])];
     const previousGB = loaded.tracked.trafficGB;
-    const disablingOnly = desired.statusOnly && desired.enable === false && desired.trafficGB === previousGB && !existingJournal;
+    const disablingOnly = desired.statusOnly && desired.enable === false && desired.trafficGB === previousGB && !existingRow;
     if (quotaBefore.usageBlocked && !disablingOnly) return { ok: false, status: 409, msg: USAGE_BLOCK };
     const live = disablingOnly ? null : await getAllPanelInboundsFresh();
     if (live) {
@@ -1042,7 +1066,7 @@ export async function updateUserByJournal(
     }
 
     // resume همان ژورنال یا ایجاد یکتا
-    let journal = existingJournal;
+    let journal = existingRow;
     if (!journal) {
       journal = await db.operationJournal.create({
         data: {
@@ -1078,7 +1102,7 @@ export async function updateUserByJournal(
     if (errors.length > 0) {
       const waitingOnly = errors.length === 1 && errors[0] === QUOTA_SYNC_WAIT;
       const quotaOnly = waitingOnly && desired.quotaOnly && reductionGB > 0 && desired.trafficGB > 0 &&
-        !existingJournal && !!loaded.tracked.subId && !desired.intent && desired.enable === undefined && desired.newSubId === undefined;
+        !existingRow && !!loaded.tracked.subId && !desired.intent && desired.enable === undefined && desired.newSubId === undefined;
       await db.operationJournal.update({
         where: { id: journal.id },
         data: { status: "PARTIAL", lastError: errors.join(" | "),

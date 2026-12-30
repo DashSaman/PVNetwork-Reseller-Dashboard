@@ -25,7 +25,9 @@ try{
    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({success,obj,msg}));return;
   }
   if(/clients\/(add|update|del|resetTraffic)|\/(attach|detach)$/.test(url))writes.push(url);
-  if(url==='/panel/api/inbounds/list'){mode.catalogCalls=(mode.catalogCalls||0)+1;if(mode.slowRead)await new Promise(r=>setTimeout(r,1500));if(mode.unavailable){success=false;msg='unavailable'}else obj=[1,2,3].map(id=>{const members=[...clients.values()].filter(c=>c.ids.has(id));return{id,enable:true,nodeId:id===2&&mode.remoteTwo?1:null,tag:'loc-'+id,protocol:'vless',port:4400+id,settings:JSON.stringify({clients:members.map(c=>({...c,used:undefined,ids:undefined}))}),clientStats:members.map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,expiryTime:c.expiryTime,enable:c.enable})),streamSettings:'{}'}})}
+  if(url==='/panel/api/inbounds/list'){
+   if(mode.beforeCatalog){const hook=mode.beforeCatalog;mode.beforeCatalog=null;await hook();}
+   mode.catalogCalls=(mode.catalogCalls||0)+1;if(mode.slowRead)await new Promise(r=>setTimeout(r,1500));if(mode.unavailable){success=false;msg='unavailable'}else obj=[1,2,3].map(id=>{const members=[...clients.values()].filter(c=>c.ids.has(id));return{id,enable:true,nodeId:id===2&&mode.remoteTwo?1:null,tag:'loc-'+id,protocol:'vless',port:4400+id,settings:JSON.stringify({clients:members.map(c=>({...c,used:undefined,ids:undefined}))}),clientStats:members.map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,expiryTime:c.expiryTime,enable:c.enable})),streamSettings:'{}'}})}
   else if(url==='/panel/api/server/status')obj={panelGuid:'fixture-controller',xray:{state:'running'}};
   else if(url==='/panel/api/nodes/list'){if(mode.dirtyUntil&&Date.now()>=mode.dirtyUntil){mode.dirty=false;mode.dirtyUntil=0;}obj=mode.remoteTwo?[{id:1,enable:true,status:mode.offline?'offline':'online',xrayState:'running',configDirty:mode.dirty,parentGuid:'fixture-controller',lastHeartbeat:Math.floor(Date.now()/1000)}]:[];}
   else if(url==='/panel/api/clients/list')obj=[...clients.values()].map(c=>({...c,used:undefined,ids:undefined}));
@@ -118,6 +120,9 @@ try{
  check('legacy Mirza single-order response preserves queued status and identity',()=>{assert.equal(result.data.success,true);assert.equal(result.data.obj.nodePending,true);assert.equal(result.data.obj.email,'legacy_pending')});
  await bridge('panel/api/clients/del/legacy_pending','POST',{});
  const writesAfterCreate=writes.length;result=await bridge('panel/api/clients/add','POST',create);const replayCount=await db.resellerUser.count({where:{resellerId:rep.id,email:'mirza_new'}});check('replayed Mirza create cannot charge or create a second customer',()=>{assert.ok([200,400,409].includes(result.status));assert.equal(writes.length,writesAfterCreate);assert.equal(replayCount,1)});
+ // A previously completed edit may be dated ahead of the current clock.
+ const earlier = await db.operationJournal.findFirstOrThrow({where:{resellerId:rep.id,email:existing.email,type:'UPDATE',status:'SUCCESS'}});
+ await db.operationJournal.update({where:{id:earlier.id},data:{updatedAt:new Date(Date.now()+60000)}});
  const future=Date.now()+45*86400000;result=await bridge('panel/api/clients/update/mirza_existing','POST',{email:'mirza_existing',totalGB:20*GB,expiryTime:future,enable:true,tgId:0});check('Mirza renewal preserves UUID, usage and absolute expiry',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.equal(existing.totalGB,20*GB);assert.equal(existing.expiryTime,future);assert.equal(existing.used,2*GB);assert.equal(existing.id,'uuid-mirza_existing')});
  const beforeOffline=writes.length;mode.remoteTwo=true;mode.offline=true;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2]});check('offline attach is denied before any new native mutation',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeOffline)});mode.remoteTwo=false;mode.offline=false;
  mode.dropAttach=true;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2]});const partial=await db.operationJournal.findFirst({where:{resellerId:rep.id,email:existing.email,type:'UPDATE',status:'PARTIAL'}});check('unverified attach preserves a resumable journal and original tracked memberships',()=>{assert.equal(result.data.success,false);assert.ok(partial);assert.match(JSON.parse(partial.metadata).intent,/^BRIDGE_ATTACH:/);assert.equal(partial.reservedGB,0);assert.deepEqual([...existing.ids],[1])});
@@ -126,6 +131,8 @@ try{
  result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2]});check('Mirza renewal attach adds every permitted membership without resetting traffic',()=>{assert.equal(result.status,200);assert.equal(result.data.success,true);assert.deepEqual([...existing.ids].sort(),[1,2]);assert.equal(existing.used,2*GB)});
  const finishedAttach=partial?await db.operationJournal.findUnique({where:{id:partial.id}}):null;check('retry finishes the original attach journal without a second reservation',()=>{assert.equal(finishedAttach?.status,'SUCCESS');assert.equal(finishedAttach?.reservedGB,0)});
  mode.remoteTwo=true;mode.dirty=true;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2,3]});const syncedLater=await db.operationJournal.findFirst({where:{resellerId:rep.id,email:existing.email,type:'UPDATE',status:'PARTIAL'}});check('committed attach reports pending while its native node is dirty',()=>{assert.equal(result.data.success,true);assert.equal(result.data.obj?.nodePending,true);assert.ok(syncedLater);assert.equal(JSON.parse(syncedLater.metadata).localCommitted,true)});
+ // The same clock rollback must not invalidate an unchanged, resumable attach.
+ if(syncedLater)await db.operationJournal.update({where:{id:syncedLater.id},data:{updatedAt:new Date(Date.now()+60000)}});
  mode.dirty=false;const beforeCompletedRetry=writes.length;result=await bridge('panel/api/clients/mirza_existing/attach','POST',{inboundIds:[1,2,3]});const afterSync=syncedLater?await db.operationJournal.findUnique({where:{id:syncedLater.id}}):null;check('already attached retry closes its original journal after node synchronization',()=>{assert.equal(result.data.success,true);assert.equal(afterSync?.status,'SUCCESS');assert.equal(writes.length,beforeCompletedRetry)});mode.remoteTwo=false;
  mode.unavailable=true;await new Promise(r=>setTimeout(r,1700));
  const outageList=await bridge('panel/api/inbounds/list');
@@ -202,6 +209,40 @@ try{
  const beforeInvalid=writes.length;
  result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'fractional_near',subId:'2222222222222222',totalGB:GB+1}});check('fractional bytes are rejected before quota conversion can round them away',()=>{assert.equal(result.data.success,false);assert.equal(writes.length,beforeInvalid)});
  result=await bridge('panel/api/clients/add','POST',{...create,client:{...create.client,email:'mirza.dot',subId:'abcdef0123456789',totalGB:GB}});check('native dotted email stays exact throughout creation',()=>{assert.equal(result.data.success,true);assert.equal(clients.get('mirza.dot')?.email,'mirza.dot')});await bridge('panel/api/clients/del/mirza.dot','POST',{});
+ // A commit between the tracked read and the native response must still win,
+ // even if its timestamp went backwards. No machine clock changes are needed.
+ const overlap=await seed(rep,'mirza_overlap');
+ const overlapId=(await db.resellerUser.findUniqueOrThrow({where:{resellerId_email:{resellerId:rep.id,email:overlap.email}}})).id;
+ const recordCommit=(type,owner=rep)=>async()=>{
+  const past=new Date(Date.now()-60000);
+  await db.operationJournal.create({data:{
+   idempotencyKey:'fixture-overlap-'+owner.id+'-'+type,resellerId:owner.id,userId:owner===rep?overlapId:null,
+   email:overlap.email,type,status:'SUCCESS',createdAt:past,updatedAt:past,
+  }});
+ };
+ for(const [type,call] of [
+  ['UPDATE',()=>bridge('panel/api/clients/update/'+overlap.email,'POST',{email:overlap.email,totalGB:12*GB})],
+  ['REVOKE',()=>bridge('panel/api/clients/'+overlap.email+'/attach','POST',{inboundIds:[1,2]})],
+  ['RESET',()=>own('/api/reseller/users/'+overlap.email,'PUT',{name:'stale-edit'})],
+ ]){
+  const before=writes.length;
+  mode.beforeCatalog=recordCommit(type);
+  const stale=await call();
+  check('an overlapping '+type+' with an older timestamp blocks stale edits before native writes',()=>{
+   assert.equal(mode.beforeCatalog,null);
+   assert.equal(stale.status,type==='RESET'?409:400);
+   assert.match(stale.data.error??stale.data.msg,/هنگام آماده‌سازی/);
+   assert.equal(writes.length,before);
+   assert.equal(overlap.totalGB,10*GB);
+   assert.deepEqual([...overlap.ids],[1]);
+  });
+ }
+ mode.beforeCatalog=recordCommit('UPDATE',other);
+ const unrelated=await own('/api/reseller/users/'+overlap.email,'PUT',{name:'different-owner'});
+ check('the same email in another reseller does not block the edit',()=>{
+  assert.equal(mode.beforeCatalog,null);
+  assert.equal(unrelated.status,200);
+ });
  result=await own('/api/reseller/mirza/api-token','POST',{});const rotated=result.data.token;check('owner can rotate the integration API token',()=>{assert.equal(result.status,200);assert.ok(rotated&&rotated!==token)});
  result=await bridge('panel/api/server/status','GET',undefined,token||'missing');check('rotated API token is immediately rejected',()=>assert.equal(result.data.success,false));
  const rootRotated=await request('/panel/api/server/status','GET',undefined,{Authorization:'Bearer '+token});
