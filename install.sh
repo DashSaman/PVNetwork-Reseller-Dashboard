@@ -384,6 +384,8 @@ run_dashboard_container() {
   docker run -d \
     --name "$CONTAINER_NAME" \
     --restart unless-stopped \
+    --log-driver json-file --log-opt max-size=20m --log-opt max-file=5 \
+    --security-opt no-new-privileges:true \
     --network "$NETWORK_NAME" \
     --env-file "$INSTALL_DIR/.env" \
     -e NODE_ENV=production \

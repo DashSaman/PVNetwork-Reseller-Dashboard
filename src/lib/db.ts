@@ -7,7 +7,8 @@ const globalForPrisma = globalThis as unknown as {
 export const db =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log: ['query'],
+    // SQL text for every meter sample filled the same disk as the database.
+    log: process.env.NODE_ENV === 'development' && process.env.PV_DEBUG_SQL === '1' ? ['query'] : [],
   })
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db
