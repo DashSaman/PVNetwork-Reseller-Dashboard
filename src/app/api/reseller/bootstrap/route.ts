@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
 import { getResellerWithAccess, parseInboundRefs } from "@/lib/reseller-helpers";
 import { getQuotaState } from "@/lib/accounting-ops";
+import { verifiedDelivery } from "@/lib/whitelabel-domain";
 import { buildSubLinkFromPanel } from "@/lib/panel-manager";
 import { operationInstallation } from "@/lib/operation-installation";
 import { readAutoRenewal, renewalSettingKey } from "@/lib/renewal-plan";
@@ -85,7 +86,8 @@ export async function GET() {
       allowWhitelabel: reseller.allowWhitelabel,
       brandName: reseller.brandName,
       customDomain: reseller.customDomain,
-      domainVerified: reseller.domainVerified,
+      domainVerified: reseller.allowWhitelabel && (reseller.verifyToken?.startsWith('pvnet-v2-')
+        ? !!verifiedDelivery(reseller, panels[0]) : reseller.domainVerified),
     },
   });
   res.headers.set("Cache-Control", "private, no-store, max-age=0");

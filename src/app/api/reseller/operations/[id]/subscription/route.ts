@@ -21,7 +21,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { userId, email } = operation;
   const [customer, reseller] = await Promise.all([
     db.resellerUser.findUnique({ where: { id: userId }, select: { resellerId: true, email: true, subId: true, panelId: true } }),
-    db.reseller.findUnique({ where: { id: session.uid }, select: { allowWhitelabel: true, customDomain: true, domainVerified: true } }),
+    db.reseller.findUnique({ where: { id: session.uid }, select: { allowWhitelabel: true, customDomain: true, domainVerified: true, verifyToken: true } }),
   ]);
   if (!reseller) return unavailable();
 

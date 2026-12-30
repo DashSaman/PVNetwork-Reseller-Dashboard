@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { verifiedDelivery, type Brand } from './whitelabel-domain';
 import { decryptSecret } from "./crypto";
 import { panelLogin, getInbounds, getOnlineEmails, getClientIps, getClientIpsLegacy, type PanelAuth, type PanelInbound, type PanelClientStat } from "./panel";
 import type { PanelConfig } from "@prisma/client";
@@ -323,7 +324,7 @@ export async function getClientIpsAcrossPanels(
 /** لینک سابسکریپشن یک کاربر — با پشتیبانی از دامنه اختصاصی نماینده (وایت‌لیبل) و پنل مرجع */
 export async function buildSubLink(
   subId: string,
-  reseller?: { allowWhitelabel: boolean; customDomain: string | null; domainVerified: boolean } | null,
+  reseller?: Brand | null,
   panelId?: string
 ): Promise<string | null> {
   if (!subId) return null;
@@ -332,12 +333,19 @@ export async function buildSubLink(
 
 export function buildSubLinkFromPanel(
   subId: string,
-  reseller: { allowWhitelabel: boolean; customDomain: string | null; domainVerified: boolean } | null | undefined,
+  reseller: Brand | null | undefined,
   refPanel: Pick<PanelConfig, 'subBase' | 'subPath'> | null | undefined,
 ): string | null {
   if (!subId) return null;
   const subPath = (refPanel?.subPath || "sub").replace(/^\/+|\/+$/g, "");
   const path = subPath ? `/${subPath}` : "";
+
+  // New approvals bind to a tested origin. Never send another panel's subId there.
+  if (reseller?.verifyToken?.startsWith('pvnet-v2-')) {
+    const delivery = verifiedDelivery(reseller, refPanel);
+    if (delivery) return delivery.base + delivery.prefix + '/' + subId;
+    reseller = null;
+  }
 
   // پورت عمومی سابسکریپشن (از subBase پنل مرجع — مثل 2053)
   let subPort = "";

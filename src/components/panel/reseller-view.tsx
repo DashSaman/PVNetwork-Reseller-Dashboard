@@ -4,6 +4,7 @@ import { translate as uiText, useLanguage as useDisplayLanguage, displayDirectio
 
 import { T, LanguagePicker, useLanguage } from "./language";
 import { Devices } from "./devices";
+import { BrandTab } from "./whitelabel-settings";
 import { CreditAlerts } from "./credit-alerts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -62,8 +63,6 @@ import {
   BadgeCheck,
   ShieldCheck,
   Loader2,
-  CheckCircle2,
-  XCircle,
   Crown,
   Download,
   UserCircle,
@@ -87,9 +86,6 @@ type WhitelabelInfo = {
   brandName: string | null;
   customDomain: string | null;
   domainVerified: boolean;
-  verifyToken: string | null;
-  subPort?: number;
-  subHost?: string;
 };
 
 type UserLinkData = {
@@ -190,7 +186,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
       void refreshInboundCatalog();
       setPermissions(b.data.permissions);
       setPanelError(b.data.panelError || "");
-      setWhitelabel((w) => ({ ...(w ?? { allowWhitelabel: b.data!.brand.allowWhitelabel, brandName: b.data!.brand.brandName, customDomain: b.data!.brand.customDomain, domainVerified: b.data!.brand.domainVerified, verifyToken: null as string | null, subHost: undefined, subPort: undefined }), ...b.data!.brand }));
+      setWhitelabel(b.data.brand);
     } else {
       setPanelError(b.error || uiText("خطا در دریافت داده‌ها"));
     }
@@ -415,7 +411,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{uiText(statsError)} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}><T text="تلاش مجدد"/></Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
         {tab === "operations" && <OperationsTab scope="reseller" />}
         {tab === "support" && <ResellerSupport />}
-        {tab === "brand" && <BrandTab whitelabel={whitelabel} reload={load} />}
+        {tab === "brand" && <BrandTab reload={load} />}
         {tab === "account" && <div className="space-y-4"><AccountSettingsTab username={session.username} /><Devices /></div>}
       </main>
 
@@ -543,210 +539,6 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
           </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-// ---------- برند و دامنه (وایت‌لیبل) ----------
-function BrandTab({ whitelabel, reload }: { whitelabel: WhitelabelInfo | null; reload: () => void }) {
-  useDisplayLanguage();
-  const [brandName, setBrandName] = useState("");
-  const [customDomain, setCustomDomain] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [verifying, setVerifying] = useState(false);
-  const [verifyResult, setVerifyResult] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    if (whitelabel && !loaded) {
-      setBrandName(whitelabel.brandName || "");
-      setCustomDomain(whitelabel.customDomain || "");
-      setLoaded(true);
-    }
-  }, [whitelabel, loaded]);
-
-  if (!whitelabel) {
-    return <div className="flex items-center justify-center gap-2 py-24 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> {uiText("در حال بارگذاری...")}</div>;
-  }
-
-  if (!whitelabel.allowWhitelabel) {
-    return (
-      <Card className="bg-card card-soft">
-        <CardContent className="py-16 text-center space-y-3">
-          <Palette className="h-10 w-10 text-muted-foreground mx-auto" />
-          <p className="font-bold">{uiText("وایت‌لیبل برای حساب شما غیرفعال است")}</p>
-          <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            {uiText("برای فعال‌سازی برند و دامنه اختصاصی با مدیر سامانه تماس بگیرید.")}
-          </p>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  async function save() {
-    setSaving(true);
-    const r = await api<{ ok: boolean }>("/api/reseller/whitelabel", {
-      method: "PUT",
-      body: JSON.stringify({ brandName, customDomain }),
-    });
-    setSaving(false);
-    if (r.ok) {
-      toast({ title: uiText("موفق"), description: uiText("تنظیمات برند ذخیره شد") });
-      reload();
-    } else {
-      toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
-    }
-  }
-
-  async function verify() {
-    setVerifying(true);
-    setVerifyResult(null);
-    const r = await api<{ ok: boolean; msg: string }>("/api/reseller/whitelabel", { method: "POST" });
-    setVerifying(false);
-    setVerifyResult({ ok: r.ok, msg: r.data?.msg || r.error || "" });
-    if (r.ok) reload();
-  }
-
-  const txtHost = customDomain ? `_pvnet.${customDomain}` : "_pvnet.sub.your-domain.com";
-  const token = whitelabel.verifyToken ? `pvnet-verify=${whitelabel.verifyToken}` : "pvnet-verify=...";
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-extrabold flex items-center gap-2">
-          <Palette className="h-5 w-5 text-[var(--brand)]" />
-          {uiText("برند و دامنه اختصاصی (وایت‌لیبل)")}
-        </h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          {uiText("نام پنل خودتان را تعیین کنید و دامنه اختصاصی ثبت کنید تا لینک سابسکریپشن کاربران با دامنه خودتان باز شود.")}
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* برند */}
-        <Card className="bg-card card-soft">
-          <CardContent className="p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Crown className="h-4 w-4 text-[var(--brand-orange)]" />
-              {uiText("نام برند پنل شما")}
-            </h3>
-            <div className="space-y-2">
-              <Label>{uiText("نام نمایشی (مثلاً: فروشگاه نت برتر)")}</Label>
-              <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder={uiText("فروشگاه نت برتر")} maxLength={60} />
-              <p className="text-xs text-muted-foreground">
-                {uiText("این نام در هدر پنل شما نمایش داده می‌شود. خالی بگذارید تا «پنل نمایندگی» بماند.")}
-              </p>
-            </div>
-            {/* پیش‌نمایش هدر */}
-            <div className="rounded-xl border border-border p-3 bg-muted/40">
-              <div className="text-xs text-muted-foreground mb-2">{uiText("پیش‌نمایش:")}</div>
-              <div className="flex items-center gap-2.5 bg-card rounded-lg p-2.5 border border-border">
-                <PvLogo size={30} />
-                <div className="leading-tight">
-                  <div className="text-xs font-bold">{brandName || uiText("پنل نمایندگی")}</div>
-                  <div className="text-[9px] text-muted-foreground flex items-center gap-1">
-                    {uiText("سامانه نمایندگی PvNetwork")}
-                    {whitelabel.domainVerified && customDomain && <BadgeCheck className="h-3 w-3 text-emerald-500" />}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* دامنه */}
-        <Card className="bg-card card-soft">
-          <CardContent className="p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[var(--brand)]" />
-              {uiText("دامنه اختصاصی سابسکریپشن")}
-            </h3>
-            <div className="space-y-2">
-              <Label>{uiText("دامنه (مثلاً: sub.myshop.ir)")}</Label>
-              <Input dir="ltr" className="latin-input" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="sub.myshop.ir" />
-              <div className="flex items-center gap-2 text-xs">
-                {uiText("وضعیت:")}
-                {whitelabel.customDomain && whitelabel.domainVerified ? (
-                  <Badge variant="outline" className="tone-ok">
-                    <BadgeCheck className="h-3 w-3 me-1" /> {uiText("تأییدشده")}
-                  </Badge>
-                ) : whitelabel.customDomain ? (
-                  <Badge variant="outline" className="tone-warn">{uiText("در انتظار تأیید")}</Badge>
-                ) : (
-                  <span className="text-muted-foreground">{uiText("دامنه‌ای ثبت نشده")}</span>
-                )}
-              </div>
-              {customDomain && (
-                <div className="rounded-lg bg-[var(--brand-soft)] border border-[var(--brand)]/20 p-3 text-xs space-y-1.5">
-                  <div className="font-bold text-[var(--brand-deep)]">{uiText("لینک ساب کاربران شما به این شکل می‌شود:")}</div>
-                  <code dir="ltr" className="block bg-muted rounded-md px-2 py-1.5 font-mono text-[10px] break-all border border-[var(--brand)]/20">
-                    https://{customDomain}:{whitelabel.subPort || 2053}/sub/xxxxxxxx
-                  </code>
-                </div>
-              )}
-            </div>
-            <Button onClick={save} disabled={saving} className="brand-gradient text-white hover:opacity-90 font-bold w-full">
-              {saving && <Spinner className="h-4 w-4" />} {uiText("ذخیره تنظیمات برند")}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* تأیید دامنه */}
-      {customDomain && (
-        <Card className="bg-card card-soft">
-          <CardContent className="p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[var(--brand-orange)]" />
-              {uiText("تأیید مالکیت دامنه")}
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              {uiText("برای فعال شدن سابسکریپشن روی دامنه خودتان، یک رکورد TXT در DNS دامنه اضافه کنید. به پنل مدیریت دامنه‌تان (مثلاً Cloudflare) بروید و رکورد زیر را بسازید:")}
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">{uiText("نوع (Type)")}</div>
-                <code dir="ltr" className="font-mono font-bold">TXT</code>
-              </div>
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">{uiText("نام (Name)")}</div>
-                <code dir="ltr" className="font-mono font-bold break-all">{txtHost}</code>
-              </div>
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-muted-foreground mb-1">{uiText("مقدار (Value)")}</div>
-                <code dir="ltr" className="font-mono font-bold break-all">{token}</code>
-              </div>
-            </div>
-            {verifyResult && (
-              <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${verifyResult.ok ? "tone-ok" : "tone-danger"}`}>
-                {verifyResult.ok ? <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" /> : <XCircle className="h-4 w-4 mt-0.5 shrink-0" />}
-                <span>{uiText(verifyResult.msg)}</span>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={verify} disabled={verifying || !whitelabel.customDomain || whitelabel.domainVerified} variant="outline">
-                {verifying ? <Spinner className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
-                {whitelabel.domainVerified ? uiText("دامنه تأیید شده است") : uiText("بررسی و تأیید دامنه")}
-              </Button>
-                <div className="rounded-lg bg-[var(--brand-soft)] border border-[var(--brand)]/25 p-3 text-xs space-y-2">
-                <div className="font-bold text-[var(--brand-deep)]">{uiText("تنظیمات DNS لازم (هر ۳ مورد):")}</div>
-                <ol className="list-decimal ps-4 space-y-1 text-muted-foreground">
-                  <li>{uiText("رکورد TXT زیر را در DNS دامنه بسازید (برای تأیید مالکیت).")}</li>
-                  <li>
-                    {uiText("رکورد")} <b>A</b> {uiText("برای")} <code dir="ltr" className="font-mono">{customDomain}</code> {uiText("با آی‌پی سرور بسازید — دامنه باید به همین سرور اشاره کند.")}
-                  </li>
-                  <li>
-                    {uiText("در Cloudflare، پروکسی دامنه را")} <b>{uiText("روشن (ابر نارنجی)")}</b> {uiText("کنید و SSL/TLS mode را روی")} <b>Full</b> {uiText("بگذارید تا گواهی معتبر برای دامنه شما سرو شود.")}
-                  </li>
-                </ol>
-                <p className="text-muted-foreground">
-                  {uiText("نکته: پورت سابسکریپشن")} <code dir="ltr" className="font-mono">{whitelabel.subPort || 2053}</code> {uiText("است (پورت ۴۴۳ سرور برای سرویس دیگری استفاده می‌شود).")}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

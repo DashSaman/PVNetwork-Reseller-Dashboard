@@ -114,7 +114,7 @@ export async function getPortalData(subIdRaw: string, _requestHost: string): Pro
   return {
     found: true,
     subId,
-    subLink: nativePanelId ? await buildSubLink(subId, null, nativePanelId) : null,
+    subLink: nativePanelId ? await buildSubLink(subId, reseller?.verifyToken?.startsWith('pvnet-v2-') ? reseller : null, nativePanelId) : null,
     email,
     brandName: reseller?.brandName || reseller?.name || "PvNetWork",
     supportUrl: reseller?.active ? (await resellerSupportContact(reseller.id)).url : undefined,

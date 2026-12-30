@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const owner = search.get('owner'), label = search.get('label');
   const term = (search.get('q') || '').trim().toLowerCase();
   const [all, transferred, configs, meta] = await Promise.all([
-    db.resellerUser.findMany({ include: { reseller: { select: { name: true, username: true, allowWhitelabel: true, domainVerified: true, customDomain: true } } }, orderBy: [{ createdAt: "desc" }, { id: 'asc' }] }),
+    db.resellerUser.findMany({ include: { reseller: { select: { name: true, username: true, allowWhitelabel: true, domainVerified: true, customDomain: true, verifyToken: true } } }, orderBy: [{ createdAt: "desc" }, { id: 'asc' }] }),
     adminManagedResellers(),
     db.panelConfig.findMany({ orderBy: [{ sortOrder: 'asc' }, { updatedAt: 'asc' }], select: { id: true, subBase: true, subPath: true } }),
     paged ? db.setting.findMany({where:{key:{startsWith:'customerMeta:'}},select:{key:true,value:true}}) : [],

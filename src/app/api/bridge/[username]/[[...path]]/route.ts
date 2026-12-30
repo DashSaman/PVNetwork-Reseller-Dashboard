@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifiedDelivery } from "@/lib/whitelabel-domain";
 import { publicStreamSettings } from "@/lib/public-stream";
 import { db } from "@/lib/db";
 import { verifyPassword, randomUuid } from "@/lib/crypto";
@@ -117,7 +118,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     return bridgeGetClientTraffics(auth.reseller, decodeURIComponent(parts.slice("panel/api/inbounds/getClientTraffics/".length)));
   }
   if (parts === "panel/api/server/status" || parts === "panel/api/server/getStatus") return bridgeServerStatus();
-  if (parts === "panel/setting" || parts === "panel/api/setting") return bridgeSetting();
+  if (parts === "panel/setting" || parts === "panel/api/setting") return bridgeSetting(auth.reseller);
 
   return xui(false, "مسیر پشتیبانی نمی‌شود");
 }
@@ -459,10 +460,18 @@ async function bridgeServerStatus() {
 }
 
 /** تنظیمات سابسکریپشن پنل — برای ساخت لینک ساب توسط ربات */
-async function bridgeSetting() {
+async function bridgeSetting(reseller: ResellerWithInbounds) {
   const { getPrimaryPanel } = await import("@/lib/panel-manager");
   const panel = await getPrimaryPanel();
   if (!panel?.subBase) return xui(true, "", { subEnable: false });
+  const delivery = verifiedDelivery(reseller, panel);
+  if (delivery) {
+    const url = new URL(delivery.base);
+    return xui(true, "", {
+      subEnable: true, subPort: Number(url.port) || 443, subDomain: url.hostname, subTLS: true,
+      subPath: delivery.prefix + '/', subURI: delivery.base, subJsonURI: "",
+    });
+  }
   let port = "";
   let host = "";
   try {
