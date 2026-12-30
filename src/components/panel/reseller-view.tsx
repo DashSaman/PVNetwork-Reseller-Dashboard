@@ -36,7 +36,7 @@ import { RenewalDialog } from "./renewal-dialog";
 import { EditRenewal } from "./edit-renewal";
 import { TrafficQuotaChart } from "./traffic-quota-chart";
 import { MirzaSetupGuide } from './mirza-setup-guide';
-import { randomCustomerName, resellerPoolView } from '@/lib/reseller-create-view';
+import { defaultCreateInbounds, randomCustomerName, resellerPoolView } from '@/lib/reseller-create-view';
 import { Dices } from 'lucide-react';
 import { getCreateAttempt, finishCreateAttempt } from '@/lib/create-attempt';
 import { buildV2BoxSubscriptionLink } from '@/lib/v2box-subscription';
@@ -61,6 +61,7 @@ import {
   Globe,
   Link2,
   BadgeCheck,
+  Check,
   ShieldCheck,
   Loader2,
   Crown,
@@ -727,19 +728,17 @@ function UsersTab({
   const [expiryMode, setExpiryMode] = useState<'from-now' | 'first-use'>('from-now');
   const [firstUseDays, setFirstUseDays] = useState('30');
   const [ipLimit, setIpLimit] = useState("0");
-  const [selectedInbounds, setSelectedInbounds] = useState<InboundRefForm[]>([]);
+  // Only an untouched draft follows the reseller's catalog. An empty array is an explicit choice.
+  const [chosenInbounds, setChosenInbounds] = useState<InboundRefForm[] | null>(null);
+  const defaultInbounds = useMemo(() => defaultCreateInbounds(inbounds, permissions.multiLocation),
+    [inbounds, permissions.multiLocation]);
+  const selectedInbounds = chosenInbounds ?? defaultInbounds;
+  const selectedKeys = new Set(selectedInbounds.map(refKey));
+  const allSelected = defaultInbounds.every(ref => selectedKeys.has(refKey(ref)));
+  const tooManyLocations = !permissions.multiLocation && selectedKeys.size > 1;
 
   // فرم ویرایش
   const [editForm, setEditForm] = useState<EditForm | null>(null);
-
-  const pickedLocation = useRef(false);
-  useEffect(() => {
-    const first = inbounds.find(i => !i.unavailable);
-    if (createOpen && inboundsLoaded && !pickedLocation.current && selectedInbounds.length === 0 && first) {
-      pickedLocation.current = true;
-      setSelectedInbounds([{ panelId: first.panelId, inboundId: first.inboundId }]);
-    }
-  }, [createOpen, inbounds, inboundsLoaded, selectedInbounds]);
 
   // نظرسنجی لحظه‌ای کاربران آنلاین (هر ۳۰ ثانیه)
   useEffect(() => {
@@ -786,7 +785,7 @@ function UsersTab({
   const missingSelection = inboundsLoaded && selectedInbounds.some(r => !selectableKeys.has(refKey(r)));
   const expiryCalendarDays = expiryDate ? Math.round((Date.parse(expiryDate) - Date.parse(localDateValue(new Date()))) / 86400000) : 0;
   async function createUser() {
-    if (createSubmitting.current || !inboundsLoaded || waitingSelection) return;
+    if (createSubmitting.current || !inboundsLoaded || waitingSelection || tooManyLocations) return;
     if (missingSelection) { toast({ title: uiText('انتخاب لوکیشن تغییر کرده'), description: uiText('گزینه‌های ناموجود را از انتخاب حذف و دوباره بررسی کنید.'), variant: 'destructive' });void refreshInbounds();return; }
     if (!name.trim()) {
       toast({ title: uiText("خطا"), description: uiText("نام کاربر را وارد کنید"), variant: "destructive" });
@@ -814,6 +813,8 @@ function UsersTab({
       let storage: Storage | null = null;try { storage = window.sessionStorage; } catch { /* Private browsers may deny storage. */ }
       createAttempt.current = getCreateAttempt(storage, session.uid, attemptPayload, () => crypto.randomUUID());
     }
+    // Keep retries and partial bulk results tied to the exact submitted selection.
+    setChosenInbounds(selectedInbounds);
     createSubmitting.current = true;
     if (nCount > 1) {
       setBusy(true);
@@ -839,7 +840,7 @@ function UsersTab({
           setCreateOpen(false); createAttempt.current = null;
         }
         setBulkResult({ created: rb.data.created || [], failed: rb.data.failed || [] });
-        if (!rb.data.failedCount) { setName(""); setExpiryDate(""); setSelectedInbounds([]); setTrafficGB("0"); setIpLimit("0"); pickedLocation.current = false; }
+        if (!rb.data.failedCount) { setName(""); setExpiryDate(""); setChosenInbounds(null); setTrafficGB("0"); setIpLimit("0"); }
         reload();
       } else {
         toast({ title: uiText("خطا"), description: rb.error, variant: "destructive" });void refreshInbounds();
@@ -864,8 +865,8 @@ function UsersTab({
       setCreateOpen(false);
       setName("");
       setExpiryDate("");
-      setSelectedInbounds([]);
-      setTrafficGB("0"); setIpLimit("0"); pickedLocation.current = false;
+      setChosenInbounds(null);
+      setTrafficGB("0"); setIpLimit("0");
       reload();
       // باز کردن خودکار پنجره لینک‌ها برای کاربر تازه‌ساخته
       if (!r.data.pending) void openLinks(r.data.email, name);
@@ -1042,15 +1043,15 @@ function UsersTab({
   }
 
   function toggleInboundSelection(panelId: string, inboundId: number) {
-    pickedLocation.current = true;
-    const key = refKey({ panelId, inboundId });
-    if (!permissions.multiLocation) {
-      setSelectedInbounds([{ panelId, inboundId }]);
-      return;
-    }
-    setSelectedInbounds((s) =>
-      s.some((x) => refKey(x) === key) ? s.filter((x) => refKey(x) !== key) : [...s, { panelId, inboundId }]
-    );
+    const ref = { panelId, inboundId };
+    const key = refKey(ref);
+    setChosenInbounds(previous => {
+      if (!permissions.multiLocation) return [ref];
+      const current = previous ?? defaultInbounds;
+      return current.some(x => refKey(x) === key)
+        ? current.filter(x => refKey(x) !== key)
+        : [...current, ref];
+    });
   }
 
   const filtered = users.filter(u => {
@@ -1304,7 +1305,7 @@ function UsersTab({
             <DialogTitle><T text="ساخت کاربر جدید"/></DialogTitle>
             <DialogDescription>
               {permissions.multiLocation
-                ? uiText("حساب شما مولتی‌لوکیشن دارد — می‌توانید چند لوکیشن برای یک کاربر انتخاب کنید.")
+                ? uiText("در فرم جدید، همهٔ لوکیشن‌های مجاز و در دسترس شما انتخاب‌اند. تیک هر موردی را که نمی‌خواهید بردارید.")
                 : uiText("حساب شما تک‌لوکیشن است — برای هر کاربر یک لوکیشن انتخاب کنید.")}
             </DialogDescription>
           </DialogHeader>
@@ -1347,7 +1348,7 @@ function UsersTab({
                 setExpiryMode(plan.expiryMode);
                 setFirstUseDays(String(plan.days));
                 setIpLimit(permissions.allowIpLimit ? String(plan.ipLimit) : '0');
-                setSelectedInbounds(plan.refs);
+                setChosenInbounds(plan.refs);
                 const date = new Date();
                 date.setDate(date.getDate() + plan.days);
                 setExpiryDate(plan.expiryMode === 'from-now' ? localDateValue(date) : '');
@@ -1429,10 +1430,19 @@ function UsersTab({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>{uiText("اینباندها (لوکیشن‌ها)")} {permissions.multiLocation ? uiText("— چندگانه") : ""}</Label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>{uiText("اینباندها (لوکیشن‌ها)")} {permissions.multiLocation ? uiText("— چندگانه") : ""}</Label>
+                {permissions.multiLocation && defaultInbounds.length > 1 && !missingSelection && !waitingSelection && (
+                  <Button type="button" size="sm" variant="outline" disabled={!inboundsLoaded || busy}
+                    onClick={() => setChosenInbounds(allSelected ? [] : defaultInbounds)}>
+                    {allSelected ? uiText("لغو انتخاب همه") : uiText("انتخاب همه")}
+                  </Button>
+                )}
+              </div>
+              {tooManyLocations && <p role="status" className="text-xs tone-warn">{uiText("حساب شما تک‌لوکیشن است — برای هر کاربر یک لوکیشن انتخاب کنید.")}</p>}
               {!inboundsLoaded && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{uiText("در حال بررسی لوکیشن‌ها… انتخاب‌ها محفوظ است.")}</span><Button type="button" size="sm" variant="outline" onClick={() => void refreshInbounds()}>{uiText("بازخوانی")}</Button></div>}
               {waitingSelection && inboundsLoaded && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{uiText("این انتخاب در حال همگام‌سازی است. کمی صبر کنید یا لوکیشن دیگری انتخاب کنید.")}</p>}
-              {missingSelection && <div role="status" className="rounded-lg border border-amber-500/30 p-2 text-xs space-y-2"><p>{uiText("بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند. انتخاب شما بدون تأیید تغییر نمی‌کند.")}</p><Button type="button" size="sm" variant="outline" onClick={() => setSelectedInbounds(previous => previous.filter(r => selectableKeys.has(refKey(r))))}>{uiText("حذف گزینه‌های ناموجود از انتخاب")}</Button></div>}
+              {missingSelection && <div role="status" className="rounded-lg border border-amber-500/30 p-2 text-xs space-y-2"><p>{uiText("بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند. انتخاب شما بدون تأیید تغییر نمی‌کند.")}</p><Button type="button" size="sm" variant="outline" onClick={() => setChosenInbounds(selectedInbounds.filter(r => selectableKeys.has(refKey(r))))}>{uiText("حذف گزینه‌های ناموجود از انتخاب")}</Button></div>}
               {inbounds.length === 0 ? (
                 inboundsLoaded && <p className="text-sm text-muted-foreground">{uiText("فعلاً لوکیشن آنلاین و قابل استفاده‌ای در دسترس نیست؛ فهرست خودکار به‌روز می‌شود.")}</p>
               ) : (
@@ -1442,12 +1452,12 @@ function UsersTab({
                       <div className="text-[11px] font-bold text-[var(--brand-deep)] mb-1.5">{g.panelName === 'سرویس' ? uiText('سرویس') : g.panelName}</div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {g.items.map((i) => {
-                          const selected = selectedInbounds.some((x) => refKey(x) === refKey({ panelId: g.panelId, inboundId: i.inboundId }));
+                          const selected = selectedKeys.has(refKey(i));
                           return (
                             <button
                               key={`${g.panelId}-${i.inboundId}`}
                               type="button"
-                              disabled={!inboundsLoaded || i.unavailable && !selected}
+                              disabled={busy || !inboundsLoaded || i.unavailable && !selected}
                               aria-pressed={selected}
                               onClick={() => toggleInboundSelection(g.panelId, i.inboundId)}
                               className={`rounded-lg border p-2 text-right transition-colors disabled:opacity-40 ${
@@ -1456,7 +1466,10 @@ function UsersTab({
                                   : "border-border hover:bg-muted/60"
                               }`}
                             >
-                              <div className="text-sm truncate" dir="ltr">{i.remark || i.tag}</div>
+                              <div className="flex items-center gap-1.5">
+                                {selected && <Check aria-hidden className="size-4 shrink-0 text-brand-deep" />}
+                                <span className="min-w-0 flex-1 truncate text-sm" dir="ltr">{i.remark || i.tag}</span>
+                              </div>
                               <div className="text-xs text-muted-foreground" dir="ltr">{i.protocol} : {i.port}</div>
                               {i.syncing && <div className="text-xs text-amber-500"><T text="در حال همگام‌سازی"/></div>}
                             </button>
@@ -1471,7 +1484,7 @@ function UsersTab({
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}><T text="انصراف"/></Button>
-            <Button onClick={createUser} disabled={busy || permissions.usageBlocked || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
+            <Button onClick={createUser} disabled={busy || permissions.usageBlocked || tooManyLocations || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
               {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? uiText("ساخت {0} کاربر", faNum(parseNumberInput(count))) : uiText("ساخت کاربر")}
             </Button>
           </DialogFooter>

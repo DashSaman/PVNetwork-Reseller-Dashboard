@@ -412,7 +412,25 @@ try{
    check('offline native node keeps the internal queue protected',()=>assert.ok(queuedJournal));
    mode.delete('nodes-offline');mode.set('nodes-unavailable',true);await api(source,'/api/reseller/customer-tools');queuedJournal=await db.operationJournal.findUnique({where:{id:queuedJournal.id}});
    check('unreadable node status cannot falsely finish a saved queue',()=>assert.equal(queuedJournal.status,'PARTIAL'));
-   mode.delete('nodes-unavailable');await page.reload({waitUntil:'networkidle'});await page.getByLabel('انتخاب first_customer',{exact:true}).waitFor();
+   // The first metadata read after navigation is passive. Observe the actual
+   // follow-up request instead of treating networkidle as a reconciliation.
+   await page.clock.install();
+   async function reloadAndConfirmQueue(email, field) {
+     const metadata = passive => page.waitForResponse(response => {
+       const url = new URL(response.url());
+       return url.pathname === '/api/reseller/customer-tools' && url.searchParams.get('passive') === passive;
+     }, { timeout: 15000 });
+     const initial = metadata('1');
+     await page.reload({waitUntil:'networkidle'});
+     const pending = await (await initial).json();
+     assert.ok(pending.users.find(u => u.email === email)?.[field], 'passive read still reports pending work');
+     const confirmation = metadata('0');
+     await page.clock.fastForward(61000);
+     const confirmed = await (await confirmation).json();
+     const account = confirmed.users.find(u => u.email === email);
+     assert.ok(account && !account[field], 'active follow-up confirms the saved change');
+   }
+   mode.delete('nodes-unavailable');await reloadAndConfirmQueue('first_customer','pendingUpdate');await page.getByLabel('انتخاب first_customer',{exact:true}).waitFor();
    queuedJournal=await db.operationJournal.findUnique({where:{id:queuedJournal.id}});
    check('metadata automatically confirms healthy nodes without another customer mutation',()=>{assert.equal(queuedJournal.status,'SUCCESS');assert.equal(nativeWrites.length,beforeConfirm);assert.equal(first.used,queuedUsage);assert.equal(first.totalGB,20*GB)});
    mode.set('first_customer',{failUpdate:true});await api(source,'/api/reseller/users/first_customer','PUT',{trafficGB:25});await page.reload({waitUntil:'networkidle'});await page.getByRole('button',{name:'ادامهٔ ویرایش first_customer',exact:true}).click();
@@ -423,24 +441,33 @@ try{
    await page.waitForTimeout(300);await page.screenshot({path:path.join(dir,'first-use-desktop.png'),fullPage:true});
    const duration=await page.getByLabel('روز اعتبار از اولین اتصال').inputValue();check('browser first-use creation shows finite duration control',()=>assert.equal(duration,'45'));
    const createDialog=page.getByRole('dialog'),choice3=createDialog.getByRole('button',{name:'loc-3',exact:false});
+   await choice3.waitFor();
+   const selectedLocations=()=>createDialog.locator('button[aria-pressed=true]').filter({hasText:/loc-/}).count();
+   const defaults=await selectedLocations();
+   check('multi-location create starts with all granted locations checked',()=>assert.equal(defaults,3));
+   await createDialog.getByRole('button',{name:'لغو انتخاب همه',exact:true}).click();
+   assert.equal(await selectedLocations(),0);
+   await createDialog.getByRole('button',{name:'انتخاب همه',exact:true}).click();
+   assert.equal(await selectedLocations(),3);
+   await createDialog.getByRole('button',{name:'لغو انتخاب همه',exact:true}).click();
    await choice3.click();mode.set('eligibility-mode',true);mode.set('disable-inbound-2',true);mode.set('nodes-offline',true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await choice3.waitFor({state:'hidden'});await createDialog.getByRole('button',{name:'loc-2',exact:false}).waitFor({state:'hidden'});
    const blockedSubmit=await createDialog.getByRole('button',{name:'ساخت کاربر',exact:true}).isDisabled();
    check('open create form hides unavailable choices and blocks a vanished selection',()=>assert.equal(blockedSubmit,true));
    await page.screenshot({path:path.join(dir,'inbound-offline-desktop.png'),fullPage:true});
    mode.delete('nodes-offline');mode.delete('disable-inbound-2');await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await choice3.waitFor();
-   const returnedSelection=await choice3.getAttribute('aria-pressed');check('healthy return preserves the explicit selection without changing its grants',()=>assert.equal(returnedSelection,'true'));await choice3.click();mode.delete('eligibility-mode');
+   const returnedSelection=await choice3.getAttribute('aria-pressed'),returnedCount=await selectedLocations();check('healthy return preserves only the explicit selection without changing its grants',()=>{assert.equal(returnedSelection,'true');assert.equal(returnedCount,1)});await choice3.click();mode.delete('eligibility-mode');
    await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(dir,'first-use-mobile.png'),fullPage:true});
    await page.getByPlaceholder('Ali-Shop').fill('BrowserQueued');await page.getByRole('dialog').getByRole('button',{name:'۵ گیگ',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'loc-1',exact:false}).click();mode.set('sync-targets',true);mode.set('defer-native-dirty',true);mode.set('node-pending',true);await page.getByRole('dialog').getByRole('button',{name:'ساخت کاربر',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
    const browserQueued=await db.resellerUser.findFirst({where:{resellerId:source.id,name:'BrowserQueued'}});const queuedRow=page.getByRole('row').filter({has:page.getByText('BrowserQueued',{exact:true})});await queuedRow.getByText('حساب ثبت‌شده؛ برخی لوکیشن‌ها در انتظار آماده‌سازی',{exact:true}).waitFor();
    check('browser queued create closes form and shows the saved customer with honest pending status',()=>assert.ok(browserQueued));
-   await page.screenshot({path:path.join(dir,'queued-create-mobile.png'),fullPage:true});const queuedCreateWrites=nativeWrites.length;mode.delete('node-pending');await page.reload({waitUntil:'networkidle'});await queuedRow.getByText('حساب ثبت‌شده؛ برخی لوکیشن‌ها در انتظار آماده‌سازی',{exact:true}).waitFor({state:'hidden'});
+   await page.screenshot({path:path.join(dir,'queued-create-mobile.png'),fullPage:true});const queuedCreateWrites=nativeWrites.length;mode.delete('node-pending');await reloadAndConfirmQueue(browserQueued.email,'pendingCreate');await queuedRow.getByText('حساب ثبت‌شده؛ برخی لوکیشن‌ها در انتظار آماده‌سازی',{exact:true}).waitFor({state:'hidden'});
    check('browser clears creation pending state without recreating the customer',()=>assert.equal(nativeWrites.length,queuedCreateWrites));
    mode.delete('sync-targets');
    let droppedCreate=false;const retryIds=[];
    const dropFirst=async route=>{const req=route.request();if(req.method()==='POST'&&req.postDataJSON()?.name==='BrowserRetry'){retryIds.push(req.postDataJSON().requestId);if(!droppedCreate){droppedCreate=true;const response=await route.fetch();assert.ok([200,202].includes(response.status()));await route.abort('failed');return}}await route.continue()};
    await page.route('**/api/reseller/users',dropFirst);
-   async function fillRetry(){await page.getByRole('button',{name:'کاربر جدید',exact:true}).click();await page.getByPlaceholder('Ali-Shop').fill('BrowserRetry');await page.getByLabel('شروع اعتبار کاربر').selectOption('first-use');await page.getByLabel('روز اعتبار از اولین اتصال').fill('45');await page.getByRole('dialog').getByRole('button',{name:'۵ گیگ',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'loc-1',exact:false}).click();await page.getByRole('dialog').getByRole('button',{name:'ساخت کاربر',exact:true}).click()}
+   async function fillRetry(){await page.getByRole('button',{name:'کاربر جدید',exact:true}).click();await page.getByPlaceholder('Ali-Shop').fill('BrowserRetry');await createDialog.getByRole('button',{name:'لغو انتخاب همه',exact:true}).click();await page.getByLabel('شروع اعتبار کاربر').selectOption('first-use');await page.getByLabel('روز اعتبار از اولین اتصال').fill('45');await page.getByRole('dialog').getByRole('button',{name:'۵ گیگ',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'loc-1',exact:false}).click();await page.getByRole('dialog').getByRole('button',{name:'ساخت کاربر',exact:true}).click()}
    await fillRetry();await page.getByText(/خطای شبکه:/).first().waitFor();await page.reload({waitUntil:'networkidle'});await fillRetry();await page.getByRole('button',{name:'کپی همه',exact:true}).waitFor();
    const retries=await db.resellerUser.count({where:{resellerId:source.id,name:'BrowserRetry'}});check('browser lost-response retry survives a full page reload without a second customer or charge',()=>{assert.equal(retries,1);assert.equal(retryIds.length,2);assert.equal(retryIds[0],retryIds[1])});
    await page.getByRole('button',{name:'کپی همه',exact:true}).click();const copied=await page.evaluate(()=>window.__copiedConfig);check('browser copy-all uses the exact native configuration rather than rebuilding its TLS parameters',()=>{assert.match(copied,/encryption=none/);assert.match(copied,/fp=chrome/);assert.match(copied,/@fixture.example:/)});await page.keyboard.press('Escape');await page.unroute('**/api/reseller/users',dropFirst);

@@ -138,13 +138,26 @@ try{
    await page.route('**/api/reseller/inbounds?display=1',async route=>{
      const response=await route.fetch();const body=await response.json();
      const option={panelId:panel.id,panelName:'test',inboundId:1,remark:'Fixture-Paris',tag:'fixture',protocol:'vless',port:443};
-     await route.fulfill({response,json:{...body,inbounds:[option],pending:false,permissions:{...body.permissions,allowIpLimit:true}}});
+     await route.fulfill({response,json:{...body,inbounds:[
+       {...option,inboundId:2,remark:'Fixture-Verifying',unavailable:true,syncing:true},
+       option,{...option,inboundId:3,remark:'Fixture-Berlin'},
+     ],pending:false,permissions:{...body.permissions,allowIpLimit:true,multiLocation:false}}});
    });
    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await page.waitForTimeout(1400);
    await page.getByRole('button',{name:'کاربر جدید',exact:true}).click();
    const form=page.getByRole('dialog');
    await form.getByText('Fixture-Paris',{exact:true}).waitFor();
+   const location=name=>form.getByRole('button',{name});
+   assert.equal(await location(/Fixture-Verifying/).isDisabled(),true);
+   assert.equal(await location(/Fixture-Verifying/).getAttribute('aria-pressed'),'false');
+   assert.equal(await location(/Fixture-Paris/).getAttribute('aria-pressed'),'true');
+   assert.equal(await location(/Fixture-Berlin/).getAttribute('aria-pressed'),'false');
+   await location(/Fixture-Berlin/).click();
+   assert.equal(await location(/Fixture-Paris/).getAttribute('aria-pressed'),'false');
+   await location(/Fixture-Paris/).click();
+   assert.equal(await location(/Fixture-Berlin/).getAttribute('aria-pressed'),'false');
+   check('single-location accounts select only one available location',()=>assert.ok(true));
    const rnd=form.getByRole('button',{name:'ساخت نام تصادفی شش‌رقمی'});
    await rnd.click();
    const nameBox=form.getByLabel('نام کاربر جدید');
@@ -170,6 +183,7 @@ try{
    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await form.getByText(/انتخاب‌ها محفوظ است/).waitFor({timeout:15000});
    assert.equal(await form.getByRole('button',{name:/Fixture-Paris/}).isDisabled(),true);
+   assert.equal(await location(/Fixture-Paris/).getAttribute('aria-pressed'),'true');
    assert.equal(await form.getByText(/بعضی لوکیشن‌های انتخابی دیگر/).count(),0);
    assert.equal(await nameBox.inputValue(),'Example-Shop');
    check('pending catalog never loses the chosen location or enables a stale write',()=>assert.ok(true));

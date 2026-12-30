@@ -1,3 +1,19 @@
+type LocationRef = { panelId: string; inboundId: number };
+
+/** The input is the reseller-scoped catalog. Preserve its order and eligibility rules. */
+export function defaultCreateInbounds(
+  granted: readonly (LocationRef & { unavailable?: boolean })[],
+  multiLocation: boolean,
+): LocationRef[] {
+  const refs = new Map<string, LocationRef>();
+  for (const { panelId, inboundId, unavailable } of granted) {
+    if (unavailable) continue;
+    refs.set(`${panelId}::${inboundId}`, { panelId, inboundId });
+    if (!multiLocation) break;
+  }
+  return [...refs.values()];
+}
+
 type Pool = { trafficPoolGB: number; consumedGB: number; allocatedGB: number; forfeitedGB?: number };
 
 /** Display actual usage separately from commitments; sales use the locked quota check. */
