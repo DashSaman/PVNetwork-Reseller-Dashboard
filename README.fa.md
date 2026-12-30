@@ -86,7 +86,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/DashSaman/PVNetwork-Reseller
 
 | | |
 |---|---|
-| ![برند](docs/screenshots/13-reseller-brand.png) | برند اختصاصی — نام برند سفارشی، دامنه اختصاصی سابسکریپشن با تأیید DNS (رکورد TXT). |
+| [راهنمای برند و دامنه](docs/reseller-operations-features.fa.md#برند-و-دامنه-اختصاصی) | اتصال دامنه با آروان یا پارس‌پک، نمونهٔ ورود TXT و CNAME، تنظیم HTTPS و بررسی نتیجه. |
 
 ### ۱۰. نماینده — تنظیمات حساب
 

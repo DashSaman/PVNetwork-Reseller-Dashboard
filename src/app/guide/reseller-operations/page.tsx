@@ -129,7 +129,14 @@ export default async function ResellerGuidePage() {
                 ))}
               </ul>
             )}
-            {section.photos.length ? (
+            {section.heading === 'برند و دامنه اختصاصی' ? (
+              <div className={bodyClass + ' [&_h3]:mt-6 [&_h3]:border-t [&_h3]:pt-4 [&_h3]:text-base [&_h3]:font-bold'
+                + ' [&_h4]:mt-5 [&_h4]:font-bold [&_h4]:text-brand-deep [&_code]:rounded [&_code]:bg-muted [&_code]:px-1'
+                + ' [&_ol]:grid [&_ol]:list-none [&_ol]:gap-3 sm:[&_ol]:grid-cols-2 [&_ol>li]:m-0 [&_ol>li]:rounded-xl'
+                + ' [&_ol>li]:border [&_ol>li]:bg-brand-soft [&_ol>li]:p-3 [&_ol>li>strong:first-child]:block [&_ol>li>strong:first-child]:text-brand-deep'}>
+                <Markdown components={{ code: ({ children }) => <code dir="ltr">{children}</code> }}>{section.body}</Markdown>
+              </div>
+            ) : section.photos.length ? (
               <>
                 <div className="grid items-start gap-3 sm:grid-cols-2">
                   {section.photos.map(photo => <Screenshot key={photo.file} photo={photo} />)}

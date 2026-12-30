@@ -166,7 +166,7 @@ journalctl -u pv-reseller-observations.service -n 30
 
 | | |
 |---|---|
-| ![Brand](docs/screenshots/13-reseller-brand.png) | **EN:** White-label branding — custom brand name, custom subscription domain with DNS verification.<br>**FA:** برند اختصاصی — نام برند سفارشی، دامنه اختصاصی سابسکریپشن با تأیید DNS. |
+| [Brand setup / راهنمای برند و دامنه](docs/reseller-operations-features.fa.md#برند-و-دامنه-اختصاصی) | **EN:** Field-by-field ArvanCloud and ParsPack setup (Persian).<br>**FA:** راهنمای گام‌به‌گام ثبت دامنه، رکوردها و اتصال امن. |
 
 ### 10. Reseller — Account Settings | نماینده — تنظیمات حساب
 
