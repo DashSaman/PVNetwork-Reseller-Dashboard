@@ -27,7 +27,7 @@ import {
   type PanelAuth,
 } from "@/lib/panel";
 import { randomUuid } from "@/lib/crypto";
-import { deleteUserByJournal, readUserForEdit, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, confirmQueuedUserUpdates, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
+import { deleteUserByJournal, readUserForEdit, updateUserByJournal, getQuotaState, getRequiredUserPanelIds, pendingUpdateQuota, pendingEditKind, confirmQueuedUserUpdates, hasActiveOperation, INBOUND_REVOCATION_PENDING_MESSAGE } from "@/lib/accounting-ops";
 import { logActivity } from "@/lib/logger";
 import { readBridgeClient } from '@/lib/bridge-client';
 import { retainDetachedAccounting } from '@/lib/retained-accounting';
@@ -69,7 +69,11 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
 
     // Settle a previously observed edit before calculating the next delta.
     // The lookup is owner-scoped and performs only readback on the native panels.
-    if (await hasActiveOperation(reseller.id, email, ['UPDATE'])) {
+    const editKind = await pendingEditKind(reseller.id, email);
+    if (editKind === 'bulk') {
+      return NextResponse.json({ error: "افزایش گروهی این کاربر در جریان است؛ ابتدا همان عملیات را ادامه دهید" }, { status: 409 });
+    }
+    if (editKind === 'verify') {
       await confirmQueuedUserUpdates(reseller.id, false, 9000, email);
     }
     const { tracked, editVersion } = await readUserForEdit(reseller.id, email);

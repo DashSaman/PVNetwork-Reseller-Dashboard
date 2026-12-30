@@ -26,22 +26,19 @@ export async function GET() {
 
   const [snapshot, primaryPanel] = await Promise.all([getAllPanelInboundsForUi(), getPrimaryPanel()]);
   const freshPanels = new Set(snapshot.freshPanelIds ?? []);
-  const requiredByEmail = new Map(tracked.map(user => [user.email,
-    new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanel?.id || '').map(ref => ref.panelId)),
-  ]));
-  const observedByEmail = new Map<string, Set<string>>();
   const primary = primaryPanel?.id || '';
-  const ownedPanels = scopeBridgeBundles(snapshot.panels, new Map(tracked.map(user => [user.email, {
+  const identities = new Map(tracked.map(user => [user.email, {
     subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primary).map(ref => ref.panelId)),
-  }])));
-  const trackedSet = new Set(tracked.map(t => t.email));
+  }]));
+  const observedByEmail = new Map<string, Set<string>>();
+  const ownedPanels = scopeBridgeBundles(snapshot.panels, identities);
   const usage = snapshot.ok ? canonicalUsageByEmail(ownedPanels) : new Map();
 
   const liveByEmail = new Map<string, { usedBytes: number | null; totalBytes: number | null; expiryTime: number; enable: boolean }>();
   for (const bundle of ownedPanels) {
     for (const inb of bundle.inbounds) {
       for (const st of inb.clientStats) {
-        if (!trackedSet.has(st.email) || !Number.isFinite(st.total) || st.total < 0 ||
+        if (!identities.has(st.email) || !Number.isFinite(st.total) || st.total < 0 ||
             !Number.isSafeInteger(st.expiryTime) || typeof st.enable !== 'boolean') continue;
         const seen = observedByEmail.get(st.email) ?? new Set<string>();
         seen.add(bundle.panelId);
@@ -67,7 +64,7 @@ export async function GET() {
   const fetchTimes = subscriptionFetchTimes(snapshot.panels, tracked);
   const GIB = 1024 * 1024 * 1024;
   const users = tracked.map((t) => {
-    const required = requiredByEmail.get(t.email);
+    const required = identities.get(t.email)?.panelIds;
     const confirmed = observedByEmail.get(t.email);
     const complete = !!required?.size && [...required].every(id => freshPanels.has(id) && confirmed?.has(id));
     const live = complete ? liveByEmail.get(t.email) : undefined;

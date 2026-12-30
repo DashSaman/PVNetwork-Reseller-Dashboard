@@ -4,7 +4,7 @@ import { db } from './db';
 import { getAllPanelInboundsFresh, type AllPanelsResult } from './panel-manager';
 import { getRequiredUserPanelIds } from './accounting-ops';
 import { retainDetachedAccounting } from './retained-accounting';
-import { scopeBridgeBundles } from './bridge-snapshot';
+import { indexScopedPanels, scopeBridgeBundles } from './bridge-snapshot';
 import { canonicalUserUsage, withResellerLock } from './reseller-helpers';
 import { isAdminManagedReseller } from './reseller-ownership';
 import { deactivateResellerAccounts, resumeFundedAccounts } from './reseller-account-deactivation';
@@ -35,12 +35,13 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
       identities.set(user.email, { subId: user.subId, panelIds: new Set(required.panelIds) });
     }
     const scoped = scopeBridgeBundles(snapshot.stale || snapshot.pending ? [] : snapshot.panels, identities);
+    const byAccount = indexScopedPanels(scoped);
     let activeBytes = 0;
     let enabled = false;
     for (const user of users) {
       const required = identities.get(user.email)?.panelIds;
       if (!required) continue;
-      let panels = scoped.filter(p => required.has(p.panelId));
+      let panels = byAccount.get(user.email).filter(p => required.has(p.panelId));
       try { panels = await retainDetachedAccounting(panels, user, undefined, membership); }
       catch { complete = false; continue; }
       const valid = panels.filter(panel => {

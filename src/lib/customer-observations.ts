@@ -10,7 +10,7 @@ import { isAdminManagedReseller } from './reseller-ownership';
 import { confirmQueuedCreations } from './user-create';
 import { reconcileInboundRevocations } from './inbound-revocation';
 import { retainDetachedAccounting } from './retained-accounting';
-import { scopeBridgeBundles } from './bridge-snapshot';
+import { indexScopedPanels, scopeBridgeBundles } from './bridge-snapshot';
 
 import { readMembershipPage } from './membership-state';
 import { addWaiting, observationReason, readObservationHealth, recordIssue, type ObservationIssue, type observationStages } from './observation-health';
@@ -152,6 +152,7 @@ export async function collectCustomerObservations() {
             }
             const scoped = scopeBridgeBundles(snapshot.panels, new Map([...candidates].map(([email, entry]) =>
               [email, { subId: entry.user.subId, panelIds: new Set(entry.panelIds) }])));
+            const byAccount = indexScopedPanels(scoped);
             const resetTotals = new Map<string, number>();
             const resets = await db.operationJournal.findMany({
               where: { resellerId: reseller.id, userId: { in: [...candidates.values()].map(entry => entry.user.id) },
@@ -162,12 +163,7 @@ export async function collectCustomerObservations() {
               resetTotals.set(reset.userId, (resetTotals.get(reset.userId) || 0) + Math.max(0, reset.usageSnapshotGB || 0));
             }
             for (const { user: current, panelIds } of candidates.values()) {
-              let panels = scoped.filter(panel => panelIds.includes(panel.panelId)).map(panel => ({
-                ...panel, inbounds: panel.inbounds.map(inbound => ({ ...inbound,
-                  clients: inbound.clients.filter(client => client.email === current.email),
-                  clientStats: inbound.clientStats.filter(stat => stat.email === current.email),
-                })),
-              }));
+              let panels = byAccount.get(current.email).filter(panel => panelIds.includes(panel.panelId));
               try { panels = await retainDetachedAccounting(panels, current, undefined, membership); }
               catch { skip('membership'); continue; }
               const stats = panels.flatMap(p => p.inbounds.flatMap(i => i.clientStats));

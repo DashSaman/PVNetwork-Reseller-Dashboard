@@ -20,6 +20,35 @@ export function verifyPassword(password: string, stored: string): boolean {
   }
 }
 
+// Public dashboard and bot sign-ins share a small queue. Leave worker-pool
+// capacity for other requests, and never count overload as a bad password.
+type PasswordQueue = { active: number; waiting: Array<() => void> };
+const state = globalThis as { __pvnetPasswordQueue?: PasswordQueue };
+const passwordQueue: PasswordQueue = state.__pvnetPasswordQueue ??= { active: 0, waiting: [] };
+
+export async function verifyPasswordAsync(password: string, stored: string): Promise<boolean | null> {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  if (passwordQueue.active < 2) passwordQueue.active++;
+  else {
+    if (passwordQueue.waiting.length >= 16) return null;
+    await new Promise<void>(resolve => passwordQueue.waiting.push(resolve));
+  }
+  try {
+    const candidate = await new Promise<Buffer>((resolve, reject) => {
+      crypto.scrypt(password, salt, 64, (err, key) => err ? reject(err) : resolve(key));
+    });
+    const expected = Buffer.from(hash, "hex");
+    return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+  } catch {
+    return null;
+  } finally {
+    const next = passwordQueue.waiting.shift();
+    if (next) next(); // Hand off this slot directly, without admitting another request.
+    else passwordQueue.active--;
+  }
+}
+
 // ---------- رمزنگاری AES برای پسورد پنل ----------
 const SECRET = runtimeSecret();
 

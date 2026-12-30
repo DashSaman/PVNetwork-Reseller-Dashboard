@@ -743,15 +743,22 @@ function UsersTab({
   // نظرسنجی لحظه‌ای کاربران آنلاین (هر ۳۰ ثانیه)
   useEffect(() => {
     let alive = true;
+    let pending = false;
     async function poll() {
-      const r = await api<{ online: string[]; onlineCount: number }>("/api/reseller/online");
-      if (alive && r.ok && r.data) setOnlineSet(new Set(r.data.online || []));
+      if (!alive || pending || document.visibilityState !== 'visible') return;
+      pending = true;
+      try {
+        const r = await api<{ online: string[]; onlineCount: number }>("/api/reseller/online");
+        if (alive && r.ok && r.data) setOnlineSet(new Set(r.data.online || []));
+      } finally { pending = false; }
     }
     void poll();
     const t = setInterval(poll, 30000);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       alive = false;
       clearInterval(t);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, []);
 
@@ -1910,21 +1917,28 @@ function LiveSpeedCard() {
 
   useEffect(() => {
     let alive = true;
+    let pending = false;
     async function poll() {
-      const r = await api<ServerStatus>("/api/reseller/server-status");
-      if (!alive) return;
-      if (r.ok && r.data) {
-        setStatus(r.data);
-        setErr("");
-      } else {
-        setErr(r.error || uiText("عدم دسترسی به سرور"));
-      }
+      if (!alive || pending || document.visibilityState !== 'visible') return;
+      pending = true;
+      try {
+        const r = await api<ServerStatus>("/api/reseller/server-status");
+        if (!alive) return;
+        if (r.ok && r.data) {
+          setStatus(r.data);
+          setErr("");
+        } else {
+          setErr(r.error || uiText("عدم دسترسی به سرور"));
+        }
+      } finally { pending = false; }
     }
     void poll();
     const t = setInterval(poll, 3000);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       alive = false;
       clearInterval(t);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, [tick]);
 

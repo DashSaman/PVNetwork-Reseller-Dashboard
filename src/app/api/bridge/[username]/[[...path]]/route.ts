@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifiedDelivery } from "@/lib/whitelabel-domain";
 import { publicStreamSettings } from "@/lib/public-stream";
 import { db } from "@/lib/db";
-import { verifyPassword, randomUuid } from "@/lib/crypto";
+import { verifyPasswordAsync, randomUuid } from "@/lib/crypto";
 import { BRIDGE_COOKIE, bridgeCookiePath, issueBridgeToken, getBridgeReseller, parseBody, xui } from "@/lib/bridge";
 import { isBlocked, recordFailure, clearFailures, clientIp, LIMITS } from "@/lib/rate-limit";
 import { getAllPanelInbounds, getAllPanelInboundsFresh, getOnlineAcrossPanels, getPanelConnection, getPrimaryPanel } from "@/lib/panel-manager";
@@ -152,7 +152,11 @@ async function bridgeLogin(req: NextRequest, username: string) {
   }
 
   const row = await db.reseller.findUnique({ where: { username: user } });
-  if (!row || !row.active || await (await import("@/lib/reseller-ownership")).isAdminManagedReseller(row.id) || !verifyPassword(password, row.password)) {
+  const match = row?.active && !await (await import("@/lib/reseller-ownership")).isAdminManagedReseller(row.id)
+    ? await verifyPasswordAsync(password, row.password) : false;
+  if (isBlocked(unameKey).blocked) return xui(false, "تلاش‌های ناموفق زیاد بود — بعداً تلاش کنید");
+  if (match === null) return xui(false, "ورود موقتاً شلوغ است. کمی بعد تلاش کنید.");
+  if (!row || !match) {
     recordFailure(unameKey, LIMITS.MAX_PER_USERNAME);
     void logActivity({ actorType: "RESELLER", actorName: user, action: "ورود ناموفق ربات به پل 3x-ui" });
     return xui(false, "نام کاربری یا رمز عبور اشتباه است");

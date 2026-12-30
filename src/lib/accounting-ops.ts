@@ -189,6 +189,17 @@ export async function hasActiveOperation(
   return n > 0;
 }
 
+// Run before waiting on a reseller lock. A bulk child can complete while the
+// request waits, making an older form appear to be a fresh edit.
+export async function pendingEditKind(resellerId: string, email: string) {
+  const updates = await db.operationJournal.findMany({
+    where: { resellerId, email, type: 'UPDATE', status: { in: ['PENDING', 'RUNNING', 'PARTIAL', 'NEEDS_REPAIR'] } },
+    select: { metadata: true, status: true, reservedGB: true },
+  });
+  if (updates.some(row => updateMetadata(row.metadata).bulkJobId)) return 'bulk';
+  return updates.some(row => row.status === 'PARTIAL' && row.reservedGB === 0) ? 'verify' : 'none';
+}
+
 function parseArr(v: string): string[] {
   try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
 }
@@ -1159,12 +1170,13 @@ export async function confirmQueuedUserUpdates(resellerId: string, locked = fals
     const journals = await db.operationJournal.findMany({ where: { resellerId, email: onlyEmail, type: 'UPDATE', status: 'PARTIAL', reservedGB: 0 }, take: 2000 });
     if (!journals.length) return 0;
     const users = await db.resellerUser.findMany({ where: { resellerId, id: { in: journals.flatMap(j => j.userId ? [j.userId] : []) } } });
+    const usersById = new Map(users.map(user => [user.id, user]));
     const connections = new Map<string, PanelAuth | null>();
     const snapshots = new Map<string, PanelNodeSyncSnapshot>();
     let confirmed = 0;
     for (const journal of journals) {
       if (signal?.aborted) break;
-      const user = users.find(u => u.id === journal.userId);
+      const user = journal.userId ? usersById.get(journal.userId) : undefined;
       if (!user) continue;
       const reduction = pendingReductionGB(user, journal);
       if (onlyEmail && reduction === undefined) continue;

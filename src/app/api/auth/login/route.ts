@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { verifyPassword, signAccountSession, decryptSecret, type SessionAccount } from "@/lib/crypto";
+import { verifyPasswordAsync, signAccountSession, decryptSecret, type SessionAccount } from "@/lib/crypto";
 import { registerLogin } from '@/lib/dashboard-devices';
 import { SESSION_COOKIE, sessionExpiry, setDashboardSessionCookie } from "@/lib/session";
 import { RESELLER_DISABLED_NOTICE } from "@/lib/auth-state";
@@ -69,6 +69,17 @@ export async function POST(req: NextRequest) {
       void limit; // حد در recordFailure اعمال می‌شود
     }
 
+    // The throttle can change while another sign-in is being verified.
+    const check = async (stored: string) => {
+      const match = await verifyPasswordAsync(password, stored);
+      if (isBlocked(unameKey).blocked || isBlocked(ipKey).blocked) {
+        return NextResponse.json({ error: "تلاش‌های ناموفق زیاد است؛ بعداً تلاش کنید." }, { status: 429 });
+      }
+      if (match === null) return NextResponse.json({ error: "دریافت اطلاعات سرویس موقتاً ممکن نیست؛ دوباره تلاش کنید." },
+        { status: 503, headers: { "Retry-After": "2", "Cache-Control": "no-store" } });
+      return match;
+    };
+
     /** صدور نشست مشترک */
     const issue = async (role: "ADMIN" | "RESELLER" | "SUPPORT", account: SessionAccount) => {
       const token = signAccountSession(role, account, "dashboard", sessionExpiry());
@@ -109,7 +120,9 @@ export async function POST(req: NextRequest) {
       const admins = await db.adminUser.findMany();
       admin = admins.find((a) => a.username.toLowerCase() === unameLower) || null;
     }
-    if (admin && verifyPassword(password, admin.password)) {
+    const adminMatch = admin && await check(admin.password);
+    if (adminMatch && typeof adminMatch !== "boolean") return adminMatch;
+    if (admin && adminMatch === true) {
       const gate = totpGate(!!admin.totpEnabled, admin.totpSecret, "ورود ادمین", {
         actorType: "ADMIN",
         actorName: admin.username,
@@ -129,7 +142,9 @@ export async function POST(req: NextRequest) {
       const resellers = await db.reseller.findMany();
       reseller = resellers.find((r) => r.username.toLowerCase() === unameLower) || null;
     }
-    if (reseller && verifyPassword(password, reseller.password)) {
+    const resellerMatch = reseller && await check(reseller.password);
+    if (resellerMatch && typeof resellerMatch !== "boolean") return resellerMatch;
+    if (reseller && resellerMatch === true) {
       if (!reseller.active || await (await import("@/lib/reseller-ownership")).isAdminManagedReseller(reseller.id)) {
         const { url: supportUrl } = await getSupportContact();
         return NextResponse.json({ error: RESELLER_DISABLED_NOTICE, supportUrl }, {
@@ -156,7 +171,9 @@ export async function POST(req: NextRequest) {
     }
 
     const helper = await getSupportMember(username.trim().toLowerCase());
-    if (helper && verifyPassword(password, helper.password)) {
+    const helperMatch = helper && await check(helper.password);
+    if (helperMatch && typeof helperMatch !== "boolean") return helperMatch;
+    if (helper && helperMatch === true) {
       const owner = await db.reseller.findUnique({ where: { id: helper.resellerId }, select: { active: true } });
       if (!owner?.active || await isAdminManagedReseller(helper.resellerId)) {
         const { url: supportUrl } = await getSupportContact();

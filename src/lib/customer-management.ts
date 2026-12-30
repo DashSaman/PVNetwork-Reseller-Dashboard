@@ -33,8 +33,17 @@ export async function customerMetadata(users: ResellerUser[], reconcile = true) 
   const present = new Set((await db.resellerUser.findMany({ where: { id: { in: users.map(u => u.id) } }, select: { id: true } })).map(u => u.id));
   const entries = await db.setting.findMany({ where: { key: { in: users.map(u => customerMetaKey(u.id)) } } });
   const values = new Map(entries.map(s => [s.key, s.value]));
-  const updates = await db.operationJournal.findMany({ where: { userId: { in: users.map(u => u.id) }, type: { in: ['UPDATE', 'CREATE', 'DELETE', 'RESET'] }, status: { in: ['PENDING', 'RUNNING', 'PARTIAL', 'NEEDS_REPAIR'] } }, orderBy: { createdAt: 'desc' } });
+  const journal = await db.operationJournal.findMany({ where: { userId: { in: users.map(u => u.id) }, type: { in: ['UPDATE', 'CREATE', 'DELETE', 'RESET'] }, status: { in: ['PENDING', 'RUNNING', 'PARTIAL', 'NEEDS_REPAIR'] } }, orderBy: { createdAt: 'desc' } });
+  // Group without reordering. The first matching entry must still be the newest.
+  const byUser = new Map<string, typeof journal>();
+  for (const entry of journal) {
+    if (entry.userId === null) continue;
+    const history = byUser.get(entry.userId);
+    if (history) history.push(entry);
+    else byUser.set(entry.userId, [entry]);
+  }
   return users.map(u => {
+    const updates = byUser.get(u.id) ?? [];
     const value = parseSetting<{ labels?: unknown } | null>(values.get(customerMetaKey(u.id)), null);
     let labels: string[] = [];
     try { labels = normalizedLabels(value?.labels || []); } catch { /* Invalid restored metadata must not break the user list. */ }

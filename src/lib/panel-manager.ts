@@ -3,6 +3,7 @@ import { verifiedDelivery, type Brand } from './whitelabel-domain';
 import { decryptSecret } from "./crypto";
 import { panelLogin, getInbounds, getOnlineEmails, getClientIps, getClientIpsLegacy, type PanelAuth, type PanelInbound, type PanelClientStat } from "./panel";
 import type { PanelConfig } from "@prisma/client";
+import { createOnlineReader } from './online-snapshot';
 import { readDisplayEntry, sharedDisplayCache, clearDisplayCache, inventoryGeneration } from "./display-cache";
 import { getNodePeers } from "./node-peer-config";
 
@@ -242,38 +243,20 @@ export function invalidatePanelCache(): void {
   clearDisplayCache(sharedDisplayCache());
 }
 
+const readOnline = createOnlineReader();
+
 /** ایمیل‌های آنلاین لحظه‌ای در همه پنل‌های فعال (اجتماع بین‌پنلی) */
-export async function getOnlineAcrossPanels(): Promise<{
-  ok: boolean;
-  online: string[];
-  errors: { panelName: string; msg: string }[];
-}> {
+export async function getOnlineAcrossPanels() {
   const panels = await getAllPanels();
-  const online = new Set<string>();
-  const errors: { panelName: string; msg: string }[] = [];
-  let anyOk = false;
-  for (const p of panels) {
-    if (!p.active) continue;
-    const conn = await getPanelConnection(p.id);
-    if (!conn.ok) {
-      errors.push({ panelName: p.name, msg: conn.msg });
-      continue;
-    }
-    let r = await getOnlineEmails(conn.conn);
-    if (!r.ok) {
-      // نشست شاید منقضی شده — یک بار تلاش مجدد
-      sessionCache.delete(p.id);
-      const retryConn = await getPanelConnection(p.id);
-      if (retryConn.ok) r = await getOnlineEmails(retryConn.conn);
-    }
-    if (r.ok && r.data) {
-      for (const e of r.data) online.add(e);
-      anyOk = true;
-    } else {
-      errors.push({ panelName: p.name, msg: r.msg || "دریافت آنلاین‌ها ناموفق بود" });
-    }
-  }
-  return { ok: anyOk, online: [...online], errors };
+  return readOnline(panels, inventoryGeneration(), async id => {
+    const conn = await getPanelConnection(id);
+    if (!conn.ok) return { ok: false, msg: conn.msg };
+    const result = await getOnlineEmails(conn.conn);
+    if (result.ok) return result;
+    sessionCache.delete(id);
+    const retry = await getPanelConnection(id);
+    return retry.ok ? getOnlineEmails(retry.conn) : result;
+  });
 }
 
 /** IPهای ثبت‌شده یک کلاینت در پنل‌ها (اجتماع بین‌پنلی) */

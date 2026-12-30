@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { parseWebhookUrl, publicWebhookIpv4, signWebhook } from '../src/lib/webhook-target.ts';
 
@@ -13,7 +14,7 @@ const hooks = registerHooks({
   },
 });
 const { renewalCap, readAutoRenewal, parseAutoRenewalLimits } = await import('../src/lib/renewal-plan.ts');
-const { subscriptionFetchTimes } = await import('../src/lib/subscription-fetch-time.ts');
+const { subscriptionFetchTimes, subscriptionFetchTimesLocal, reduceFetchTimes } = await import('../src/lib/subscription-fetch-time.ts');
 hooks.deregister();
 
 test('renewal caps use only completed renewals and enforce the exact exclusive deadline', () => {
@@ -43,6 +44,47 @@ test('subscription fetch timestamps are bound to each tracked subscription ident
   }] }];
   assert.deepEqual([...subscriptionFetchTimes(duplicate, [...tracked, { email: 'owned', subId: 'second' }])],
     [['correct', now], ['second', now + 1000]]);
+});
+
+test('Wasm for display timestamps is self-contained and built from the tracked source', () => {
+  const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const generated = read('src/lib/subscription-times-wasm.ts');
+  const hash = createHash('sha256').update(read('native/subscription-times.rs')).digest('hex');
+  assert.ok(generated.includes('Source SHA-256: ' + hash));
+  const module = new WebAssembly.Module(Buffer.from(generated.match(/Wasm = "([^"]+)"/)[1], 'base64'));
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+});
+
+test('Rust timestamps agree exactly with the portable path, including malformed and ambiguous records', () => {
+  const users = Array.from({length: 600}, (_,i) => ({email:'u'+i, subId:'s'+i}));
+  let state = 193;
+  const rand = n => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) % n);
+  const values = [0, -0, -1, 0.00001, 0.012, 1700000000, 1700000000000, 999999999999, 1e12, Infinity,
+    NaN, undefined, '5', null, 2 ** 54, Date.now() + 3600000];
+  for (let round = 0; round < 12; round++) {
+    const panels = Array.from({length: 2}, () => ({inbounds: Array.from({length: 5}, () => {
+      const clients = [], clientStats = [];
+      for (const {email, subId} of users) {
+        if (rand(7)) clients.push({email,subId});
+        if (!rand(5)) clients.push({email,subId:'wrong'}, {email,subId});
+        if (!rand(7)) clients.push({email});
+        clientStats.push({email, subId:[subId,undefined,undefined,'different'][rand(4)],
+          lastSubFetch:values[rand(values.length)]});
+      }
+      clientStats.push({email:'foreign',subId:'s0',lastSubFetch:1700123456});
+      return { clients, clientStats };
+    })}));
+    const expected = [...subscriptionFetchTimesLocal(panels, users)];
+    assert.deepEqual([...reduceFetchTimes(panels, users)], expected);
+    assert.deepEqual([...subscriptionFetchTimes(panels, users)], expected);
+  }
+  assert.equal(reduceFetchTimes([], [...users, users[0]]), null);
+  assert.equal(reduceFetchTimes([], [...users, {email:'other',subId:'s0'}]), null);
+  assert.equal(reduceFetchTimes([], [...users, {email:'pending',subId:null}]), null);
+  const oversized = [{ inbounds: [{ clients:[users[0]], clientStats:Array(33000).fill({email:'u0',lastSubFetch:3}) }] }];
+  assert.equal(reduceFetchTimes(oversized, users), null);
+  assert.deepEqual([...subscriptionFetchTimes(oversized, users)], [['s0',3000]]);
+  assert.deepEqual([...reduceFetchTimes([],users)], []);
 });
 
 test('webhook only accepts a public HTTPS hostname on the default port', () => {

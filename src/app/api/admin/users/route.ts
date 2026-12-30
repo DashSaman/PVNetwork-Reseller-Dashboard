@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/session";
 import { adminManagedResellers } from "@/lib/reseller-ownership";
 import { normalizedLabels } from '@/lib/customer-model';
-import { scopeBridgeBundles } from '@/lib/bridge-snapshot';
+import { indexScopedPanels, scopeBridgeBundles } from '@/lib/bridge-snapshot';
 import { buildSubLinkFromPanel, getAllPanelInboundsForUi } from "@/lib/panel-manager";
 import { canonicalUserUsage, parseInboundRefs } from "@/lib/reseller-helpers";
 import { subscriptionFetchTimes } from "@/lib/subscription-fetch-time";
@@ -47,10 +47,10 @@ export async function GET(req: NextRequest) {
   for (const u of tracked) groups.set(u.email,1+(groups.get(u.email)||0));
   const refs = (user: typeof tracked[number]) => new Set(parseInboundRefs(user.inboundIds,user.panelId || primary?.id || '').map(r=>r.panelId || primary?.id || ''));
   const unique = new Map(tracked.filter(u=>groups.get(u.email)===1).map(u=>[u.email,{subId:u.subId || '',panelIds:refs(u)}]));
-  const shared = scopeBridgeBundles(snapshot?.panels || [],unique);
+  const shared = indexScopedPanels(scopeBridgeBundles(snapshot?.panels || [], unique));
   const users = tracked.map(user => {
-    const required = refs(user);
-    const scoped = groups.get(user.email)===1 ? shared : scopeBridgeBundles(snapshot?.panels || [],new Map([[user.email,{subId:user.subId || '',panelIds:required}]]));
+    const required = unique.get(user.email)?.panelIds ?? refs(user);
+    const scoped = groups.get(user.email)===1 ? shared.get(user.email) : scopeBridgeBundles(snapshot?.panels || [],new Map([[user.email,{subId:user.subId || '',panelIds:required}]]));
     const panels = scoped.filter(p => required.has(p.panelId));
     const stats = panels.flatMap(p => p.inbounds.flatMap(i => i.clientStats.filter(s => s.email === user.email)));
     const complete = !!snapshot?.ok && required.size > 0 && [...required].every(id => fresh.has(id) &&

@@ -15,11 +15,16 @@ export async function GET() {
   const reseller = await getResellerWithAccess(session.uid);
   if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
 
-  const usersCount = await db.resellerUser.count({ where: { resellerId: reseller.id } });
-  const primaryPanel = await db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }] });
+  const [tracked, primaryPanel, panelResult] = await Promise.all([
+    db.resellerUser.findMany({
+      where: { resellerId: reseller.id },
+      select: { email: true, subId: true, name: true, inboundIds: true, panelId: true },
+    }),
+    db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }], select: { id: true } }),
+    getAllPanelInboundsForUi(),
+  ]);
+  const usersCount = tracked.length;
   const primaryPanelId = primaryPanel?.id || "";
-
-  const panelResult = await getAllPanelInboundsForUi();
   const ledger = await getAdminTrafficLedger(
     { ...panelResult, ok: panelResult.ok && panelResult.errors.length === 0 },
     primaryPanelId,
@@ -39,33 +44,41 @@ export async function GET() {
   const usersPerInbound: { tag: string; users: number }[] = [];
 
   if (panelResult.ok) {
-    const tracked = await db.resellerUser.findMany({ where: { resellerId: reseller.id } });
     const trackedMap = new Map(tracked.map((t) => [t.email, t]));
-    const emails = new Set(tracked.map((t) => t.email));
     const scopedPanels = scopeBridgeBundles(panelResult.panels, new Map(tracked.map(user => [user.email, {
       subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanelId).map(ref => ref.panelId)),
     }])));
 
-
     // مصرف واقعی هر کاربر = جمع مصرف به تفکیک پنل (داخل پنل: بیشینه بین اینباندها)
     const usagePerEmail = new Map<string, { used: number; total: number }>();
+    const status = new Map<string, { enable: boolean; expiryTime: number }>();
 
     for (const bundle of scopedPanels) {
       const panelStatByEmail = new Map<string, { used: number; total: number }>();
       for (const inb of bundle.inbounds) {
         let inboundUsed = 0;
         let inboundUsers = 0;
+        // Keep the first matching profile, just like Array.find on duplicate records.
+        const firstClient = new Map<string, (typeof inb.clients)[number]>();
+        for (const client of inb.clients) {
+          if (!firstClient.has(client.email)) firstClient.set(client.email, client);
+        }
         for (const stat of inb.clientStats) {
-          if (!emails.has(stat.email)) continue;
+          if (!trackedMap.has(stat.email)) continue;
           const usedBytes = (stat.up || 0) + (stat.down || 0);
           inboundUsed += usedBytes;
           const prev = panelStatByEmail.get(stat.email);
           if (!prev || usedBytes > prev.used) {
             panelStatByEmail.set(stat.email, { used: usedBytes, total: 0 });
           }
-          const client = inb.clients.find((c) => c.email === stat.email);
-          if (client && !panelStatByEmail.get(stat.email)!.total) {
-            panelStatByEmail.get(stat.email)!.total = client.totalGB || 0;
+          const client = firstClient.get(stat.email);
+          if (client) {
+            const winner = panelStatByEmail.get(stat.email)!;
+            if (!winner.total) winner.total = client.totalGB || 0;
+            const state = status.get(stat.email) ?? { enable: true, expiryTime: 0 };
+            state.enable = state.enable && (client.enable ?? true);
+            state.expiryTime = Math.max(state.expiryTime, client.expiryTime || 0);
+            status.set(stat.email, state);
           }
           inboundUsers++;
         }
@@ -88,39 +101,14 @@ export async function GET() {
       }
     }
 
-  // C11: وضعیت هر کاربر فقط یک‌بار شمرده می‌شود (تجمیع per-email پیش از شمارش)
-  {
-    const seen = new Map<string, { enable: boolean; expiryTime: number; total: number; used: number }>();
+    // A user spanning several locations contributes one status to the chart.
+    const now = Date.now();
     for (const [email, u] of usagePerEmail) {
-      const prev = seen.get(email);
-      if (!prev) seen.set(email, { enable: true, expiryTime: 0, total: u.total, used: u.used });
-      else { prev.total = Math.max(prev.total, u.total); prev.used = Math.max(prev.used, u.used); }
-    }
-    if (panelResult.ok) {
-      for (const bundle of scopedPanels) {
-        for (const inb of bundle.inbounds) {
-          for (const stat of inb.clientStats) {
-            if (!emails.has(stat.email)) continue;
-            const client = inb.clients.find((c) => c.email === stat.email);
-            if (!client) continue;
-            const e = seen.get(stat.email);
-            if (!e) continue;
-            e.enable = e.enable && (client.enable ?? true);
-            e.expiryTime = Math.max(e.expiryTime, client.expiryTime || 0);
-          }
-        }
-      }
-    }
-    for (const u of seen.values()) {
-      const expired = u.expiryTime > 0 && u.expiryTime < Date.now();
-      const limited = u.total > 0 && u.used >= u.total;
-      if (!u.enable) disabledUsers++;
-      else if (expired || limited) expiredUsers++;
+      const state = status.get(email);
+      const expiry = state?.expiryTime ?? 0;
+      if (state && !state.enable) disabledUsers++;
+      else if ((expiry > 0 && expiry < now) || (u.total > 0 && u.used >= u.total)) expiredUsers++;
       else activeUsers++;
-    }
-  }
-
-    for (const [email, u] of usagePerEmail) {
       totalQuotaGB += u.total ? u.total / 1073741824 : 0;
       topUsers.push({
         email,

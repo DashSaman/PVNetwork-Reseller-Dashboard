@@ -78,7 +78,7 @@ test('observation pages cover 101 owners and 2001 customers with one shared read
   };
   const snapshot={ok:true,panels:[{panelId:'panel',inbounds:[{id:1,clients:users.map(u=>({email:u.email,subId:u.subId,id:u.id})),
     clientStats:users.map(u=>({email:u.email,up:0,down:0,total:10*2**30,expiryTime:2000000000000,enable:true}))}]}]};
-  const scope=compile(fs.readFileSync('src/lib/bridge-snapshot.ts','utf8'),{}).scopeBridgeBundles;
+  const scope=compile(fs.readFileSync('src/lib/bridge-snapshot.ts','utf8'),{});
   const mocks={
     './db':{db},
     './membership-state':{readMembershipPage:async()=>new Map()},
@@ -95,7 +95,7 @@ test('observation pages cover 101 owners and 2001 customers with one shared read
     './user-create':{confirmQueuedCreations:async()=>({registered:0,confirmed:0})},
     './inbound-revocation':{reconcileInboundRevocations:async()=>{}},
     './retained-accounting':{retainDetachedAccounting:async panels=>panels},
-    './bridge-snapshot':{scopeBridgeBundles:scope},
+    './bridge-snapshot':scope,
   };
   const {collectCustomerObservations}=compile(fs.readFileSync('src/lib/customer-observations.ts','utf8'),{require:name=>mocks[name],console:{warn:()=>{}}});
   const result=await collectCustomerObservations();
