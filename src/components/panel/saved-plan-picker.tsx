@@ -19,7 +19,7 @@ export function SavedPlanPicker({ onApply, draft, disabled }: {
   const [notice, setNotice] = useState('');
   const reload = useCallback(async () => {
     const r = await api<{ plans: SavedResellerPlan[] }>('/api/reseller/plans');
-    if (r.ok && r.data) setPlans(r.data.plans);
+    if (r.ok && Array.isArray(r.data?.plans)) setPlans(r.data.plans);
     else setNotice(r.error || uiText('بسته‌ها دریافت نشدند'));
   }, []);
   useEffect(() => { void reload(); }, [reload]);

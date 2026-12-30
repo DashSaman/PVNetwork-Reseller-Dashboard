@@ -1,3 +1,4 @@
+import { selectSection } from './workspace-navigation.mjs';
 // All remote writes target loopback mocks and an isolated SQLite database only.
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -327,10 +328,10 @@ try{
       await selector.selectOption(saved.data.plan.id);
       await page.getByText('بعضی لوکیشن‌های انتخابی دیگر در دسترس نیستند.', { exact: false }).waitFor();
       await page.getByRole('button', { name: 'انصراف', exact: true }).click();
-      await page.getByRole('button', { name: 'پیگیری عملیات', exact: true }).click();
+      await selectSection(page, 'پیگیری عملیات');
       await page.getByRole('checkbox', { name: 'فقط عملیات باز' }).uncheck();
       await page.getByText(customer.email, { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'پشتیبانی', exact: true }).click();
+      await selectSection(page, 'پشتیبانی');
       await page.getByText(member.data.username, { exact: true }).waitFor();
       await page.goto(base + '/s/' + stopped.subId);
       const statusBadge = page.getByText('غیرفعال', { exact: true }).first();
@@ -651,7 +652,11 @@ try{
      });
      await retryPage.goto(base);
      const retryRow=retryPage.getByRole('row').filter({hasText:retryClient.email});
-     await retryRow.getByRole('button',{name:'ویرایش '+retryClient.email,exact:true}).click();
+     // The mock was seeded outside the API after the previous live snapshot.
+     // Wait for the 30s cache window and the next poll before testing the edit.
+     const retryEdit=retryRow.getByRole('button',{name:'ویرایش '+retryClient.email,exact:true});
+     await retryEdit.and(retryPage.locator(':enabled')).waitFor({timeout:65000});
+     await retryEdit.click();
      const retryDialog=retryPage.getByRole('dialog');
      await retryDialog.getByText('بستهٔ جدید و سهمیهٔ دورهٔ قبلی',{exact:true}).click();
      await retryDialog.getByLabel('حجم کل بستهٔ جدید (گیگابایت)').fill('5');

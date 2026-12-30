@@ -16,5 +16,5 @@ export function InstallPanel() {
     return () => { window.removeEventListener('beforeinstallprompt', ready);window.removeEventListener('appinstalled', installed); };
   }, []);
   if (!prompt) return null;
-  return <button className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-xl border bg-card p-3 text-sm shadow-lg" onClick={async () => { await prompt.prompt(); await prompt.userChoice; setPrompt(null); }}><Download className="h-4 w-4" />{uiText("نصب پنل")}</button>;
+  return <button type="button" className="flex items-center justify-center gap-2 border-b bg-card py-2.5 text-sm font-medium text-[var(--brand-deep)] hover:bg-muted" onClick={async () => { await prompt.prompt(); await prompt.userChoice; setPrompt(null); }}><Download className="h-4 w-4" />{uiText("نصب پنل")}</button>;
 }

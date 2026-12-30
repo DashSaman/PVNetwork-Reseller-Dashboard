@@ -29,8 +29,8 @@ export function TrafficQuotaChart({ data, compact = false, label = uiText("نم�
     <div className="text-[10px] text-muted-foreground">{uiText("جزئیات فروش: مصرف‌شده / مصرف‌نشده")}</div>
     {model.sales === null ? <p className="text-[10px] text-muted-foreground">{data.unlimitedUsers ? uiText("شامل سهمیه نامحدود") : uiText("در انتظار آمار زنده")}</p> : bars(model.sales, uiText("جزئیات فروش"))}
   </div>;
-  return <section aria-label={label} className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-    <div className="border-b border-border bg-gradient-to-l from-violet-500/10 via-sky-500/5 to-transparent px-4 py-3 sm:px-5">
+  return <section aria-label={label} className="pv-quota overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+    <div className="border-b border-border bg-card px-4 py-3 sm:px-5">
       <h3 className="text-sm font-bold">{label}</h3><p className="mt-1 text-[11px] text-muted-foreground">{uiText("فروش یک حجم کلی است؛ مصرف‌شده و مصرف‌نشده، دو بخش آن هستند.")}</p>
     </div>
     <div className="grid items-center gap-5 p-4 sm:p-5 md:grid-cols-[170px_1fr]">

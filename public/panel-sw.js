@@ -1,5 +1,5 @@
 /* Private/authenticated responses are NEVER cached. Only this fixed static list. */
-const CACHE = 'pvnet-panel-static-v1';
+const CACHE = 'pvnet-panel-static-v2';
 const STATIC = ['/offline.html', '/icons/panel-192.png', '/icons/panel-512.png', '/fonts/Vazirmatn-var.woff2'];
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(STATIC))); self.skipWaiting(); });
 self.addEventListener('activate', event => event.waitUntil((async () => {

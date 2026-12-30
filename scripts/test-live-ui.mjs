@@ -1,3 +1,4 @@
+import { selectSection } from './workspace-navigation.mjs';
 // Isolated regression fixture: never use the production DB or a real VPN panel.
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -111,25 +112,26 @@ try{
    const width=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
    check('admin dashboard fits mobile viewport',()=>assert.ok(width.scroll<=width.client+1,JSON.stringify(width)));
    fail=false;await db.panelConfig.update({where:{id:panel.id},data:{name:'Recovered panel'}});
-   await page.getByRole('button',{name:'نماینده‌ها',exact:true}).click();
+   await selectSection(page, 'نماینده‌ها');
    const badges=page.getByLabel('آمار حجم live_owner',{exact:true});
    await badges.getByText('۳ GB',{exact:true}).waitFor({timeout:20000});
    const badgeText=await badges.innerText();
    check('representative name has remaining, sold, used and sold-unused badges',()=>{assert.ok(badgeText.includes('باقی‌مانده:'));assert.ok(badgeText.includes('فروخته‌شده:'));assert.ok(badgeText.includes('استفاده‌شده:'));assert.ok(badgeText.includes('فروخته، مصرف‌نشده:'));assert.ok(badgeText.includes('۸۰ GB'));assert.ok(badgeText.includes('۲۰ GB'));assert.ok(badgeText.includes('۳ GB'));assert.ok(badgeText.includes('۱۷ GB'));});
    const colors=await badges.locator('[data-slot="badge"]').evaluateAll(nodes=>nodes.map(n=>n.className));
    check('four representative metrics use distinct green blue amber and purple colors',()=>{assert.equal(colors.length,4);assert.ok(colors[0].includes('emerald'));assert.ok(colors[1].includes('sky'));assert.ok(colors[2].includes('amber'));assert.ok(colors[3].includes('violet'));});
+   await badges.locator('..').locator('summary').click();
    const mini=page.getByLabel('نمودار حجم live_owner',{exact:true});await mini.waitFor();
    const salesLabel=await mini.getByRole('img',{name:/جزئیات فروش:/}).getAttribute('aria-label');
    check('representative row chart partitions sales into used and unused',()=>{assert.ok(salesLabel.includes('۳ GB'));assert.ok(salesLabel.includes('۱۷ GB'));});
    await page.screenshot({path:path.join(dir,'representative-volume-badges-mobile.png'),fullPage:true});
-   await page.getByRole('button',{name:'داشبورد',exact:true}).click();
+   await selectSection(page, 'داشبورد');
    await context.clearCookies();await page.getByRole('button',{name:'به‌روزرسانی',exact:true}).click();
    await page.getByRole('button',{name:'ورود به پنل',exact:true}).waitFor({timeout:15000});
    check('expired session leaves stale dashboard and returns to login',()=>assert.ok(true));
    await page.screenshot({path:path.join(dir,'session-expired-login.png'),fullPage:true});
    await context.addCookies([{name:'rp_session',value:rc.slice(11),url:base}]);
    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-   await page.getByRole('button',{name:'کاربران من',exact:true}).waitFor({timeout:15000});
+   await page.getByRole('heading',{name:'کاربران من',exact:true}).waitFor({timeout:15000});
    check('changed cookie role mounts actual representative session',()=>assert.ok(true));
    assert.ok(!(await page.locator('body').innerText()).includes('Delayed panel'));
    check('representative page hides upstream identity',()=>assert.ok(true));
@@ -230,7 +232,7 @@ try{
    await page.unroute('**/api/reseller/users/u1/reset-traffic');
    await page.unroute('**/api/reseller/live-users');
 
-   await page.getByRole('button',{name:'آمار و مصرف',exact:true}).click();
+   await selectSection(page, 'آمار و مصرف');
    const ownChart=page.getByLabel('نمودار حجم و فروش من',{exact:true});await ownChart.getByText('۱۷ GB',{exact:true}).first().waitFor({timeout:20000});
    check('representative sees its own sold-unused chart without other account data',()=>assert.ok(true));
    const donut=ownChart.locator('[role="img"]').first();const donutLabel=await donut.getAttribute('aria-label');const donutBackground=await donut.evaluate(n=>n.style.background);
@@ -238,10 +240,10 @@ try{
    await page.screenshot({path:path.join(dir,'reseller-quota-chart-mobile.png'),fullPage:true});
    const ownWidth=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));check('reseller volume chart fits mobile viewport',()=>assert.ok(ownWidth.scroll<=ownWidth.client+1));
    await responsive('reseller usage');
-   await page.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();
+   await selectSection(page, 'تنظیمات حساب');
    await page.getByRole('heading',{name:'اتصال فروش به میرزا',exact:true}).waitFor();
    await responsive('reseller settings');
-   await page.getByRole('button',{name:'پیگیری عملیات',exact:true}).click();
+   await selectSection(page, 'پیگیری عملیات');
    await page.getByRole('heading',{name:'پیگیری عملیات کاربران',exact:true}).waitFor();
    await responsive('reseller operations');
    await page.setViewportSize({width:320,height:740});
@@ -249,7 +251,10 @@ try{
     await page.getByRole('button',{name:'زبان / Language',exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click();
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:tab,exact:true}).waitFor({timeout:5000});
+    await page.locator('.pv-trigger').click();
+    await page.locator('.pv-drawer').getByRole('button',{name:tab,exact:true}).waitFor({timeout:5000});
+    await page.keyboard.press('Escape');
+    await page.locator('.pv-drawer').waitFor({state:'hidden'});
     const heading={en:'User operations',ar:'متابعة عمليات المستخدمين',tr:'Kullanıcı işlemleri',ru:'Операции с пользователями',fa:'پیگیری عملیات کاربران'}[lang];
     await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:5000});
     const mainHeading=await page.getByRole('heading',{name:heading,exact:true}).innerText();
@@ -258,16 +263,16 @@ try{
     check('320px navigation '+lang,()=>assert.deepEqual(layout,[lang,['fa','ar'].includes(lang)?'rtl':'ltr',true]));
     const accountTab={en:'Account settings',ar:'إعدادات الحساب',tr:'Hesap ayarları',ru:'Настройки аккаунта',fa:'تنظیمات حساب'}[lang];
     const operationsTab={en:'Operations',ar:'متابعة العمليات',tr:'İşlemler',ru:'Операции',fa:'پیگیری عملیات'}[lang];
-    await page.getByRole('button',{name:tab,exact:true}).click();
+    await selectSection(page, tab);
     const create={en:'New user',ar:'مستخدم جديد',tr:'Yeni kullanıcı',ru:'Новый пользователь',fa:'کاربر جدید'}[lang];
     await page.getByRole('button',{name:create,exact:true}).waitFor({timeout:5000});
     for (const section of [tab,accountTab]) {
-      if(section===accountTab) await page.getByRole('button',{name:accountTab,exact:true}).click();
+      if(section===accountTab) await selectSection(page, accountTab);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
       const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
       check('320px '+lang+' '+section,()=>assert.ok(overflow<=1,'overflow: '+overflow));
     }
-    await page.getByRole('button',{name:operationsTab,exact:true}).click();
+    await selectSection(page, operationsTab);
     await page.getByRole('heading',{name:heading,exact:true}).waitFor({timeout:5000});
    }
    await context.close();

@@ -1,3 +1,4 @@
+import { ThemeToggle } from "@/components/panel/theme";
 import { Card, CardContent } from "@/components/ui/card";
 import { PvLogo } from "@/components/panel/shared";
 import { getSystemBrand } from "@/lib/whitelabel";
@@ -24,9 +25,7 @@ const APPS = [
 export default async function AppsPage() {
   const brand = await getSystemBrand();
   return (
-    <main className="min-h-screen py-10 px-4 relative overflow-hidden">
-      <div className="bg-blob w-96 h-96 bg-[var(--brand)] top-[-10rem] end-[-8rem] opacity-40" />
-      <div className="bg-blob w-80 h-80 bg-[var(--brand-orange)] bottom-[-8rem] start-[-6rem] opacity-40" />
+    <main className="pv-library min-h-screen py-10 px-4 relative overflow-hidden">
 
       <div className="relative mx-auto max-w-3xl space-y-6">
         <div className="flex items-center justify-center gap-3">
@@ -35,6 +34,7 @@ export default async function AppsPage() {
             <div className="text-xl font-extrabold brand-gradient-text">{brand}</div>
             <div className="text-xs text-muted-foreground">مرکز دانلود اپلیکیشن‌های اتصال</div>
           </div>
+          <ThemeToggle className="ms-auto shrink-0" />
         </div>
 
         <Card className="bg-card card-soft">

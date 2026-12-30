@@ -1,8 +1,10 @@
 "use client";
 
+import { StackPreview } from "./stack-preview";
+
 import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
 
-import { T, LanguagePicker, useLanguage } from "./language";
+import { T, useLanguage } from "./language";
 import { Devices } from "./devices";
 import { issueLabel, type ObservationHealth } from "@/lib/observation-health";
 import { CreditAlerts } from "./credit-alerts";
@@ -11,11 +13,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/hooks/use-toast";
-import { api, StatCard, faDate, gbLabel, formatUsageGB, faNum, PvLogo, PanelGuideLink } from "./shared";
+import { api, StatCard, faDate, gbLabel, formatUsageGB, faNum } from "./shared";
 import { ResellersTab } from "./resellers-tab";
 import { AdminUsersTab } from "./admin-users-tab";
 import { PanelSettingsTab, LogsTab } from "./settings-logs";
-import { ThemeToggle } from "./theme";
+import { Workspace } from "./workspace";
 import { BackupsTab } from "./backups-tab";
 import { OperationsTab } from "./operations-tab";
 import { EventWebhook } from "./event-webhook";
@@ -26,7 +28,7 @@ import {
   Users,
   Plug,
   History,
-  LogOut,
+  RefreshCw, ListChecks,
   Server,
   UserCheck,
   ArrowUpDown,
@@ -161,61 +163,16 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
     { id: "users", label: "کاربران", icon: <UserCheck className="h-4 w-4" /> },
     { id: "settings", label: "تنظیمات و پنل‌ها", icon: <Plug className="h-4 w-4" /> },
     { id: "logs", label: "گزارش‌ها", icon: <History className="h-4 w-4" /> },
-    { id: "operations", label: "پیگیری عملیات", icon: <History className="h-4 w-4" /> },
+    { id: "operations", label: "پیگیری عملیات", icon: <ListChecks className="h-4 w-4" /> },
     { id: "backups", label: "بکاپ", icon: <Download className="h-4 w-4" /> },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* هدر */}
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur">
-        <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-2 px-2 py-2 sm:gap-3 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <PvLogo size={38} className="shrink-0" />
-            <div className="min-w-0 leading-tight [overflow-wrap:anywhere]">
-              <div className="text-sm font-extrabold">
-                <T text="سامانه نمایندگی"/> <span className="brand-gradient-text">{brand}</span>
-              </div>
-              <div className="text-[10px] text-muted-foreground"><T text="مدیریت کل سامانه"/></div>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <span className="hidden sm:inline text-xs text-muted-foreground">
-              {uiText("ادمین:")} <span dir="ltr" className="font-semibold">{session.username}</span>
-            </span>
-            <PanelGuideLink />
-            <LanguagePicker owner={session.role+":"+session.uid}/><ThemeToggle />
-            <Button size="sm" variant="outline" onClick={logout} className="hover:border-red-300 hover:text-red-500">
-              <LogOut className="h-4 w-4" /><span className="sr-only sm:not-sr-only"><T text="خروج"/></span>
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      {/* تب‌ها */}
-      <nav className="border-b border-border/60 bg-background/60">
-        <div className="mx-auto max-w-7xl px-4 flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => {
-                setTab(t.id);
-                if (t.id === "resellers") void loadInbounds();
-              }}
-              className={`flex items-center gap-2 px-4 py-3 text-sm whitespace-nowrap border-b-2 font-medium transition-colors ${
-                tab === t.id
-                  ? "border-[var(--brand)] text-[var(--brand-deep)]"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t.icon}
-              <T text={t.label}/>
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-6">
+    <Workspace session={session} brand={brand} subtitle={uiText("مدیریت کل سامانه")}
+      sections={tabs} selected={tab} onLogout={logout} onSelect={id => {
+        setTab(id);
+        if (id === "resellers") void loadInbounds();
+      }}>
         <CreditAlerts />
         {tab === "overview" && <OverviewTab inbounds={inbounds} panelConnected={panelConnected} reloadInbounds={loadInbounds} />}
         {tab === "resellers" && <ResellersTab inbounds={inbounds} panelConnected={panelConnected} />}
@@ -224,12 +181,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
         {tab === "logs" && <LogsTab />}
         {tab === "operations" && <OperationsTab scope="admin" />}
         {tab === "backups" && <BackupsTab />}
-      </main>
-
-      <footer className="border-t border-border/60 py-4 text-center text-xs text-muted-foreground mt-auto bg-background/50">
-        {uiText("سامانه نمایندگی")} {brand} {uiText("— مدیریت نماینده‌ها، کاربران و دسترسی‌ها")}
-      </footer>
-    </div>
+    </Workspace>
   );
 }
 
@@ -317,12 +269,12 @@ function OverviewTab({
     : uiText("در حال بررسی وضعیت پنل...");
 
   return (
-    <div className="space-y-6">
-      {/* وضعیت پنل — health state صریح */}
-      <Card className={`border card-soft ${panelStateColor}`}>
-        <CardContent className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-xl flex items-center justify-center bg-black/5 dark:bg-white/5">
+    <div className="pv-overview">
+      <section className={`pv-network ${panelStateColor}`} aria-live="polite">
+        <StackPreview placement="dashboard" />
+        <div className="pv-network-info">
+          <div className="pv-network-state">
+            <div className="pv-signal">
               {panelLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               ) : (
@@ -330,8 +282,8 @@ function OverviewTab({
               )}
             </div>
             <div>
-              <div className="font-bold">{panelStateText}</div>
-              <div className="text-xs text-muted-foreground">
+              <h2>{panelStateText}</h2>
+              <div className="pv-network-meta">
                 {panelLoading ? uiText("در حال دریافت وضعیت زنده...")
                 : panelError ? panelError
                 : panelState === "ONLINE" && panel ? uiText("{0} اینباند · {1} عضویت اینباند{2}", faNum(panel.inbounds), faNum(panel.clients), panelRefreshing ? uiText(" · در حال تازه‌سازی") : "")
@@ -342,11 +294,12 @@ function OverviewTab({
             </div>
           </div>
           <Button size="sm" variant="outline" onClick={() => { void loadPanel(); void load(); }}>
-            <ArrowUpDown className="h-4 w-4" /> {uiText("به‌روزرسانی")}
+            <RefreshCw className="h-4 w-4" aria-hidden /> {uiText("به‌روزرسانی")}
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
+      <div className="pv-health">
       {panelSummary?.systemHealth && <details className="rounded-lg border p-3 text-xs leading-6" open={panelSummary.systemHealth.low || panelSummary.systemHealth.delivery.length>0 || !panelSummary.systemHealth.lastBackup || Date.now()-panelSummary.systemHealth.lastBackup>36*3600000}>
         <summary className="cursor-pointer">{uiText("وضعیت دیسک، پشتیبان و اعلان‌ها")}</summary>
         <p className={panelSummary.systemHealth.low ? 'tone-warn' : ''}>
@@ -385,9 +338,8 @@ function OverviewTab({
           </ul>
         </details>
       )}
-
-      {/* آمار */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      </div>
+      <div className="pv-metrics">
         <StatCard title={uiText("نماینده‌ها")} value={faNum(stats.resellers)} sub={uiText("فعال: {0}", faNum(stats.activeResellers))} icon={<Users className="h-4 w-4" />} tone="brand" />
         <StatCard title={uiText("کل کاربران نماینده‌ها")} value={faNum(stats.users)} icon={<UserCheck className="h-4 w-4" />} tone="orange" />
         <StatCard
@@ -403,45 +355,7 @@ function OverviewTab({
         />
       </div>
 
-      {/* نمودارها */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="font-bold text-sm">{uiText("گردش سهمیه کاربران نماینده‌ها")}</h3>
-          <span className="text-[11px] text-muted-foreground">{uiText("فقط کاربران ثبت‌شده در پنل نماینده‌ها")}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">{uiText("مصرف واقعی و فروش مصرف‌نشده از شمارنده کاربران متعلق به نماینده‌ها محاسبه می‌شود. ترافیک کل زیرساخت آمار جداگانه‌ای است. مصرف تاریخی حذف/ریست:")} {faNum(businessLedger.totals.consumedHistoricalGB)} {uiText("GB؛ رزرو عملیات فعال:")} {faNum(businessLedger.totals.reservedGB)} GB.</p>
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <StatCard title={uiText("سهمیه اختصاص‌یافته به نماینده‌ها")} value={businessLedger.totals.allocatedToResellersGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.allocatedToResellersGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} />
-          <StatCard title={uiText("سهمیه کاربران فعلی")} value={`${faNum(businessLedger.totals.soldToUsersGB)} GB${businessLedger.totals.soldUnlimitedUsers ? uiText(" + نامحدود") : ""}`} sub={businessLedger.totals.soldUnlimitedUsers ? uiText("{0} کاربر نامحدود", faNum(businessLedger.totals.soldUnlimitedUsers)) : undefined} icon={<Users className="h-4 w-4" />} tone="orange" />
-          <StatCard title={uiText("باقی‌مانده تخصیص‌نیافته")} value={businessLedger.totals.unsoldGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.unsoldGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} tone="brand" />
-          <StatCard title={uiText("فروش مصرف‌نشده کاربران")} value={businessLedger.totals.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.soldButUnusedGB)} GB`} icon={<TrendingUp className="h-4 w-4" />} />
-          <StatCard title={uiText("مصرف واقعی کاربران")} value={businessLedger.totals.actualUsedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.actualUsedGB)} GB`} sub={!businessLedger.available ? uiText("در انتظار داده زنده کامل") : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
-        </div>
-        <TrafficQuotaChart label={uiText("نمودار تخصیص و مصرف نماینده‌ها")} data={{ poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: businessLedger.totals.actualUsedGB, soldButUnusedGB: businessLedger.totals.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
-        <Card className="bg-card card-soft">
-          <CardContent className="p-4 sm:p-5">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-sm text-right">
-                <thead><tr className="border-b border-border text-muted-foreground">
-                  <th className="py-2 font-medium"><T text="نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه کاربران"/></th><th className="py-2 font-medium"><T text="باقی‌مانده"/></th><th className="py-2 font-medium"><T text="مصرف تاریخی"/></th><th className="py-2 font-medium"><T text="رزرو"/></th><th className="py-2 font-medium"><T text="مصرف واقعی"/></th><th className="py-2 font-medium"><T text="مصرف‌نشده"/></th>
-                </tr></thead>
-                <tbody>{businessLedger.resellers.map((row) => <tr key={row.id} className="border-b border-border/60 last:border-0">
-                  <td className="py-2.5 font-semibold">{row.name}</td>
-                  <td className="py-2.5">{row.poolGB === null ? uiText("نامحدود") : `${faNum(row.poolGB)} GB`}</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300">{uiText("فروخته‌شده:")} {faNum(row.soldGB)} GB{row.unlimitedUsers ? uiText(" + {0} نامحدود", faNum(row.unlimitedUsers)) : ""}</Badge></td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">{uiText("باقی‌مانده:")} {row.unsoldGB === null ? uiText("نامحدود") : `${faNum(row.unsoldGB)} GB`}</Badge></td>
-                  <td className="py-2.5">{faNum(row.consumedHistoricalGB)} GB</td><td className="py-2.5">{faNum(row.reservedGB)} GB</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">{uiText("استفاده‌شده:")} {row.actualUsedGB === null ? uiText("نامشخص") : `${faNum(row.actualUsedGB)} GB`}</Badge>{row.actualUsedGB === null ? "" : uiText(" ({0}/{1} کاربر)", faNum(row.usageKnownUsers), faNum(row.users))}</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? uiText("شامل نامحدود") : row.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(row.soldButUnusedGB)} GB`}</Badge></td>
-                </tr>)}</tbody>
-              </table>
-              {businessLedger.totals.reservedGB > 0 && <p className="mt-3 text-xs text-muted-foreground">{uiText("رزرو در حال انجام:")} {faNum(businessLedger.totals.reservedGB)} GB</p>}
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      <div className="pv-trends grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* روند ساخت کاربران — local */}
         <Card className="bg-card card-soft lg:col-span-3">
           <CardContent className="p-5">
@@ -478,6 +392,46 @@ function OverviewTab({
           </CardContent>
         </Card>
 
+
+      </div>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-bold text-sm">{uiText("گردش سهمیه کاربران نماینده‌ها")}</h3>
+          <span className="text-[11px] text-muted-foreground">{uiText("فقط کاربران ثبت‌شده در پنل نماینده‌ها")}</span>
+        </div>
+        <p className="text-xs text-muted-foreground">{uiText("مصرف واقعی و فروش مصرف‌نشده از شمارنده کاربران متعلق به نماینده‌ها محاسبه می‌شود. ترافیک کل زیرساخت آمار جداگانه‌ای است. مصرف تاریخی حذف/ریست:")} {faNum(businessLedger.totals.consumedHistoricalGB)} {uiText("GB؛ رزرو عملیات فعال:")} {faNum(businessLedger.totals.reservedGB)} GB.</p>
+        <div className="pv-metrics pv-ledger-stats">
+          <StatCard title={uiText("سهمیه اختصاص‌یافته به نماینده‌ها")} value={businessLedger.totals.allocatedToResellersGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.allocatedToResellersGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} />
+          <StatCard title={uiText("سهمیه کاربران فعلی")} value={`${faNum(businessLedger.totals.soldToUsersGB)} GB${businessLedger.totals.soldUnlimitedUsers ? uiText(" + نامحدود") : ""}`} sub={businessLedger.totals.soldUnlimitedUsers ? uiText("{0} کاربر نامحدود", faNum(businessLedger.totals.soldUnlimitedUsers)) : undefined} icon={<Users className="h-4 w-4" />} tone="orange" />
+          <StatCard title={uiText("باقی‌مانده تخصیص‌نیافته")} value={businessLedger.totals.unsoldGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.unsoldGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} tone="brand" />
+          <StatCard title={uiText("فروش مصرف‌نشده کاربران")} value={businessLedger.totals.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.soldButUnusedGB)} GB`} icon={<TrendingUp className="h-4 w-4" />} />
+          <StatCard title={uiText("مصرف واقعی کاربران")} value={businessLedger.totals.actualUsedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.actualUsedGB)} GB`} sub={!businessLedger.available ? uiText("در انتظار داده زنده کامل") : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
+        </div>
+        <TrafficQuotaChart label={uiText("نمودار تخصیص و مصرف نماینده‌ها")} data={{ poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: businessLedger.totals.actualUsedGB, soldButUnusedGB: businessLedger.totals.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
+        <Card className="bg-card card-soft">
+          <CardContent className="p-4 sm:p-5">
+            <div className="overflow-x-auto">
+              <table className="pv-ledger-table w-full min-w-[720px] text-sm text-start">
+                <thead><tr className="border-b border-border text-muted-foreground">
+                  <th className="py-2 font-medium"><T text="نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه کاربران"/></th><th className="py-2 font-medium"><T text="باقی‌مانده"/></th><th className="py-2 font-medium"><T text="مصرف تاریخی"/></th><th className="py-2 font-medium"><T text="رزرو"/></th><th className="py-2 font-medium"><T text="مصرف واقعی"/></th><th className="py-2 font-medium"><T text="مصرف‌نشده"/></th>
+                </tr></thead>
+                <tbody>{businessLedger.resellers.map((row) => <tr key={row.id} className="border-b border-border/60 last:border-0">
+                  <td className="py-2.5 font-semibold">{row.name}</td>
+                  <td className="py-2.5">{row.poolGB === null ? uiText("نامحدود") : `${faNum(row.poolGB)} GB`}</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300">{uiText("فروخته‌شده:")} {faNum(row.soldGB)} GB{row.unlimitedUsers ? uiText(" + {0} نامحدود", faNum(row.unlimitedUsers)) : ""}</Badge></td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">{uiText("باقی‌مانده:")} {row.unsoldGB === null ? uiText("نامحدود") : `${faNum(row.unsoldGB)} GB`}</Badge></td>
+                  <td className="py-2.5">{faNum(row.consumedHistoricalGB)} GB</td><td className="py-2.5">{faNum(row.reservedGB)} GB</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">{uiText("استفاده‌شده:")} {row.actualUsedGB === null ? uiText("نامشخص") : `${faNum(row.actualUsedGB)} GB`}</Badge>{row.actualUsedGB === null ? "" : uiText(" ({0}/{1} کاربر)", faNum(row.usageKnownUsers), faNum(row.users))}</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? uiText("شامل نامحدود") : row.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(row.soldButUnusedGB)} GB`}</Badge></td>
+                </tr>)}</tbody>
+              </table>
+              {businessLedger.totals.reservedGB > 0 && <p className="mt-3 text-xs text-muted-foreground">{uiText("رزرو در حال انجام:")} {faNum(businessLedger.totals.reservedGB)} GB</p>}
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* کاربران به تفکیک نماینده — local */}
         <Card className="bg-card card-soft lg:col-span-3">
           <CardContent className="p-5">

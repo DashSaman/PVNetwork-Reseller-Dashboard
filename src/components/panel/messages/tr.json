@@ -1688,5 +1688,14 @@
   "فقط اگر پسوند دامنه خودکار اضافه نمی‌شود، این را به‌جای نام کوتاه بگذارید.": "Yalnızca sağlayıcı alan adını otomatik eklemiyorsa kısa ad yerine bunu kullanın.",
   "در تنظیمات مبدأ، این نام را برای Host و در صورت وجود برای SNI وارد کنید.": "Kaynak ayarlarında bu adı Host alanına ve varsa SNI alanına girin.",
   "در کادر پورت مبدأ (Origin Port) وارد کنید.": "Kaynak portu (Origin Port) alanına girin.",
-  "۴. بعد از انتشار DNS، اتصال را بررسی کنید": "4. DNS güncellendiğinde bağlantıyı kontrol edin"
+  "۴. بعد از انتشار DNS، اتصال را بررسی کنید": "4. DNS güncellendiğinde bağlantıyı kontrol edin",
+  "منوی اصلی": "Ana menü",
+  "رفتن به محتوا": "İçeriğe geç",
+  "سهمیه، دسترسی و وضعیت حساب نماینده‌ها را مدیریت کنید.": "Bayilerin kotalarını, izinlerini ve hesap durumunu yönetin.",
+  "نمای سه‌بعدی سرور": "3B sunucu görünümü",
+  "نمای ثابت روی این دستگاه": "Bu cihazda sabit önizleme",
+  "مدل را بکشید یا با کلیدهای جهت‌نما بچرخانید.": "Modeli sürükleyin veya ok tuşlarıyla döndürün.",
+  "چرخش به چپ": "Sola döndür",
+  "چرخش به راست": "Sağa döndür",
+  "زاویهٔ اولیه": "Görünümü sıfırla"
 }

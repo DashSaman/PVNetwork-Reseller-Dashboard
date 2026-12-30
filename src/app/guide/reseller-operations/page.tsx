@@ -1,3 +1,5 @@
+import { GuideMotion } from "@/components/panel/guide-motion";
+import { ThemeToggle } from "@/components/panel/theme";
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Metadata } from 'next';
@@ -80,10 +82,12 @@ export default async function ResellerGuidePage() {
   const technical = sections.pop();
 
   return (
-    <main id="guide-top" className="mx-auto w-full max-w-5xl space-y-6 px-4 py-7 sm:px-6 sm:py-12" dir="rtl">
+    <main id="guide-top" className="pv-guide mx-auto w-full max-w-5xl space-y-6 px-4 py-7 sm:px-6 sm:py-12" dir="rtl">
+      <GuideMotion />
       <header className="space-y-4 rounded-2xl border bg-card p-4 sm:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <PvLogo size={42} />
+          <ThemeToggle className="ms-auto" />
           <Link href="/" prefetch={false} className="rounded-lg border bg-background px-3 py-2 text-sm font-semibold hover:border-brand">
             بازگشت به پنل
           </Link>

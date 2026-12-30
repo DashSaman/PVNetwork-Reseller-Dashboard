@@ -220,7 +220,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
             {uiText("مدیریت نماینده‌ها")}
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            {uiText("به هر نماینده پول ترافیک بدهید — خودش آزادانه بین کاربرانش تقسیم می‌کند. اگر ستون پول ترافیک را نمی‌بینید، صفحه را با Ctrl+Shift+R بازخوانی کنید.")}
+            {uiText("سهمیه، دسترسی و وضعیت حساب نماینده‌ها را مدیریت کنید.")}
           </p>
         </div>
         <Button onClick={openCreate} className="brand-gradient text-white hover:opacity-90 font-bold">
@@ -239,8 +239,8 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
               {uiText("هنوز نماینده‌ای ساخته نشده است. با دکمه «نماینده جدید» اولین نماینده را بسازید.")}
             </div>
           ) : (
-            <div className="max-h-[70vh] overflow-y-auto">
-              <Table>
+            <div className="pv-records">
+              <Table className="pv-partners">
                 <TableHeader>
                   <TableRow>
                     <TableHead><T text="کاربر"/></TableHead>
@@ -262,8 +262,8 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                     return (
                       <TableRow key={r.id}>
                         <TableCell>
-                          <div className="font-semibold" dir="ltr">{r.username}</div>
-                          {r.name && <div className="text-xs text-muted-foreground">{r.name}</div>}
+                          <div className="font-semibold"><bdi dir="ltr">{r.username}</bdi></div>
+                          {r.name && r.name !== r.username && <div className="text-xs text-muted-foreground">{r.name}</div>}
                           <div className="mt-2 flex flex-wrap gap-1.5 max-w-80" aria-label={uiText("آمار حجم {0}", r.username)}>
                             <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]" title={uiText("ماندهٔ قابل تخصیص پس از کسر سهمیه کاربران، مصرف تاریخی و رزرو عملیات")}>
                               {uiText("باقی‌مانده:")} <span dir="ltr" className="ms-1">{remaining}</span>
@@ -278,7 +278,12 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                               {uiText("فروخته، مصرف‌نشده:")} <span dir="ltr" className="ms-1">{unused}</span>
                             </Badge>
                           </div>
-                          <TrafficQuotaChart compact data={traffic} label={uiText("نمودار حجم {0}", r.username)} />
+                          {traffic && <details className="mt-2">
+                            <summary className="cursor-pointer py-1 text-xs font-medium text-[var(--brand-deep)]">
+                              {uiText("توزیع سهمیه")}
+                            </summary>
+                            <TrafficQuotaChart compact data={traffic} label={uiText("نمودار حجم {0}", r.username)} />
+                          </details>}
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
@@ -301,7 +306,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                             {r.active ? uiText("غیرفعال کردن") : uiText("فعال کردن")}
                           </Button>
                         </TableCell>
-                        <TableCell className="hidden md:table-cell">
+                        <TableCell className="hidden md:table-cell" data-caption={uiText("اینباندهای مجاز")}>
                           <div className="flex flex-wrap gap-1 max-w-64">
                             {r.inbounds.slice(0, 4).map((i) => (
                               <Badge key={`${i.panelId}-${i.inboundId}`} variant="secondary" className="text-xs" dir="ltr">
@@ -390,7 +395,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                             <Badge variant="outline" className="text-xs text-muted-foreground">{uiText("مجوز ندارد")}</Badge>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell data-caption={uiText("کاربران")}>
                           <Badge variant="outline" className="bg-[var(--brand-soft)] text-[var(--brand-deep)] border-[var(--brand)]/30">
                             {faNum(r.usersCount)}
                           </Badge>
@@ -511,28 +516,28 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                   <div className="text-sm font-medium">{uiText("مولتی‌لوکیشن")}</div>
                   <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند برای یک کاربر چند اینباند (لوکیشن) انتخاب کند")}</div>
                 </div>
-                <Switch checked={form.multiLocation} onCheckedChange={(v) => setForm({ ...form, multiLocation: v })} />
+                <Switch aria-label={uiText("مولتی‌لوکیشن")} checked={form.multiLocation} onCheckedChange={(v) => setForm({ ...form, multiLocation: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-medium">{uiText("اجازه محدودیت دستگاه")}</div>
                   <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند تعداد دستگاه هر کاربر را تعیین کند")}</div>
                 </div>
-                <Switch checked={form.allowIpLimit} onCheckedChange={(v) => setForm({ ...form, allowIpLimit: v })} />
+                <Switch aria-label={uiText("اجازه محدودیت دستگاه")} checked={form.allowIpLimit} onCheckedChange={(v) => setForm({ ...form, allowIpLimit: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-medium">{uiText("وایت‌لیبل (برند و دامنه اختصاصی)")}</div>
                   <div className="text-xs text-muted-foreground">{uiText("نماینده بتواند نام برند و دامنه خودش را برای سابسکریپشن ثبت کند")}</div>
                 </div>
-                <Switch checked={form.allowWhitelabel} onCheckedChange={(v) => setForm({ ...form, allowWhitelabel: v })} />
+                <Switch aria-label={uiText("وایت‌لیبل (برند و دامنه اختصاصی)")} checked={form.allowWhitelabel} onCheckedChange={(v) => setForm({ ...form, allowWhitelabel: v })} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-medium">{uiText("حساب فعال")}</div>
                   <div className="text-xs text-muted-foreground">{uiText("نماینده غیرفعال نتواند وارد شود")}</div>
                 </div>
-                <Switch checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
+                <Switch aria-label={uiText("حساب فعال")} checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
               </div>
             </div>
 

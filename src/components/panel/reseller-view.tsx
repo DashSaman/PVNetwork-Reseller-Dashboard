@@ -2,7 +2,7 @@
 
 import { translate as uiText, useLanguage as useDisplayLanguage, displayDirection } from "@/components/panel/language";
 
-import { T, LanguagePicker, useLanguage } from "./language";
+import { T, useLanguage } from "./language";
 import { Devices } from "./devices";
 import { BrandTab } from "./whitelabel-settings";
 import { CreditAlerts } from "./credit-alerts";
@@ -24,8 +24,8 @@ import {
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/hooks/use-toast";
-import { api, StatCard, TrafficBar, ExpiryBadge, StatusBadge, Spinner, faDate, faNum, PvLogo, NumberInput, parseNumberInput, PanelGuideLink } from "./shared";
-import { ThemeToggle } from "./theme";
+import { api, StatCard, TrafficBar, ExpiryBadge, StatusBadge, Spinner, faDate, faNum, NumberInput, parseNumberInput } from "./shared";
+import { Workspace } from "./workspace";
 import { BulkExtensionDialog } from "./bulk-extension-dialog";
 import { CustomerToolsBar, CustomerRowTools, useCustomerMetadata } from "./customer-tools";
 import { groupsEndpoint, SubscriptionGroupTools, type SubscriptionGroup } from "./subscription-groups";
@@ -47,7 +47,7 @@ import {
   UserCheck,
   UserX,
   ArrowUpDown,
-  LogOut,
+  Wallet, Search, ChartColumn, ListChecks, Headphones,
   Plus,
   Pencil,
   Trash2,
@@ -345,68 +345,27 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
     onLogout();
   }
 
-  const brandTitle = whitelabel?.brandName || uiText("پنل نمایندگی");
-
   const tabs: { id: "users" | "stats" | "brand" | "account" | "operations" | "support"; label: string; icon: React.ReactNode }[] = [
     { id: "users", label: "کاربران من", icon: <Users className="h-4 w-4" /> },
-    { id: "stats", label: "آمار و مصرف", icon: <ArrowUpDown className="h-4 w-4" /> },
-    { id: "operations", label: "پیگیری عملیات", icon: <ArrowUpDown className="h-4 w-4" /> },
+    { id: "stats", label: "آمار و مصرف", icon: <ChartColumn className="h-4 w-4" /> },
+    { id: "operations", label: "پیگیری عملیات", icon: <ListChecks className="h-4 w-4" /> },
     { id: "brand", label: "برند و دامنه", icon: <Palette className="h-4 w-4" /> },
     { id: "account", label: "تنظیمات حساب", icon: <ShieldCheck className="h-4 w-4" /> },
-    { id: "support", label: "پشتیبانی", icon: <Users className="h-4 w-4" /> },
+    { id: "support", label: "پشتیبانی", icon: <Headphones className="h-4 w-4" /> },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur">
-        <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-2 px-2 py-2 sm:gap-3 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <PvLogo size={38} className="shrink-0" />
-            <div className="min-w-0 leading-tight [overflow-wrap:anywhere]">
-              <div className="text-sm font-extrabold">{whitelabel?.brandName || <T text="پنل نمایندگی"/>}</div>
-              <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                <T text="سامانه نمایندگی"/> PvNetWork
-                {whitelabel?.customDomain && whitelabel.domainVerified && (
-                  <Badge variant="outline" className="min-h-4 max-w-full whitespace-normal px-1 text-[9px] tone-ok sm:ms-1">
-                    <BadgeCheck className="me-0.5 h-3 w-3" /> {uiText("وایت‌لیبل فعال")}
-                  </Badge>
-                )}
-              </div>
-            </div>
+    <Workspace session={session} brand={whitelabel?.brandName || "PvNetWork"}
+      subtitle={whitelabel?.customDomain && whitelabel.domainVerified
+        ? <span className="inline-flex items-center gap-1"><BadgeCheck className="size-4" />{uiText("وایت‌لیبل فعال")}</span>
+        : uiText("پنل نمایندگی")}
+      sections={tabs} selected={tab} onLogout={logout} onSelect={setTab}>
+        {!permissions && (tab === "users" || tab === "stats") && (
+          <div role="status" className="pv-pending">
+            {loading ? <><Spinner />{uiText("در حال دریافت اطلاعات...")}</> :
+              <>{panelError}<Button variant="outline" onClick={load}>{uiText("تلاش مجدد")}</Button></>}
           </div>
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <span className="hidden sm:inline text-xs text-muted-foreground">
-              <span dir="ltr" className="font-semibold">{session.username}</span>
-            </span>
-            <PanelGuideLink />
-            <LanguagePicker owner={session.role+":"+session.uid}/><ThemeToggle />
-            <Button size="sm" variant="outline" onClick={logout} className="hover:border-red-300 hover:text-red-500">
-              <LogOut className="h-4 w-4" /><span className="sr-only sm:not-sr-only"><T text="خروج"/></span>
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <nav className="border-b border-border/60 bg-background/60">
-        <div className="mx-auto max-w-6xl px-4 flex gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-                tab === t.id
-                  ? "border-[var(--brand)] text-[var(--brand-deep)]"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t.icon}
-              <T text={t.label}/>
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6">
+        )}
         <CreditAlerts />
         {tab === "users" && permissions && <UsersTab session={session} users={visibleUsers} inbounds={inbounds} inboundsLoaded={inboundsLoaded} currentUsageGB={currentUsageGB} refreshInbounds={refreshInboundCatalog} permissions={permissions} loading={loading} livePending={livePending} panelError={panelError} reload={load} alerts={alerts} onRenewalPreferenceSaved={updateRenewalPreference} onStatusSaved={updateConfirmedStatus} />}
         {tab === "stats" && permissions && <div className="space-y-3">{statsError && <p role="status" className="text-sm tone-danger">{uiText(statsError)} <Button size="sm" variant="outline" onClick={() => setStatsRequestVersion(v => v + 1)}><T text="تلاش مجدد"/></Button></p>}<StatsTab stats={stats} charts={charts} trafficLedger={trafficLedger} /></div>}
@@ -414,12 +373,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
         {tab === "support" && <ResellerSupport />}
         {tab === "brand" && <BrandTab reload={load} />}
         {tab === "account" && <div className="space-y-4"><AccountSettingsTab username={session.username} /><Devices /></div>}
-      </main>
-
-      <footer className="border-t border-border/60 py-4 text-center text-xs text-muted-foreground mt-auto bg-background/50">
-        {brandTitle} — <T text="سامانه نمایندگی"/> PvNetWork
-      </footer>
-    </div>
+    </Workspace>
   );
 }
 
@@ -440,7 +394,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="pv-metrics">
         <StatCard title={uiText("کاربران من")} value={faNum(Number(stats.usersCount || 0))} sub={uiText("بدون محدودیت تعداد")} icon={<Users className="h-4 w-4" />} tone="brand" />
         <StatCard title={uiText("فعال")} value={liveAvailable ? faNum(Number(stats.activeUsers || 0)) : '—'} icon={<UserCheck className="h-4 w-4" />} tone="success" />
         <StatCard title={uiText("منقضی/پر")} value={liveAvailable ? faNum(Number(stats.expiredUsers || 0)) : '—'} icon={<UserX className="h-4 w-4" />} tone="danger" />
@@ -516,7 +470,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
                           </span>
                         </div>
                         <div className="h-2 w-full rounded-full bg-muted overflow-hidden" dir="ltr">
-                          <div className="h-full rounded-full bg-[linear-gradient(90deg,#0f9e99,#f37021)]" style={{ width: `${pct}%` }} />
+                          <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                     </div>
@@ -1102,24 +1056,21 @@ function UsersTab({
   );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-lg font-extrabold"><T text="کاربران من"/></h2>
-          <Badge variant="outline" className="bg-[var(--brand-soft)] text-[var(--brand-deep)] border-[var(--brand)]/30">
-            {faNum(users.length)} {uiText("کاربر")}
-          </Badge>
-          <Badge variant="outline" className="border-green-500/40 text-green-600 dark:text-green-400 text-xs">
-            <span className="inline-block h-2 w-2 rounded-full bg-green-500 animate-pulse ml-1" />
-            {faNum(onlineSet.size)} {uiText("آنلاین")}
-          </Badge>
-          {permissions.trafficPoolGB > 0 && (
-            <Badge variant="outline" className="border-[var(--brand)]/40 text-[var(--brand-deep)] text-xs">
-              {permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")}: {faNum(permissions.remainingGB)} {uiText("گیگ")}
-            </Badge>
-          )}
+    <div className="pv-customers">
+      <section className="pv-customer-summary">
+        <div><Users aria-hidden /><span>{uiText("کاربران من")}</span><strong>{faNum(users.length)}</strong></div>
+        <div><Activity aria-hidden /><span>{uiText("آنلاین")}</span><strong>{faNum(onlineSet.size)}</strong></div>
+        <div className="pv-balance"><Wallet aria-hidden />
+          <span>{permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")}</span>
+          <strong>{permissions.trafficPoolGB > 0 ? <bdi dir="ltr">{faNum(permissions.remainingGB)} GB</bdi> : uiText("نامحدود")}</strong>
+          {permissions.trafficPoolGB > 0 && <meter min={0} max={permissions.trafficPoolGB}
+            value={Math.min(permissions.trafficPoolGB, Math.max(0, permissions.remainingGB))}
+            aria-label={permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")} />}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+      </section>
+      <div className="pv-action-row">
+        <label className="pv-search">
+          <Search aria-hidden />
           <Input
             ref={searchRef}
             value={search}
@@ -1128,9 +1079,11 @@ function UsersTab({
               setPage(1);
             }}
             placeholder={uiText("جستجو...")}
-            className="w-36 sm:w-52"
+            aria-label={uiText("جستجو...")}
           />
-          <Button variant="outline" onClick={exportCsv} disabled={sorted.length === 0} title={uiText("دانلود خروجی CSV")}>
+        </label>
+        <div className="pv-actions">
+          <Button variant="outline" onClick={exportCsv} disabled={sorted.length === 0} title={uiText("دانلود خروجی CSV")} aria-label={uiText("دانلود خروجی CSV")}>
             <Download className="h-4 w-4" /> <span className="hidden sm:inline">CSV</span>
           </Button>
           <Button variant="outline" onClick={() => setExtensionOpen(true)}>{uiText("افزایش گروهی حجم و زمان")}</Button>
@@ -1163,28 +1116,28 @@ function UsersTab({
               {users.length === 0 ? uiText("هنوز کاربری نساخته‌اید. با دکمه «کاربر جدید» شروع کنید.") : uiText("نتیجه‌ای برای جستجو پیدا نشد.")}
             </div>
           ) : (
-            <div className="max-h-[68vh] overflow-auto">
-              <Table className="min-w-[760px]">
+            <div className="pv-records">
+              <Table className="pv-subscribers">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>
+                    <TableHead aria-sort={sortKey === "email" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("email")}>
                         {uiText("کاربر")} {renderSortIcon("email")}
                       </button>
                     </TableHead>
                     <TableHead><T text="پیگیری و گروه"/></TableHead>
                     <TableHead><T text="لوکیشن‌ها"/></TableHead>
-                    <TableHead>
+                    <TableHead aria-sort={sortKey === "traffic" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("traffic")}>
                         {uiText("ترافیک")} {renderSortIcon("traffic")}
                       </button>
                     </TableHead>
-                    <TableHead>
+                    <TableHead aria-sort={sortKey === "expiry" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("expiry")}>
                         {uiText("انقضا")} {renderSortIcon("expiry")}
                       </button>
                     </TableHead>
-                    <TableHead>
+                    <TableHead aria-sort={sortKey === "enable" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                       <button type="button" className="font-semibold inline-flex items-center" onClick={() => toggleSort("enable")}>
                         {uiText("وضعیت")} {renderSortIcon("enable")}
                       </button>
@@ -1201,7 +1154,7 @@ function UsersTab({
                             type="button"
                             title={onlineSet.has(u.email) ? uiText("آنلاین — دیدن IPها") : uiText("آفلاین — دیدن IPها")}
                             onClick={() => openIps(u.email, u.name)}
-                            className="shrink-0 cursor-pointer"
+                            className="pv-online shrink-0 cursor-pointer"
                           >
                             <span
                               className={`inline-block h-2.5 w-2.5 rounded-full ${
@@ -1274,7 +1227,7 @@ function UsersTab({
                             <RotateCcw className="h-4 w-4" />
                           </Button>
                           <Button size="icon" variant="ghost" disabled={!!changingUserStatus || u.liveFresh === false || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} aria-busy={changingUserStatus === u.email} title={changingUserStatus === u.email ? uiText("در حال تغییر وضعیت") : u.enable === null ? uiText("در انتظار وضعیت زنده") : u.enable ? uiText("غیرفعال‌سازی") : uiText("فعال‌سازی")} onClick={() => toggleEnable(u)}>
-                            <UserX className={`h-4 w-4 ${u.enable ? "" : "text-[var(--brand)]"}`} />
+                            {u.enable ? <UserX /> : <UserCheck className="text-brand" />}
                           </Button>
                           <Button size="icon" variant="ghost" disabled={u.liveFresh === false || u.expiryTime === null || u.enable === null || !!tools.data.get(u.email)?.pendingOperation} title={uiText("ویرایش")} aria-label={uiText("ویرایش {0}", u.email)} onClick={() => openEdit(u)}>
                             <Pencil className="h-4 w-4" />
@@ -1362,8 +1315,8 @@ function UsersTab({
               }} />
             </details>
             <div className="space-y-2">
-              <Label>{uiText("تعداد — بیشتر از ۱ یعنی ساخت گروهی (تا ۵۰)")}</Label>
-              <NumberInput
+              <Label htmlFor="create-count">{uiText("تعداد — بیشتر از ۱ یعنی ساخت گروهی (تا ۵۰)")}</Label>
+              <NumberInput id="create-count"
                 value={count}
                 onValueChange={(v) => setCount(v)}
               />
@@ -1374,9 +1327,9 @@ function UsersTab({
               )}
             </div>
             <div className="space-y-2">
-              <Label>{parseNumberInput(count) > 1 ? uiText("پیشوند نام کاربرها (حروف انگلیسی)") : uiText("نام کاربر (حروف انگلیسی، عدد، - و _)")}</Label>
+              <Label htmlFor="create-name">{parseNumberInput(count) > 1 ? uiText("پیشوند نام کاربرها (حروف انگلیسی)") : uiText("نام کاربر (حروف انگلیسی، عدد، - و _)")}</Label>
               <div className="flex min-w-0 gap-2">
-                <Input dir="ltr" className="latin-input min-w-0 flex-1" aria-label={uiText("نام کاربر جدید")}
+                <Input id="create-name" dir="ltr" className="latin-input min-w-0 flex-1" aria-label={uiText("نام کاربر جدید")}
                   value={name} onChange={(e) => setName(e.target.value)} placeholder="Ali-Shop" />
                 <Button type="button" variant="outline" size="icon" className="shrink-0" disabled={busy}
                   title={uiText("ساخت نام تصادفی شش‌رقمی")} aria-label={uiText("ساخت نام تصادفی شش‌رقمی")}
@@ -1386,8 +1339,8 @@ function UsersTab({
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-2 min-w-0">
               <div className="min-w-0 space-y-2">
-                <Label>{uiText("حجم (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
-                <NumberInput
+                <Label htmlFor="create-quota">{uiText("حجم (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
+                <NumberInput id="create-quota"
                   placeholder={uiText("مثلاً ۳۰")}
                   value={trafficGB}
                   onValueChange={setTrafficGB}
@@ -1395,16 +1348,16 @@ function UsersTab({
               </div>
               {permissions.allowIpLimit && (
                 <div className="space-y-2">
-                  <Label>{uiText("دستگاه (۰ = نامحدود)")}</Label>
-                  <NumberInput value={ipLimit} onValueChange={setIpLimit} />
+                  <Label htmlFor="create-devices">{uiText("دستگاه (۰ = نامحدود)")}</Label>
+                  <NumberInput id="create-devices" value={ipLimit} onValueChange={setIpLimit} />
                 </div>
               )}
-              <div aria-label={uiText("انتخاب سریع حجم")} className="col-span-2 flex min-w-0 gap-1.5 overflow-x-auto pb-1 overscroll-x-contain" tabIndex={0} role="group">
+              <div aria-label={uiText("انتخاب سریع حجم")} className="pv-quick-volumes col-span-2" role="group">
                 {[5, 10, 15, 20, 30, 40, 50, 100]
                   .filter((g) => !poolLimited || permissions.usageBilling || g <= permissions.remainingGB)
                   .map((g) => (
-                    <Button key={g} type="button" className="shrink-0 h-9 px-3" aria-pressed={parseNumberInput(trafficGB) === g} size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
-                      {faNum(g)} {uiText("گیگ")}
+                    <Button key={g} type="button" aria-pressed={parseNumberInput(trafficGB) === g} size="sm" variant="outline" onClick={() => setTrafficGB(String(g))}>
+                      {faNum(g)} <span className="sr-only">{uiText("گیگ")}</span>
                     </Button>
                   ))}
               </div>
@@ -1413,9 +1366,9 @@ function UsersTab({
               )}
             </div>
             <div className="space-y-2">
-              <Label><T text="شروع اعتبار"/></Label>
-              <select aria-label={uiText("شروع اعتبار کاربر")} className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now"><T text="از زمان ساخت / تاریخ ثابت"/></option><option value="first-use"><T text="از اولین اتصال"/></option></select>
-              {expiryMode === 'first-use' ? <label className="block text-sm"><T text="تعداد روز از اولین اتصال"/><Input aria-label={uiText("روز اعتبار از اولین اتصال")} type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
+              <Label htmlFor="create-start"><T text="شروع اعتبار"/></Label>
+              <select id="create-start" aria-label={uiText("شروع اعتبار کاربر")} className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={expiryMode} onChange={e => setExpiryMode(e.target.value as 'from-now' | 'first-use')}><option value="from-now"><T text="از زمان ساخت / تاریخ ثابت"/></option><option value="first-use"><T text="از اولین اتصال"/></option></select>
+              {expiryMode === 'first-use' ? <label className="block text-sm"><T text="تعداد روز از اولین اتصال"/><Input aria-label={uiText("روز اعتبار از اولین اتصال")} type="number" min={1} max={36500} value={firstUseDays} onChange={e => setFirstUseDays(e.target.value)} /></label> : <Input aria-label={uiText("تاریخ انقضا")} dir="ltr" className="latin-input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /> }
               <p className="text-xs text-muted-foreground">{expiryMode === 'first-use' ? uiText('تا اولین اتصال، روزهای اعتبار کم نمی‌شود.') : uiText('تاریخ خالی = نامحدود')}</p>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -1622,24 +1575,17 @@ function UsersTab({
             <div className="grid gap-4 py-2">
               {editing && tools.data.get(editing.email)?.pendingUpdate && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-xs text-amber-700 dark:text-amber-300">{uiText("ویرایش قبلی هنوز کامل نشده است. سهمیهٔ همان ویرایش در فرم قرار گرفته است؛ برای پیگیری دوباره ذخیره کنید. مصرف کاربر ریست نمی‌شود.")}</p>}
               <div className="space-y-2">
-                <Label><T text="نام/یادداشت"/></Label>
-                <Input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+                <Label htmlFor="edit-name"><T text="نام/یادداشت"/></Label>
+                <Input id="edit-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>{uiText("سهمیه ترافیک (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
-                  <NumberInput
+                  <Label htmlFor="edit-quota">{uiText("سهمیه ترافیک (گیگ)")} {poolLimited ? uiText("— الزامی") : uiText("— ۰ = نامحدود")}</Label>
+                  <NumberInput id="edit-quota"
                     aria-label={uiText("سهمیهٔ کاربر در ویرایش")}
                     value={editForm.trafficGB}
                     onValueChange={(v) => setEditForm({ ...editForm, trafficGB: v })}
                   />
-                  <div className="flex flex-wrap gap-1.5">
-                    {[10, 20, 30, 40, 50, 100].map((g) => (
-                      <Button key={g} type="button" size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, trafficGB: String(g) })}>
-                        {faNum(g)} {uiText("گیگ")}
-                      </Button>
-                    ))}
-                  </div>
                   {poolLimited && !permissions.usageBilling && (
                     <p className="text-xs text-muted-foreground">
                       {uiText("سهمیه فعلی این کاربر:")} {faNum(editing?.trafficGB || 0)} {uiText("گیگ — حداکثر سهمیه با احتساب حجم فعلی:")} {faNum(Math.max(0, permissions.remainingGB + (editing?.trafficGB || 0)))} {uiText("گیگ")}
@@ -1648,14 +1594,21 @@ function UsersTab({
                 </div>
                 {permissions.allowIpLimit && (
                   <div className="space-y-2">
-                    <Label>{uiText("تعداد دستگاه (خالی = بدون تغییر)")}</Label>
-                    <NumberInput
+                    <Label htmlFor="edit-devices">{uiText("تعداد دستگاه (خالی = بدون تغییر)")}</Label>
+                    <NumberInput id="edit-devices"
                       value={editForm.ipLimit}
                       onValueChange={(v) => setEditForm({ ...editForm, ipLimit: v })}
                     />
                     <p className="text-xs text-muted-foreground">{uiText("فقط برای تغییر پر کنید؛ ۰ یعنی بدون محدودیت")}</p>
                   </div>
                 )}
+                <div aria-label={uiText("انتخاب سریع حجم")} className="pv-quick-volumes col-span-2" role="group">
+                  {[10, 20, 30, 40, 50, 100].map((g) => (
+                    <Button key={g} type="button" aria-pressed={parseNumberInput(editForm.trafficGB) === g} size="sm" variant="outline" onClick={() => setEditForm({ ...editForm, trafficGB: String(g) })}>
+                      {faNum(g)} <span className="sr-only">{uiText("گیگ")}</span>
+                    </Button>
+                  ))}
+                </div>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="edit-expiry-date"><T text="تاریخ انقضا"/></Label>
@@ -1685,8 +1638,8 @@ function UsersTab({
                 </div>}
               </div>
               <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-3">
-                <Label><T text="فعال بودن کاربر"/></Label>
-                <Switch checked={editForm.enable} onCheckedChange={(v) => setEditForm({ ...editForm, enable: v })} />
+                <Label htmlFor="edit-enabled"><T text="فعال بودن کاربر"/></Label>
+                <Switch id="edit-enabled" checked={editForm.enable} onCheckedChange={(v) => setEditForm({ ...editForm, enable: v })} />
               </div>
               <div className="space-y-2">
                 <Label>{uiText("لوکیشن‌ها")} {permissions.multiLocation ? uiText("(چندگانه — حتی بین پنل‌ها)") : uiText("(تکی)")}</Label>
@@ -2226,10 +2179,6 @@ function AccountSettingsTab({ username }: { username: string }) {
   return (
     <div className="space-y-4 max-w-3xl">
       <div>
-        <h2 className="text-lg font-extrabold flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-[var(--brand)]" />
-          {uiText("تنظیمات حساب")}
-        </h2>
         <p className="text-sm text-muted-foreground mt-1">
           {uiText("رمز عبور، ورود دومرحله‌ای و اعلان‌های تلگرام — حساب:")} <b dir="ltr">{username}</b>
         </p>
@@ -2339,7 +2288,7 @@ function AccountSettingsTab({ username }: { username: string }) {
               <Send className="h-4 w-4 text-[var(--brand-orange)]" />
               {uiText("اعلان‌های تلگرام")}
             </h3>
-            <Switch checked={tgEnabled} onCheckedChange={setTgEnabled} />
+            <Switch aria-label={uiText("اعلان‌های تلگرام")} checked={tgEnabled} onCheckedChange={setTgEnabled} />
           </div>
           <p className="text-xs text-muted-foreground leading-5">
             {uiText("خبرساز شوید: ساخت کاربر، مصرف ۸۰٪ به بالا و انقضای نزدیک — همه به تلگرام شما پیام می‌دهند. بات خودتان را از")} <b dir="ltr">@BotFather</b> {uiText("بسازید، توکن را اینجا بگذارید و شناسه چت را از")} <b dir="ltr">@userinfobot</b> {uiText("بگیرید. (قبل از استفاده یک پیام به بات خودتان بدهید)")}
@@ -2376,7 +2325,7 @@ function AccountSettingsTab({ username }: { username: string }) {
                 <Badge variant="outline" className="tone-ok">{mirzaSavedEnabled ? uiText('فعال') : uiText('ذخیره نشده')}</Badge>
               )}
             </h3>
-            <Switch checked={mirzaEnabled} onCheckedChange={setMirzaEnabled} />
+            <Switch aria-label={uiText("اتصال فروش به میرزا")} checked={mirzaEnabled} onCheckedChange={setMirzaEnabled} />
           </div>
           <p className="text-xs text-muted-foreground leading-5">
             {uiText("میرزا با")} <b>{uiText("توکن API همین نمایندگی")}</b> {uiText("به فروش و تمدید کاربران شما دسترسی می‌گیرد؛ فقط روی لوکیشن‌های مجاز و تا سقف پول ترافیک شما. ابتدا سوییچ را روشن و ذخیره کنید، سپس توکن اتصال را بسازید. اعلان‌های تلگرام در بخش جداگانه اختیاری‌اند.")}

@@ -1,3 +1,4 @@
+import { selectSection } from './workspace-navigation.mjs';
 // Mirza 0.8.1 wire contract. Disposable SQLite + loopback native mock only.
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -266,7 +267,7 @@ try{
      const historyPage=await historyContext.newPage();
      await historyPage.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.__historyCopy=text}}}));
      await historyPage.goto(base);
-     await historyPage.getByRole('button',{name:'پیگیری عملیات',exact:true}).click();
+     await selectSection(historyPage, 'پیگیری عملیات');
      await historyPage.getByRole('checkbox',{name:'فقط عملیات باز'}).uncheck();
      const card=historyPage.getByRole('article').filter({has:historyPage.getByText('fractional_trial',{exact:true})})
       .filter({has:historyPage.getByText('حذف',{exact:true})});
@@ -287,7 +288,7 @@ try{
    await narrow.addCookies([{name:'rp_session',value:cookie(rep).slice('rp_session='.length),url:base}]);
    const narrowPage=await narrow.newPage();
    await narrowPage.goto(base,{waitUntil:'networkidle'});
-   await narrowPage.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();
+   await selectSection(narrowPage, 'تنظیمات حساب');
    await narrowPage.getByRole('heading',{name:'تنظیمات حساب',exact:true}).waitFor();
    const widthCheck=()=>narrowPage.evaluate(()=>({
      viewport:document.documentElement.clientWidth,
@@ -308,7 +309,7 @@ try{
    const context=await browser.newContext({viewport:{width:1280,height:950}});await context.addCookies([{name:'rp_session',value:cookie(rep).slice('rp_session='.length),url:base}]);
    const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__mirzaCopied=value}}}));
-   await page.goto(base,{waitUntil:'networkidle'});await page.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();
+   await page.goto(base,{waitUntil:'networkidle'});await selectSection(page, 'تنظیمات حساب');
    const keyInput=page.getByLabel('توکن API اتصال فروش',{exact:true});await page.getByRole('button',{name:'ساخت توکن API',exact:true}).waitFor();
    const inlineGuide=page.getByTestId('mirza-inline-guide');await inlineGuide.locator('summary').first().click();
    const teaching=inlineGuide.getByTestId('mirza-setup-guide'),beforeTeaching=writes.length;
@@ -337,7 +338,7 @@ try{
    const uiKey=await keyInput.inputValue(),keyType=await keyInput.getAttribute('type');check('browser can issue a masked sales key without a notification token',()=>{assert.ok(uiKey);assert.equal(keyType,'password')});
    await page.getByRole('button',{name:'کپی توکن API فروش',exact:true}).click();const copied=await page.evaluate(value=>window.__mirzaCopied===value,uiKey);check('copy button provides the issued key without altering the OS clipboard in this test',()=>assert.equal(copied,true));
    await page.screenshot({path:path.join(dir,'mirza-api-key-desktop.png'),fullPage:true});
-   await page.reload({waitUntil:'networkidle'});await page.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();await page.getByRole('button',{name:'تعویض توکن API',exact:true}).waitFor();
+   await page.reload({waitUntil:'networkidle'});await selectSection(page, 'تنظیمات حساب');await page.getByRole('button',{name:'تعویض توکن API',exact:true}).waitFor();
    const reloaded=await keyInput.inputValue(),persisted=await page.evaluate(value=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]).includes(value),uiKey);check('API secret is shown once and is never persisted in browser storage',()=>{assert.equal(reloaded,'');assert.equal(persisted,false)});
    await page.getByRole('button',{name:'تعویض توکن API',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'انصراف',exact:true}).click();result=await bridge('panel/api/server/status','GET',undefined,uiKey);check('canceling rotation keeps the current integration key usable',()=>assert.equal(result.data.success,true));
    await page.getByRole('button',{name:'تعویض توکن API',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'تأیید تعویض',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#bridge-api-token')?.value.startsWith('pvnet_bridge_'));const uiRotated=await keyInput.inputValue();const oldResponse=await bridge('panel/api/server/status','GET',undefined,uiKey);result=await bridge('panel/api/server/status','GET',undefined,uiRotated);check('confirmed browser rotation revokes only the old key',()=>{assert.notEqual(uiKey,uiRotated);assert.equal(oldResponse.data.success,false);assert.equal(result.data.success,true)});
@@ -382,7 +383,7 @@ try{
    check('guide keeps full sample link and internal username instructions readable',()=>{assert.ok(troubleshooting.includes('نام کاربری ریز'));assert.ok(troubleshooting.includes('لینک کامل'));assert.ok(!troubleshooting.includes(tutorialIssued.data.token))});
    check('tutorial navigation never sends API writes or rotates the real sales key',()=>{assert.equal(writes.length,writesBeforeGuide);assert.deepEqual(stateAfterGuide,stateBeforeGuide);assert.deepEqual(guideRequests,[])});
    await guidePage.close();
-   await page.getByRole('button',{name:'تنظیمات حساب',exact:true}).click();await keyInput.waitFor({state:'visible'});
+   await selectSection(page, 'تنظیمات حساب');await keyInput.waitFor({state:'visible'});
    await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(dir,'mirza-api-key-mobile.png'),fullPage:true});const width=await page.evaluate(()=>({content:document.documentElement.scrollWidth,viewport:innerWidth}));check('Mirza settings fit mobile without page overflow or script errors',()=>{assert.ok(width.content<=width.viewport+1,JSON.stringify(width));assert.deepEqual(errors,[])});
    const cancelNative=await seed(rep,'cancel_ui');cancelNative.ids=new Set([2]);
    await db.resellerUser.update({where:{resellerId_email:{resellerId:rep.id,email:'cancel_ui'}},data:{inboundIds:JSON.stringify([{panelId:panel.id,inboundId:2}])}});

@@ -1,3 +1,4 @@
+import { selectSection } from './workspace-navigation.mjs';
 // Real routes, journals and SQLite; isolated master + HTTPS unlinked node fixtures.
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -286,7 +287,7 @@ try {
       await context.addCookies([{ name: 'rp_session', value: ac.slice('rp_session='.length), url: base }]);
       const page = await context.newPage();
       await page.goto(base);
-      await page.getByRole('button', { name: 'نماینده‌ها', exact: true }).click({ timeout: 60000 });
+      await selectSection(page, 'نماینده‌ها', 60000);
       const row = page.getByRole('row').filter({ hasText: uiOwner.username });
       const action = row.getByRole('button', { name: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', exact: true });
       await action.click();

@@ -4,7 +4,6 @@ import { translate as uiText, useLanguage as useDisplayLanguage } from "@/compon
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BookOpen, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
@@ -12,16 +11,14 @@ import { forwardRef, useState, type ReactNode } from "react";
 
 export function PanelGuideLink() {
   return (
-    <Button asChild size="sm" variant="outline">
-      <Link href="/guide/reseller-operations" prefetch={false}>
-        <BookOpen className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only"><T text="راهنما"/></span>
-      </Link>
-    </Button>
+    <Link href="/guide/reseller-operations" prefetch={false} aria-label={uiText("راهنما")} title={uiText("راهنما")}>
+      <BookOpen aria-hidden /><span>{uiText("راهنما")}</span>
+    </Link>
   );
 }
 
 /** فرمت تاریخ شمسی */
-import {T,displayLocale,displayCalendar} from './language';
+import {displayLocale,displayCalendar} from './language';
 export function faDate(ts: number | string | Date): string {
   try {
     const d = new Date(ts);
@@ -145,7 +142,7 @@ export function TrafficBar({ used, total }: { used: number | null; total: number
       ? "bg-[linear-gradient(90deg,#ef4444,#f87171)]"
       : pct >= 75
         ? "bg-[linear-gradient(90deg,#f59e0b,#fbbf24)]"
-        : "bg-[linear-gradient(90deg,#0f9e99,#2dd4bf)]";
+        : "bg-brand";
   return (
     <div className="min-w-32 space-y-1.5">
       <div className="text-xs text-muted-foreground" dir="ltr">
@@ -153,9 +150,9 @@ export function TrafficBar({ used, total }: { used: number | null; total: number
         {" / "}
         {unlimited ? "∞" : faNum(Math.round(total * unitsPerGiB * 100) / 100)} {unitsPerGiB === 1024 ? "MB" : "GB"}
       </div>
-      <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-500 ${unlimited && used === 0 ? "bg-muted-foreground/40" : tone}`}
+          className={`h-full rounded-full transition-[width] duration-300 ${unlimited && used === 0 ? "bg-muted-foreground/40" : tone}`}
           style={{ width: `${unlimited && used === 0 ? 4 : pct}%` }}
         />
       </div>
@@ -186,7 +183,7 @@ export function StatCard({
   };
   const s = styles[tone] || styles.default;
   return (
-    <Card className="bg-card card-soft border-border/70 hover:border-[var(--brand)]/40 transition-colors">
+    <Card className="pv-metric">
       <CardContent className="p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] text-muted-foreground font-medium">{title}</span>

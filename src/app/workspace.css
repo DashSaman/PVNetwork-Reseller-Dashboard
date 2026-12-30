@@ -1,0 +1,146 @@
+/* Application frame and shared controls. Inline-start follows the active language. */
+:where(button, summary, select, [role=button], a[href]):not(:disabled) {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(a, button, input, select, summary, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+:where(h1, h2, h3) { text-wrap: balance; }
+:where(p, h1, h2, h3, bdi) { overflow-wrap: anywhere; }
+:where(input, select, textarea) { accent-color: var(--brand); }
+:where(select) { color: var(--foreground); }
+:where(option) { background: var(--card); color: var(--foreground); }
+:where(td, th, input, meter, strong) { font-variant-numeric: tabular-nums; }
+:where(.pv-content, [role=dialog]) summary { scroll-margin-block: 6rem 1rem; }
+:where(.pv-content, .pv-login, [role=dialog]) [data-slot=input] {
+  border-radius: 10px;
+  background-color: var(--card);
+  box-shadow: inset 0 1px 2px #35291705;
+  transition: box-shadow .15s, border-color .15s;
+}
+[data-slot=button][data-variant=outline] { box-shadow: 0 1px 2px #382c1807; }
+[data-slot=button][data-variant=destructive] { background-color: #b72340; }
+[data-slot=dialog-content], [data-slot=alert-dialog-content] {
+  background: var(--card);
+  border-radius: 18px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 18px 90px #0e0b0538;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-slot=dialog-content] > *, [data-slot=alert-dialog-content] > * { min-width: 0; }
+[data-slot=dialog-close] { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; }
+[data-slot=dialog-close]:hover { background: var(--muted); }
+[data-slot=dialog-header] { padding-block-end: 1rem; border-block-end: 1px solid var(--border); }
+[data-slot=dialog-title] { line-height: 1.65; }
+[data-slot=dialog-description] { line-height: 1.8; }
+[data-slot=dialog-footer] { padding-block-start: 1rem; border-block-start: 1px solid var(--border); }
+[data-slot=dialog-overlay], [data-slot=sheet-overlay] { background: #090807a6; }
+[data-slot=dialog-content] label { line-height: 1.55; }
+.pv-pending { display: flex; padding: 3rem 1rem; gap: .75rem; align-items: center; justify-content: center; flex-wrap: wrap; }
+.pv-workspace { display: grid; grid-template-columns: 228px minmax(0,1fr); min-height: 100dvh; }
+.pv-skip { position: fixed; top: -6rem; inset-inline-start: .5rem; z-index: 60; background: var(--card); padding: .7rem; }
+.pv-skip:focus { top: .5rem; }
+.pv-rail, .pv-drawer {
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-inline-end: 1px solid var(--sidebar-border);
+  overflow-y: auto;
+  --ring: var(--sidebar-ring);
+}
+.pv-rail { position: sticky; top: 0; height: 100dvh; }
+.pv-drawer { width: min(295px,89vw); height: 100dvh; overscroll-behavior: contain; }
+.pv-drawer > button:last-child { padding: .5rem; color: white; }
+.pv-drawer .pv-identity { padding-inline-end: 3.25rem; }
+.pv-identity, .pv-account { display: flex; align-items: center; gap: .75rem; margin-inline: 1.15rem; }
+.pv-identity { padding-block: 1.5rem; border-block-end: 1px solid var(--sidebar-border); }
+.pv-identity > div { min-width: 0; color: #cabeaa; font-size: .75rem; line-height: 1.8; }
+.pv-identity strong { display: block; color: white; font-size: 1.07rem; font-weight: 800; line-height: 1.45; }
+.pv-sections { display: grid; gap: .35rem; padding: 1.35rem .85rem; }
+.pv-sections button {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  padding: .8rem;
+  font-size: .9rem;
+  line-height: 1.55;
+  text-align: start;
+  border-radius: 10px;
+  color: #ddd7ca;
+  transition: background-color .15s, color .15s;
+}
+.pv-sections button:hover, .pv-account button:hover { color: white; background: #ffffff10; }
+.pv-sections [aria-current] { background: var(--sidebar-accent); color: white; font-weight: 700; }
+.pv-sections [aria-current] svg { color: var(--sidebar-primary); }
+.pv-sections button > svg, .pv-account button svg { width: 19px; height: 19px; flex-shrink: 0; }
+.pv-sections .pv-chevron { margin-inline-start: auto; width: 15px; }
+[dir=ltr] .pv-chevron { transform: rotate(180deg); }
+.pv-account { margin-block-start: auto; border-block-start: 1px solid var(--sidebar-border); padding-block: 1.2rem max(1.2rem, env(safe-area-inset-bottom)); }
+.pv-avatar { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 50%; color: #ffda8b; background: #44351e; font-weight: 700; }
+.pv-account bdi { font-size: .9rem; font-weight: 600; min-width: 0; }
+.pv-account button { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 9px; margin-inline-start: auto; color: #ddd6c9; }
+.pv-stage { min-width: 0; }
+.pv-width { margin-inline: auto; max-width: 1480px; padding-inline: clamp(1rem, 2.2vw, 2.75rem); }
+.pv-toolbar { position: sticky; top: 0; z-index: 35; background: var(--card); border-bottom: 1px solid var(--border); }
+.pv-toolbar > div, .pv-utility, .pv-utility a { display: flex; align-items: center; }
+.pv-toolbar > div { gap: .75rem; min-height: 73px; padding-block: .6rem; }
+.pv-toolbar h1 { font-size: 1.3rem; line-height: 1.55; font-weight: 800; }
+.pv-utility { margin-inline-start: auto; gap: .4rem; }
+.pv-utility :is(a,button), .pv-trigger {
+  height: 40px;
+  min-width: 40px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  justify-content: center;
+}
+.pv-utility a { font-size: .85rem; padding-inline: .62rem; gap: .45rem; }
+.pv-utility :is(a,button):hover, .pv-trigger:hover { color: var(--brand); background: var(--brand-soft); }
+.pv-utility svg { width: 19px; height: 19px; }
+.pv-trigger { display: none; }
+.pv-content { padding-block: 1.5rem 4rem; scroll-margin-top: 85px; }
+.pv-content:focus { outline: none; }
+.pv-content > :where(div, section) { min-width: 0; }
+.pv-content > [role=alert] { margin-block-end: 1.25rem; }
+.pv-content :where([data-slot=card-title], h3) { line-height: 1.75; }
+.pv-content :where([data-slot=card-content]) { min-width: 0; }
+.pv-content [data-slot=card]:has(> [data-slot=card-content]:only-child) { padding-block: 0; }
+.pv-content :where(details[open] > summary) { color: var(--brand-deep); }
+.pv-support { max-width: 900px; margin-inline: auto; }
+.pv-support article { padding: 1rem 1.25rem; }
+.pv-support article > div { min-width: 0; overflow-wrap: anywhere; flex-wrap: wrap; }
+
+@media (max-width: 1120px) {
+  .pv-workspace { display: block; }
+  .pv-rail { display: none; }
+  .pv-trigger { display: grid; place-items: center; color: var(--foreground); background: var(--muted); }
+  .pv-toolbar > div { min-height: 64px; }
+}
+@media (max-width: 640px) {
+  .pv-width { padding-inline: .8rem; }
+  .pv-toolbar > div { gap: .55rem; }
+  .pv-toolbar h1 { font-size: 1.02rem; }
+  .pv-utility a { padding-inline: 0; }
+  .pv-utility a span { display: none; }
+  .pv-utility { gap: .1rem; }
+  .pv-content { padding-block-start: .9rem; }
+  .pv-content :where(select, [data-slot=button]) { max-width: 100%; }
+  .pv-content :where(select), [data-slot=dialog-content] :where(input:not([type=checkbox]), select) { min-height: 40px; }
+  .pv-content :where([data-slot=input]), [data-slot=dialog-content] :where(input,textarea,select) { font-size: 16px; }
+  [data-slot=dialog-content], [data-slot=alert-dialog-content] { width: calc(100vw - 1rem); max-width: 34rem; padding: 1rem; }
+  [data-slot=dialog-content] :where(label,p,button,select) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  [data-slot=dialog-content] [data-slot=button]:not([data-size=icon]) { height: auto; min-height: 38px; }
+  [data-slot=dialog-footer] { flex-wrap: wrap; }
+  .pv-content :where([data-slot=card-content]:not(.p-0)) { padding-inline: .95rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

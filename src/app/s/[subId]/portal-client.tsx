@@ -1,5 +1,6 @@
 "use client";
 
+import { ThemeToggle } from "@/components/panel/theme";
 import { LanguagePicker, translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
 
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -71,7 +72,7 @@ export function PortalClient({ data }: { data: PortalData }) {
       <main className="min-h-screen flex items-center justify-center p-4">
         <Card className="bg-card card-soft max-w-sm w-full">
           <CardContent className="p-8 text-center space-y-3">
-            <LanguagePicker />
+            <div className="flex justify-center gap-2"><LanguagePicker /><ThemeToggle /></div>
             <XCircle className="h-12 w-12 text-red-400 mx-auto" />
             <h1 className="font-extrabold text-lg">{uiText("اشتراک یافت نشد")}</h1>
             <p className="text-sm text-muted-foreground">{uiText("این لینک نامعتبر است یا اشتراک حذف شده. با پشتیبانی خودتان تماس بگیرید.")}</p>
@@ -95,20 +96,18 @@ export function PortalClient({ data }: { data: PortalData }) {
   const unlimited = data.totalGB <= 0;
 
   return (
-    <main className="min-h-screen py-8 px-4 relative overflow-hidden">
-      <div className="bg-blob w-96 h-96 bg-[var(--brand)] top-[-10rem] end-[-8rem] opacity-40" />
-      <div className="bg-blob w-80 h-80 bg-[var(--brand-orange)] bottom-[-8rem] start-[-6rem] opacity-40" />
+    <main className="pv-portal min-h-screen py-8 px-4 relative">
 
       <div className="relative mx-auto max-w-2xl space-y-4">
         {/* هدر برند */}
-        <div className="flex items-center justify-center gap-3">
-          <LanguagePicker />
+        <header className="pv-portal-header">
+          <div className="pv-portal-tools"><LanguagePicker /><ThemeToggle /></div>
           <PvLogo size={40} />
           <div>
-            <div className="text-lg font-extrabold brand-gradient-text">{data.brandName}</div>
+            <h1 className="text-lg font-extrabold">{data.brandName}</h1>
             <div className="text-[11px] text-muted-foreground">{uiText("صفحه اشتراک شما — همیشه به‌روز")}</div>
           </div>
-        </div>
+        </header>
 
         {/* وضعیت کاربر */}
         <Card className="bg-card card-soft">
@@ -116,7 +115,7 @@ export function PortalClient({ data }: { data: PortalData }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs text-muted-foreground">{uiText("کاربر")}</div>
-                <div className="font-extrabold text-lg" dir="ltr">{data.email}</div>
+                <bdi className="font-extrabold text-lg" dir="ltr">{data.email}</bdi>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" size="sm" variant="outline" disabled={refreshing} aria-busy={refreshing}
@@ -133,24 +132,25 @@ export function PortalClient({ data }: { data: PortalData }) {
 
             {/* مصرف */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
                 <span className="text-muted-foreground">{uiText("مصرف ترافیک")}</span>
                 <span dir="ltr" className="font-semibold">
                   {faNum(data.usedGB)} / {unlimited ? "∞" : faNum(data.totalGB)} GB
                 </span>
               </div>
-              <div className="h-3 w-full rounded-full bg-muted overflow-hidden" dir="ltr">
+              {!unlimited && <div role="meter" aria-label={uiText("مصرف ترافیک")} aria-valuenow={Math.min(100, Math.max(0, usagePct))}
+                aria-valuemin={0} aria-valuemax={100} className="h-2.5 w-full rounded-full bg-muted overflow-hidden" dir="ltr">
                 <div
                   className={`h-full rounded-full transition-all ${
                     usagePct >= 90
                       ? "bg-[linear-gradient(90deg,#ef4444,#f87171)]"
                       : usagePct >= 75
                         ? "bg-[linear-gradient(90deg,#f59e0b,#fbbf24)]"
-                        : "bg-[linear-gradient(90deg,#0f9e99,#f37021)]"
+                        : "bg-[var(--brand)]"
                   }`}
-                  style={{ width: `${unlimited ? Math.min(100, data.usedGB * 2) || 4 : Math.max(3, usagePct)}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, usagePct))}%` }}
                 />
-              </div>
+              </div>}
               {!unlimited && <div className="text-xs text-muted-foreground">{faNum(usagePct)}{uiText("٪ مصرف شده")}</div>}
             </div>
 
@@ -173,7 +173,7 @@ export function PortalClient({ data }: { data: PortalData }) {
                 <CheckCircle2 className="h-4 w-4 text-[var(--brand-orange)]" />
                 <div>
                   <div className="text-[11px] text-muted-foreground">{uiText("لوکیشن‌ها")}</div>
-                  <div className="text-sm font-bold truncate" dir="ltr">{data.locations.join(" · ") || "-"}</div>
+                  <div className="text-sm font-bold" dir="ltr">{data.locations.join(" · ") || "-"}</div>
                 </div>
               </div>
             </div>
@@ -201,7 +201,7 @@ export function PortalClient({ data }: { data: PortalData }) {
               <Button size="sm" variant="outline" onClick={() => copy(subUrl, "sub")}>
                 {copied === subUrl ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />} {uiText("کپی")}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setQr(qr === "sub" ? null : "sub")}>
+              <Button size="sm" variant="outline" aria-expanded={qr === "sub"} onClick={() => setQr(qr === "sub" ? null : "sub")}>
                 <QrCode className="h-3.5 w-3.5" /> {uiText("نمایش QR")}
               </Button>
             </div>
@@ -234,10 +234,10 @@ export function PortalClient({ data }: { data: PortalData }) {
                         <span className="text-xs font-semibold truncate" dir="ltr">{l.remark}</span>
                       </div>
                       <div className="flex gap-1">
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => copy(l.uri, `l${i}`)}>
+                        <Button size="icon" variant="ghost" aria-label={uiText("کپی") + " " + l.remark} onClick={() => copy(l.uri, `l${i}`)}>
                           {copied === l.uri ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                         </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setQr(qr === `l${i}` ? null : `l${i}`)}>
+                        <Button size="icon" variant="ghost" aria-label={uiText("نمایش QR") + " " + l.remark} aria-expanded={qr === `l${i}`} onClick={() => setQr(qr === `l${i}` ? null : `l${i}`)}>
                           <QrCode className="h-3.5 w-3.5" />
                         </Button>
                       </div>

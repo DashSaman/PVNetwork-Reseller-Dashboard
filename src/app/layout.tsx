@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./workspace.css";
+import "./screens.css";
+import "./records.css";
 import { Toaster } from "@/components/ui/toaster";
 import { InstallPanel } from '@/components/panel/install-panel';
 
@@ -14,8 +17,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f6f8" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b1119" },
+    { media: "(prefers-color-scheme: light)", color: "#f8f7f4" },
+    { media: "(prefers-color-scheme: dark)", color: "#070707" },
   ],
 };
 
@@ -42,9 +45,9 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased bg-background text-foreground min-h-screen flex flex-col [font-family:Vazirmatn,system-ui,sans-serif]">
+        <InstallPanel />
         {children}
         <Toaster />
-        <InstallPanel />
       </body>
     </html>
   );

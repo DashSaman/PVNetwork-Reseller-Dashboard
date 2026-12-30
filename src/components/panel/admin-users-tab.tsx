@@ -77,13 +77,13 @@ export function AdminUsersTab() {
     </div>
     {error && <p className="text-sm text-muted-foreground" role="status">{uiText(error)}</p>}
     {loading ? <div className="flex justify-center p-10"><Spinner /></div> : <div className="rounded-xl border overflow-hidden">
-      <Table><TableHeader><TableRow><TableHead><T text="کاربر"/></TableHead><TableHead><T text="پیگیری و گروه"/></TableHead><TableHead><T text="مدیریت"/></TableHead><TableHead><T text="مصرف / سهمیه"/></TableHead><TableHead><T text="انقضا"/></TableHead><TableHead><T text="وضعیت"/></TableHead><TableHead><T text="اشتراک"/></TableHead></TableRow></TableHeader>
+      <Table className="pv-directory"><TableHeader><TableRow><TableHead><T text="کاربر"/></TableHead><TableHead><T text="پیگیری و گروه"/></TableHead><TableHead><T text="مدیریت"/></TableHead><TableHead><T text="مصرف / سهمیه"/></TableHead><TableHead><T text="انقضا"/></TableHead><TableHead><T text="وضعیت"/></TableHead><TableHead><T text="اشتراک"/></TableHead></TableRow></TableHeader>
         <TableBody>{users.map(u => <TableRow key={u.id}>
           <TableCell><div className="font-bold">{u.name || u.email}</div><div className="text-xs text-muted-foreground" dir="ltr">{u.email}</div></TableCell>
           <TableCell><CustomerRowTools user={u} meta={tools.data.get(u.id)} /></TableCell>
-          <TableCell>{u.adminManaged ? <div className="space-y-1"><Badge variant="outline"><T text="تحت مدیریت ادمین"/></Badge><div className="text-xs text-muted-foreground">{uiText("از")} {u.sourceUsername}</div></div> : u.ownerName}</TableCell>
-          <TableCell className="whitespace-nowrap">{u.usedGB === null ? uiText("در حال دریافت") : gbLabel(u.usedGB)} / {u.trafficGB > 0 ? gbLabel(u.trafficGB) : uiText("نامحدود")}</TableCell>
-          <TableCell className="whitespace-nowrap">{u.expiryTime !== null && u.expiryTime < 0 ? uiText("پس از اولین اتصال") : expiryLabel(u.expiryTime).text}</TableCell>
+          <TableCell data-caption={uiText("مدیریت")}>{u.adminManaged ? <div className="space-y-1"><Badge variant="outline"><T text="تحت مدیریت ادمین"/></Badge><div className="text-xs text-muted-foreground">{uiText("از")} {u.sourceUsername}</div></div> : u.ownerName}</TableCell>
+          <TableCell data-caption={uiText("مصرف / سهمیه")} className="whitespace-nowrap">{u.usedGB === null ? uiText("در حال دریافت") : gbLabel(u.usedGB)} / {u.trafficGB > 0 ? gbLabel(u.trafficGB) : uiText("نامحدود")}</TableCell>
+          <TableCell data-caption={uiText("انقضا")} className="whitespace-nowrap">{u.expiryTime !== null && u.expiryTime < 0 ? uiText("پس از اولین اتصال") : expiryLabel(u.expiryTime).text}</TableCell>
           <TableCell><StatusBadge active={u.enable} /></TableCell>
           <TableCell><Button variant="ghost" size="icon" disabled={!u.subLink} aria-label={uiText("کپی اشتراک {0}", u.email)} onClick={async () => {
             try { await navigator.clipboard.writeText(u.subLink); toast({ title: uiText("لینک اشتراک کپی شد") }); }

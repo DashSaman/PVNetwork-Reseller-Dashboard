@@ -1,1 +1,20 @@
-<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>اتصال اینترنت</title><style>body{font:18px system-ui;background:#0b1119;color:#eef5ff;display:grid;min-height:90vh;place-content:center;text-align:center;padding:20px}button{padding:12px;background:#13b8a6;border:0;border-radius:12px;cursor:pointer}</style><h1>اتصال برقرار نیست</h1><p>برای دریافت اطلاعات به‌روز پنل، اینترنت را وصل کنید.</p><button onclick="location.reload()">تلاش دوباره</button></html>
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اتصال اینترنت</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 17px/1.8 system-ui; background: #070707; color: #f8f6f0; background: light-dark(#f8f7f4,#070707); color: light-dark(#201d19,#f8f6f0); display: grid; min-height: 90vh; place-content: center; text-align: center; padding: 20px }
+  button { font: inherit; font-weight: 700; padding: 12px; color: #221704; background: #f4bf58; border: 0; border-radius: 12px; cursor: pointer }
+</style>
+<script>
+  try {
+    const mode = document.cookie.match(/(?:^|;\s*)theme=(dark|light)(?:;|$)/)?.[1];
+    if (mode) document.documentElement.style.colorScheme = mode;
+  } catch {}
+</script>
+<h1>اتصال برقرار نیست</h1>
+<p>برای دریافت اطلاعات به‌روز پنل، اینترنت را وصل کنید.</p>
+<button onclick="location.reload()">تلاش دوباره</button>
+</html>

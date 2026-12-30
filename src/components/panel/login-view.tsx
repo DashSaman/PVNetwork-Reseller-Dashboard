@@ -1,5 +1,7 @@
 "use client";
 
+import { StackPreview } from "./stack-preview";
+
 import { translate as uiText } from "@/components/panel/language";
 
 import { T, LanguagePicker, useLanguage } from "./language";
@@ -7,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ShieldCheck, Loader2, Eye, EyeOff, Gauge, Users, Globe, Send } from "lucide-react";
+import { ShieldCheck, Loader2, Eye, EyeOff, Send } from "lucide-react";
 import { api, PvLogo } from "./shared";
 import { ThemeToggle } from "./theme";
 import type { DashboardSessionResponse, LoginNotice, Session } from "./types";
@@ -54,83 +56,35 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
   }
 
   return (
-    <main className="min-h-screen flex items-stretch justify-center p-4 sm:p-6 relative overflow-hidden">
-      {/* لکه‌های رنگی پس‌زمینه */}
-      <div className="bg-blob w-96 h-96 bg-[var(--brand)] top-[-8rem] end-[-6rem]" />
-      <div className="bg-blob w-80 h-80 bg-[var(--brand-orange)] bottom-[-7rem] start-[-5rem]" />
+    <main className="pv-login">
+      <div className="pv-login-card">
+        <aside className="pv-atlas">
+          <div className="pv-logo-line">
+            <PvLogo size={50} />
+            <strong><bdi translate="no">{brand}</bdi></strong>
+          </div>
+          <StackPreview placement="login" />
+          <div className="pv-atlas-copy">
+            <p>{uiText("مدیریت فروش و نمایندگی")}</p>
+            <span>{uiText("با زیرساخت اختصاصی و امن")}</span>
+          </div>
+        </aside>
 
-      {/* دکمه تم */}
-      <div className="absolute top-4 end-4 z-10">
-        <LanguagePicker /><ThemeToggle />
-      </div>
-
-      <div className="w-full max-w-4xl my-auto grid lg:grid-cols-2 rounded-3xl overflow-hidden bg-card card-soft border border-border/60 animate-rise">
-        {/* ستون برند */}
-        <div className="hidden lg:flex flex-col justify-between p-10 text-white relative bg-[#0d0a08]">
-          {/* پس‌زمینه لوگو به‌صورت محو */}
-          <div
-            className="absolute inset-0 opacity-25 pointer-events-none"
-            style={{
-              backgroundImage: "url(/logo.webp)",
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/40 pointer-events-none" />
-
-          <div className="relative flex items-center gap-3">
-            <PvLogo size={44} />
-            <div>
-              <div className="text-lg font-extrabold tracking-tight"><T text="سامانه نمایندگی"/> {brand}</div>
-              <div className="text-xs text-white/80">Reseller Dashboard</div>
+        <section className="pv-login-form">
+          <div className="pv-login-tools">
+            <div className="pv-mobile-brand">
+              <PvLogo size={36} /><bdi translate="no">{brand}</bdi>
             </div>
+            <div className="pv-utility"><LanguagePicker /><ThemeToggle /></div>
           </div>
-
-          <div className="relative space-y-6">
-            <h2 className="text-2xl font-bold leading-relaxed">
-              {uiText("مدیریت فروش و نمایندگی")}
-              <br />
-              {uiText("با زیرساخت اختصاصی و امن")}
-            </h2>
-            <ul className="space-y-3 text-sm text-white/90">
-              <li className="flex items-center gap-2.5">
-                <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Users className="h-4 w-4" /></span>
-                {uiText("ساخت کاربر، تعیین تاریخ و ترافیک برای هر نماینده")}
-              </li>
-              <li className="flex items-center gap-2.5">
-                <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Gauge className="h-4 w-4" /></span>
-                {uiText("نمودارهای مصرف و آمار لحظه‌ای")}
-              </li>
-              <li className="flex items-center gap-2.5">
-                <span className="h-8 w-8 rounded-lg bg-white/15 flex items-center justify-center"><Globe className="h-4 w-4" /></span>
-                {uiText("وایت‌لیبل: دامنه و برند اختصاصی هر نماینده")}
-              </li>
-            </ul>
-          </div>
-
-          <p className="relative text-[11px] text-white/60">{brand} © {new Date().getFullYear()} {uiText("— تمام حقوق محفوظ است")}</p>
-        </div>
-
-        {/* ستون فرم */}
-        <div className="p-8 sm:p-10 flex flex-col justify-center">
-          <div className="lg:hidden flex items-center gap-3 mb-6">
-            <PvLogo size={40} />
-            <div className="text-lg font-extrabold"><T text="سامانه نمایندگی"/> <span className="brand-gradient-text">{brand}</span></div>
-          </div>
-
-          <div className="mb-6">
-            <h1 className="text-xl font-extrabold flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-[var(--brand)]" />
-              <T text="ورود به سامانه"/>
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1.5"><T text="با حساب ادمین یا حساب نماینده وارد شوید"/></p>
-          </div>
-
+          <div className="pv-login-fields">
+            <h1><T text="ورود به سامانه"/></h1>
+            <p className="text-sm text-muted-foreground mt-2 mb-7"><T text="با حساب ادمین یا حساب نماینده وارد شوید"/></p>
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="username"><T text="نام کاربری"/></Label>
               <Input
-                id="username"
+                id="username" name="username" spellCheck={false} autoCapitalize="none"
                 dir="ltr"
                 className="latin-input h-11"
                 value={username}
@@ -142,9 +96,9 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
             </div>
             <div className="space-y-2">
               <Label htmlFor="password"><T text="رمز عبور"/></Label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <Input
-                  id="password"
+                  id="password" name="password"
                   dir="ltr"
                   className="latin-input h-11 pe-11"
                   type={showPass ? "text" : "password"}
@@ -156,7 +110,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
+                  aria-pressed={showPass}
                   onClick={() => setShowPass((v) => !v)}
                   className="absolute inset-y-0 end-0 flex items-center justify-center w-11 text-muted-foreground hover:text-[var(--brand)] transition-colors"
                   aria-label={showPass ? uiText("مخفی کردن رمز") : uiText("نمایش رمز")}
@@ -186,7 +140,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                   <T text="کد ورود دومرحله‌ای"/>
                 </Label>
                 <Input
-                  id="totp"
+                  id="totp" name="totp"
                   dir="ltr"
                   className="latin-input h-11 text-center tracking-[0.4em] font-bold"
                   inputMode="numeric"
@@ -209,10 +163,12 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
             </Button>
           </form>
 
-          <p className="lg:hidden text-center text-[11px] text-muted-foreground mt-3">
-            {brand} {uiText("— زیرساخت امن ابری")}
-          </p>
-        </div>
+          </div>
+          <div className="pv-login-foot">
+            <ShieldCheck aria-hidden className="size-4" />
+            <span>{uiText("سامانه نمایندگی")} <bdi>{brand}</bdi></span>
+          </div>
+        </section>
       </div>
     </main>
   );

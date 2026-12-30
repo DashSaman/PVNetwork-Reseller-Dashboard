@@ -9,7 +9,7 @@ const privateHeaders = {
   'X-Robots-Tag': 'noindex, nofollow',
 };
 
-export async function GET(_request: Request, { params }: { params: Promise<{ subId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ subId: string }> }) {
   const { subId } = await params;
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(subId)) {
     return new Response('اشتراک یافت نشد', { status: 404, headers: privateHeaders });
@@ -26,17 +26,21 @@ export async function GET(_request: Request, { params }: { params: Promise<{ sub
   }
 
   // Encoded URL parameters and a fixed scheme are safe inside a quoted attribute.
+  const theme = request.headers.get('cookie')?.match(/(?:^|;\s*)theme=(dark|light)(?:;|$)/)?.[1] ?? 'auto';
   const nonce = randomBytes(16).toString('base64');
   return new Response(`<!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-mode="${theme}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>افزودن اشتراک در V2Box</title>
   <style nonce="${nonce}">
-    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #101823; color: #f3f8fa; font: 16px system-ui, sans-serif; }
+    html { color-scheme: light; }
+    html[data-mode=dark] { color-scheme: dark; }
+    @media (prefers-color-scheme: dark) { html[data-mode=auto] { color-scheme: dark; } }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #070707; color: #f8f6f0; background: light-dark(#f8f7f4, #070707); color: light-dark(#201d19, #f8f6f0); font: 16px system-ui, sans-serif; }
     main { text-align: center; padding: 1.5rem; }
-    a { display: inline-block; color: #071518; background: #54ded0; padding: .9rem 1.2rem; border-radius: .7rem; text-decoration: none; font-weight: 700; }
+    a { display: inline-block; color: #221704; background: #f4bf58; padding: .9rem 1.2rem; border-radius: .7rem; text-decoration: none; font-weight: 700; }
   </style>
 </head>
 <body>

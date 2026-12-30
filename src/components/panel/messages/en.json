@@ -1688,5 +1688,14 @@
   "فقط اگر پسوند دامنه خودکار اضافه نمی‌شود، این را به‌جای نام کوتاه بگذارید.": "Use this instead of the short name only if the provider does not append the domain.",
   "در تنظیمات مبدأ، این نام را برای Host و در صورت وجود برای SNI وارد کنید.": "In your origin settings, enter this name for Host and for SNI if available.",
   "در کادر پورت مبدأ (Origin Port) وارد کنید.": "Enter this in Origin Port.",
-  "۴. بعد از انتشار DNS، اتصال را بررسی کنید": "4. Check the connection once DNS updates"
+  "۴. بعد از انتشار DNS، اتصال را بررسی کنید": "4. Check the connection once DNS updates",
+  "منوی اصلی": "Main menu",
+  "رفتن به محتوا": "Skip to content",
+  "سهمیه، دسترسی و وضعیت حساب نماینده‌ها را مدیریت کنید.": "Manage each reseller’s quota, permissions and account status.",
+  "نمای سه‌بعدی سرور": "3D server view",
+  "نمای ثابت روی این دستگاه": "Static preview on this device",
+  "مدل را بکشید یا با کلیدهای جهت‌نما بچرخانید.": "Drag the model or use the arrow keys to rotate it.",
+  "چرخش به چپ": "Rotate left",
+  "چرخش به راست": "Rotate right",
+  "زاویهٔ اولیه": "Reset view"
 }

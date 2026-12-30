@@ -51,7 +51,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  /* رنگ‌های برند — نارنجی و فیروزه‌ای همراه اول */
+  /* Panel palette */
   --color-brand: var(--brand);
   --color-brand-deep: var(--brand-deep);
   --color-brand-soft: var(--brand-soft);
@@ -59,94 +59,75 @@
   --color-brand-orange-soft: var(--brand-orange-soft);
 }
 
-/* تم روشن حرفه‌ای — نارنجی + فیروزه‌ای (همراه اول) */
 :root {
-  --radius: 0.85rem;
-
-  --brand: #0f9e99;          /* فیروزه‌ای همراه اول */
-  --brand-deep: #0b7f7b;
-  --brand-soft: #e6f7f6;
-  --brand-orange: #f37021;   /* نارنجی همراه اول */
-  --brand-orange-soft: #fef0e6;
-
-  --background: #f4f6f8;
-  --foreground: #1c2430;
-  --card: #ffffff;
-  --card-foreground: #1c2430;
-  --popover: #ffffff;
-  --popover-foreground: #1c2430;
-  --primary: #0f9e99;
-  --primary-foreground: #ffffff;
-  --secondary: #eef1f4;
-  --secondary-foreground: #24303e;
-  --muted: #eef1f4;
-  --muted-foreground: #64748b;
-  --accent: #e6f7f6;
-  --accent-foreground: #0b7f7b;
-  --destructive: #e5484d;
-  --destructive-foreground: #ffffff;
-  --border: #e3e8ee;
-  --input: #e3e8ee;
-  --ring: #0f9e99;
-  --chart-1: #0f9e99;
-  --chart-2: #f37021;
-  --chart-3: #6366f1;
-  --chart-4: #f59e0b;
-  --chart-5: #8b5cf6;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #1c2430;
-  --sidebar-primary: #0f9e99;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef1f4;
-  --sidebar-accent-foreground: #1c2430;
-  --sidebar-border: #e3e8ee;
-  --sidebar-ring: #0f9e99;
-  --grid-line: #e3e8ee;      /* خطوط شبکه نمودارها */
-  --tick-text: #64748b;      /* متن محور نمودارها */
+  color-scheme: light;
+  --radius: .72rem;
+  --background: #f8f7f4;
+  --foreground: #201d19;
+  --card: #fff;
+  --muted: #f1efe9;
+  --muted-foreground: #655f56;
+  --brand: #905809;
+  --brand-deep: #724106;
+  --brand-soft: #fff1d2;
+  --brand-orange: #9f4710;
+  --brand-orange-soft: #ffecd9;
+  --border: #e5dfd4;
+  --input: #cbc2b2;
+  --primary: #905809;
+  --primary-hover: #794707;
+  --primary-foreground: white;
+  --destructive: #bf304c;
+  --destructive-foreground: white;
+  --chart-1: #b46d0d;
+  --chart-2: #009982;
+  --chart-3: #7b61d6;
+  --chart-4: #df8930;
+  --chart-5: #bc4679;
+  --shadow: 0 2px 3px #442f0f07, 0 6px 15px #442f0f07;
+  --sidebar: #171612;
+  --sidebar-foreground: #fff1d2;
+  --sidebar-primary: #ffcf70;
+  --sidebar-primary-foreground: #171612;
+  --sidebar-accent: #40321d;
+  --sidebar-accent-foreground: #fff;
+  --sidebar-border: #ffffff20;
+  --sidebar-ring: #ffcf70;
 }
-
-/* تم تاریک (دارک مود) — سرمه‌ای عمیق با نارنجی/فیروزه‌ای درخشان */
 .dark {
-  --brand: #2dd4bf;          /* فیروزه‌ای روشن‌تر برای خوانایی در تاریکی */
-  --brand-deep: #5eead4;
-  --brand-soft: rgba(45, 212, 191, 0.12);
-  --brand-orange: #fb8b3c;   /* نارنجی روشن‌تر */
-  --brand-orange-soft: rgba(251, 139, 60, 0.14);
-
-  --background: #0b1119;
-  --foreground: #e6ecf3;
-  --card: #101927;
-  --card-foreground: #e6ecf3;
-  --popover: #101927;
-  --popover-foreground: #e6ecf3;
-  --primary: #2dd4bf;
-  --primary-foreground: #06231f;
-  --secondary: #1a2534;
-  --secondary-foreground: #d4dde8;
-  --muted: #1a2534;
-  --muted-foreground: #8b98a9;
-  --accent: rgba(45, 212, 191, 0.12);
-  --accent-foreground: #5eead4;
-  --destructive: #f2555a;
-  --destructive-foreground: #ffffff;
-  --border: #223047;
-  --input: #223047;
-  --ring: #2dd4bf;
-  --chart-1: #2dd4bf;
-  --chart-2: #fb8b3c;
-  --chart-3: #818cf8;
-  --chart-4: #fbbf24;
-  --chart-5: #a78bfa;
-  --sidebar: #101927;
-  --sidebar-foreground: #e6ecf3;
-  --sidebar-primary: #2dd4bf;
-  --sidebar-primary-foreground: #06231f;
-  --sidebar-accent: #1a2534;
-  --sidebar-accent-foreground: #d4dde8;
-  --sidebar-border: #223047;
-  --sidebar-ring: #2dd4bf;
-  --grid-line: #223047;
-  --tick-text: #8b98a9;
+  color-scheme: dark;
+  --background: #070707;
+  --foreground: #f8f6f0;
+  --card: #131313;
+  --muted: #232322;
+  --muted-foreground: #bdb8af;
+  --brand: #f4c46c;
+  --brand-deep: #ffd98a;
+  --brand-soft: #372b18;
+  --brand-orange: #ffb675;
+  --brand-orange-soft: #422a19;
+  --border: #343331;
+  --input: #514d46;
+  --primary: #f4bf58;
+  --primary-hover: #ffcf77;
+  --primary-foreground: #221704;
+  --destructive: #ff8296;
+  --chart-1: #f5be53;
+  --chart-2: #39d6bb;
+  --shadow: none;
+  --sidebar: #0d0d0d;
+}
+:root, .dark {
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --ring: var(--brand);
+  --accent: var(--brand-soft);
+  --accent-foreground: var(--brand-deep);
+  --grid-line: var(--border);
+  --tick-text: var(--muted-foreground);
 }
 
 @layer base {
@@ -157,7 +138,7 @@
     @apply bg-background text-foreground;
   }
   ::selection {
-    background: rgba(15, 158, 153, 0.22);
+    background: rgba(229, 164, 40, 0.26);
   }
 }
 
@@ -170,17 +151,17 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #cec8bd;
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #9d968a;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #2c3d57;
+  background: #413d37;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #3d5273;
+  background: #655c50;
 }
 
 /* اعداد لاتین در ورودی‌ها */
@@ -189,53 +170,19 @@
   text-align: left;
 }
 
-/* گرادیان برند: نارنجی → فیروزه‌ای */
 .brand-gradient {
-  background: linear-gradient(120deg, #0f9e99 0%, #0d8a8f 35%, #f37021 100%);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: inset 0 1px 0 #ffffff23, 0 2px 4px #67411115;
 }
-.dark .brand-gradient {
-  background: linear-gradient(120deg, #14b8a6 0%, #0d9488 35%, #f97316 100%);
-}
-.brand-gradient-text {
-  background: linear-gradient(100deg, #0f9e99 20%, #f37021 90%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.dark .brand-gradient-text {
-  background: linear-gradient(100deg, #2dd4bf 20%, #fb8b3c 90%);
-  -webkit-background-clip: text;
-  background-clip: text;
-}
-
-/* کارت با سایه لطیف */
-.card-soft {
-  box-shadow:
-    0 1px 2px rgba(16, 24, 40, 0.04),
-    0 8px 24px -12px rgba(16, 24, 40, 0.1);
-}
-.dark .card-soft {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 8px 24px -12px rgba(0, 0, 0, 0.55);
-}
-
-/* لکه‌های رنگی پس‌زمینه صفحه ورود */
-.bg-blob {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(80px);
-  opacity: 0.35;
-  pointer-events: none;
-}
-.dark .bg-blob {
-  opacity: 0.18;
-}
+.brand-gradient:hover:not(:disabled) { background: var(--primary-hover); opacity: 1; }
+.brand-gradient-text { color: var(--brand-deep); }
+.card-soft { box-shadow: var(--shadow); }
 
 /* کلاس‌های کمکی رنگ وضعیت — سازگار با هر دو تم */
 .tone-ok {
   background: rgba(16, 185, 129, 0.1);
-  color: #059669;
+  color: #04765a;
   border-color: rgba(16, 185, 129, 0.25);
 }
 .dark .tone-ok {
@@ -243,7 +190,7 @@
 }
 .tone-warn {
   background: rgba(245, 158, 11, 0.12);
-  color: #d97706;
+  color: #8c5106;
   border-color: rgba(245, 158, 11, 0.28);
 }
 .dark .tone-warn {
@@ -251,7 +198,7 @@
 }
 .tone-danger {
   background: rgba(239, 68, 68, 0.1);
-  color: #dc2626;
+  color: #b82844;
   border-color: rgba(239, 68, 68, 0.25);
 }
 .dark .tone-danger {
@@ -259,11 +206,11 @@
 }
 .tone-muted {
   background: rgba(100, 116, 139, 0.1);
-  color: #64748b;
+  color: #655f56;
   border-color: rgba(100, 116, 139, 0.25);
 }
 .dark .tone-muted {
-  color: #94a3b8;
+  color: #9d968a;
 }
 .tone-brand {
   background: var(--brand-soft);

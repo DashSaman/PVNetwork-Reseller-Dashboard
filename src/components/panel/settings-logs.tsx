@@ -312,7 +312,7 @@ export function PanelSettingsTab() {
                     <div className="flex items-center gap-1" dir="ltr">
                       <div className="flex items-center gap-1.5 me-2">
                         <span className="text-[10px] text-muted-foreground"><T text="فعال"/></span>
-                        <Switch checked={p.active} onCheckedChange={() => toggleActive(p)} disabled={toggling === p.id} />
+                        <Switch aria-label={uiText("فعال") + " " + p.name} checked={p.active} onCheckedChange={() => toggleActive(p)} disabled={toggling === p.id} />
                       </div>
                       <Button size="icon" variant="ghost" title={uiText("ویرایش")} onClick={() => openEdit(p)}>
                         <Pencil className="h-4 w-4" />
@@ -472,7 +472,7 @@ export function LogsTab() {
             <div className="text-center py-16 text-muted-foreground">{uiText("هنوز فعالیتی ثبت نشده است.")}</div>
           ) : (
             <div className="max-h-[70vh] overflow-y-auto">
-              <Table className="min-w-0">
+              <Table className="pv-events min-w-0">
                 <TableHeader>
                   <TableRow>
                     <TableHead><T text="زمان"/></TableHead>
@@ -486,7 +486,7 @@ export function LogsTab() {
                     <TableRow key={l.id}>
                       <TableCell className="text-xs whitespace-nowrap">{faDate(l.createdAt)}</TableCell>
                       <TableCell>
-                        <Badge variant={l.actorType === "ADMIN" ? "default" : "secondary"} className={`text-xs ${l.actorType === "ADMIN" ? "bg-[var(--brand)] text-white" : ""}`}>
+                        <Badge variant={l.actorType === "ADMIN" ? "default" : "secondary"} className={`text-xs ${l.actorType === "ADMIN" ? "bg-primary text-primary-foreground" : ""}`}>
                           {l.actorType === "ADMIN" ? uiText("ادمین") : uiText("نماینده")}
                         </Badge>
                         <span className="ms-2 text-sm" dir="ltr">{l.actorName}</span>

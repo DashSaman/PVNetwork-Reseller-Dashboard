@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440" fill="none">
+ <defs>
+  <linearGradient id="top" x1="0" x2=".82" y1=".1" y2="1">
+   <stop stop-color="#fff4cf"/><stop offset=".18" stop-color="#cf9a43"/><stop offset=".54" stop-color="#7f5220"/><stop offset="1" stop-color="#2b1d0f"/>
+  </linearGradient>
+  <linearGradient id="front"><stop stop-color="#70502b"/><stop offset=".55" stop-color="#332616"/><stop offset="1" stop-color="#18140f"/></linearGradient>
+  <linearGradient id="back"><stop stop-color="#100e0b"/><stop offset="1" stop-color="#594426"/></linearGradient>
+  <linearGradient id="rim"><stop stop-color="#f6a82a"/><stop offset=".48" stop-color="#ffefb4"/><stop offset="1" stop-color="#d58525"/></linearGradient>
+  <linearGradient id="beam" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ffbb42" stop-opacity="0"/><stop offset="1" stop-color="#ffd26a" stop-opacity=".42"/></linearGradient>
+  <radialGradient id="halo"><stop stop-color="#b36708" stop-opacity=".65"/><stop offset="1" stop-color="#6e3803" stop-opacity="0"/></radialGradient>
+  <pattern id="grid" width="72" height="40" patternUnits="userSpaceOnUse"><path d="M0 0 72 40M0 40 72 0" stroke="#f8c565" stroke-opacity=".14" stroke-width=".8"/></pattern>
+  <radialGradient id="fade"><stop offset=".25" stop-color="white"/><stop offset="1"/></radialGradient>
+  <mask id="vignette"><ellipse cx="320" cy="220" rx="320" ry="220" fill="url(#fade)"/></mask>
+  <path id="face" d="M-121 -6 -11 -65 Q0 -71 11 -65 L121 -6 Q132 0 121 6 L11 65 Q0 71 -11 65 L-121 6 Q-132 0 -121 -6Z"/>
+  <g id="layer" stroke-linejoin="round">
+   <path d="M-126 0V30Q-126 34 -120 37L-11 96Q-4 99 0 99V66Z" fill="url(#front)" stroke="#e1a249"/>
+   <path d="M126 0V30Q126 34 120 37L11 96Q4 99 0 99V66Z" fill="url(#back)" stroke="#8a5f2e"/>
+   <path d="M-126 26Q-126 31 -119 34L-10 93Q0 98 10 93L119 34Q126 31 126 26" stroke="url(#rim)" stroke-width="2"/>
+   <use href="#face" fill="url(#top)" stroke="#ffe4a0" stroke-width="1.5"/>
+   <g transform="matrix(1 .54 0 1 -115 15)">
+    <rect width="63" height="11" rx="3" fill="#18120c"/>
+    <path d="M7 3V8M12 3V8M17 3V8M22 3V8M27 3V8M32 3V8M37 3V8M42 3V8M47 3V8M52 3V8M57 3V8" stroke="#a47634" stroke-width="2"/>
+    <circle cx="79" cy="6" r="3" fill="#ffedaf"/><circle cx="90" cy="6" r="3" fill="#ffc667"/>
+   </g>
+   <path d="M16 74 105 26" stroke="#15130f" stroke-linecap="round" stroke-width="10"/>
+   <path d="M16 74 68 46" stroke="#ffda78" stroke-linecap="round" stroke-width="3"/>
+  </g>
+  <g id="node">
+   <ellipse rx="25" ry="14" fill="#ffce7e" fill-opacity=".09" stroke="#d48d32"/>
+   <ellipse rx="13" ry="7" stroke="#ffda7c" stroke-width="1.5"/>
+   <path d="M-6 0V-68H6V0Z" fill="url(#beam)"/><ellipse rx="6" ry="3.5" fill="#fff2c3"/>
+  </g>
+ </defs>
+ <ellipse cx="320" cy="231" rx="302" ry="208" fill="url(#halo)"/>
+ <rect width="640" height="440" fill="url(#grid)" mask="url(#vignette)"/>
+ <g stroke="#df962b" stroke-width="1.2">
+  <path d="m82 140 85 47v35l80 45M161 362l66-36v-49M506 340l-65-35v-45M404 236l62-34v-34l60-33M81 297l60-33h74m203 0h93l55-31"/>
+  <path d="m67 202 94 52v31l61 34m174-7 74-41v-21l103-56M217 216l-91-50v-44l60-33m235 96 53-30v-43l-52-28" stroke-dasharray="3 5"/>
+  <path d="M126 164l41 23v35l32 17m256-30 11-7v-34l60-33M160 363l55-30m262-69h34l55-31" stroke="#ffdc88"/>
+ </g>
+ <use href="#node" x="82" y="140"/><use href="#node" x="161" y="362"/><use href="#node" x="506" y="340"/><use href="#node" x="526" y="135"/><use href="#node" x="81" y="297"/><use href="#node" x="566" y="233"/>
+ <g transform="translate(320 262)">
+  <use href="#face" transform="translate(0 28) scale(1.38)" fill="#995609" fill-opacity=".26" stroke="#e1951a"/>
+  <use href="#face" transform="translate(0 21) scale(1.23)" fill="#21190b" stroke="#ffce60"/>
+  <use href="#layer"/>
+  <use href="#layer" y="-56"/>
+  <use href="#layer" y="-112"/>
+  <use href="#face" transform="translate(0 -112) scale(.83)" stroke="#fff2dc" stroke-opacity=".45"/>
+  <g transform="matrix(1 .54 -1 .54 0 -112)" stroke="#fff3cc" stroke-width="2">
+   <rect x="-28" y="-28" width="56" height="56" rx="12" fill="#805014"/>
+   <path d="M-9-28v-10M9-28v-10M-9 28v10M9 28v10M-28-9h-10M-28 9h-10M28-9h10M28 9h10"/>
+   <rect x="-16" y="-16" width="32" height="32" rx="6" fill="#ffe9a6"/>
+  </g>
+  <path d="M-32-115v-93h64v93l-32 19Z" fill="url(#beam)"/>
+  <path d="M-16-135v-34m32 54v-67m-16 60v-63" stroke="#ffedb9" stroke-dasharray="3 7"/>
+ </g>
+</svg>
