@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 // خطاهای TypeScript بیلد production را نباید رد کنند
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Keep JS/CSS requests scoped to the release, including lazy-loaded chunks.
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID || "pv-6776506-1",
   reactStrictMode: false,
   poweredByHeader: false,
   async headers() {
