@@ -32,7 +32,14 @@ import { UserCog, Plus, Pencil, Trash2, Loader2, Globe, BadgeCheck, Server, Shie
 import type { AdminTrafficLedger } from "@/lib/admin-traffic-ledger";
 import { TrafficQuotaChart } from "./traffic-quota-chart";
 
+import type { Location } from '@/lib/openvpn-client';
+
+function hasNode(nodes: Location[], node: Location) {
+  return nodes.some(n => n.id === node.id && n.name === node.name);
+}
+
 type FormState = {
+  openvpnNodes: Location[];
   username: string;
   password: string;
   name: string;
@@ -56,6 +63,7 @@ const emptyForm: FormState = {
   allowIpLimit: true,
   allowWhitelabel: true,
   inbounds: [],
+  openvpnNodes: [],
 };
 
 /** گروه‌بندی اینباندها بر اساس پنل */
@@ -75,6 +83,7 @@ function refKey(r: InboundRefForm): string {
 
 export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundInfo[]; panelConnected: boolean | null }) {
   useDisplayLanguage();
+  const [openvpnNodes, setOpenvpnNodes] = useState<Location[]>([]);
   const [resellers, setResellers] = useState<ResellerInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -102,9 +111,9 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
 
   const load = useCallback(async () => {
     setLoading(true);
-    const r = await api<{ resellers: ResellerInfo[] }>("/api/admin/resellers");
+    const r = await api<{ resellers: ResellerInfo[]; openvpnNodes?: Location[] }>("/api/admin/resellers");
     setLoading(false);
-    if (r.ok && r.data) { setResellers(r.data.resellers); void loadTraffic(); }
+    if (r.ok && r.data) { setResellers(r.data.resellers); setOpenvpnNodes(r.data.openvpnNodes ?? []); void loadTraffic(); }
     else toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
   }, [loadTraffic]);
 
@@ -127,6 +136,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
     setEditing(r);
     setForm({
       username: r.username,
+      openvpnNodes: r.openvpnNodes ?? [],
       password: "",
       name: r.name || "",
       active: r.active,
@@ -162,13 +172,29 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
         return;
       }
     }
-    if (form.inbounds.length === 0) {
-      toast({ title: uiText("خطا"), description: uiText("حداقل یک اینباند انتخاب کنید"), variant: "destructive" });
+    if (!form.inbounds.length && !form.openvpnNodes.length && (!editing || editing.inbounds.length)) {
+      toast({ title: uiText("خطا"), description: uiText("حداقل یک اینباند یا نود OpenVPN انتخاب کنید."), variant: "destructive" });
       return;
     }
-    setSaving(true);
+    const { openvpnNodes: selected, inbounds: refs, ...fields } = form;
+    const expected = editing?.openvpnNodes ?? [];
+    const removing = expected.some(n => !hasNode(selected, n));
+    if (removing && !window.confirm(uiText("دسترسی حذف و اشتراک‌های مربوط متوقف شوند؟"))) return;
     const trafficPoolGB = Math.max(0, Math.floor(parseNumberInput(form.trafficPoolGB)));
-    const payload = { ...form, trafficPoolGB, usageBilling: trafficPoolGB > 0 && form.usageBilling };
+    const values = { ...fields, trafficPoolGB, usageBilling: trafficPoolGB > 0 && form.usageBilling };
+    // Only send changes. Editing OV alone must not trigger X-UI reconciliation
+    // or overwrite unrelated changes made since this dialog opened.
+    const payload: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (!editing || (key === "password" ? !!value : (editing[key as keyof ResellerInfo] ?? "") !== value)) {
+        payload[key] = value;
+      }
+    }
+    if (!editing || editing.inbounds.length !== refs.length || refs.some(ref => !editing.inbounds.some(i => refKey(i) === refKey(ref)))) {
+      payload.inbounds = refs;
+    }
+    if (removing || expected.length !== selected.length) payload.openvpn = { expected, selected };
+    setSaving(true);
     const r = editing
       ? await api(`/api/admin/resellers/${editing.id}`, { method: "PUT", body: JSON.stringify(payload) })
       : await api("/api/admin/resellers", { method: "POST", body: JSON.stringify(payload) });
@@ -225,7 +251,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-        <OpenVPNSettings resellers={resellers} />
+        <OpenVPNSettings resellers={resellers} onChanged={() => void load()} />
         <Button onClick={openCreate} className="brand-gradient text-white hover:opacity-90 font-bold">
           <Plus className="h-4 w-4" /> {uiText("نماینده جدید")}
         </Button>
@@ -258,6 +284,7 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 </TableHeader>
                 <TableBody>
                   {resellers.map((r) => {
+                    const ovCount = openvpnNodes.filter(n => hasNode(r.openvpnNodes ?? [], n)).length;
                     const traffic = trafficLedger?.resellers.find((row) => row.id === r.id);
                     const remaining = r.usageBilling ? (r.usageStopped ? uiText("اعتبار تمام شده") : faNum(Math.max(0, r.trafficPoolGB - (r.meteredGB || 0))) + uiText(" GB مصرفی")) : r.trafficPoolGB <= 0 ? uiText("نامحدود") : traffic?.unsoldGB == null ? uiText("نامشخص") : `${faNum(traffic.unsoldGB)} GB`;
                     const sold = `${faNum(traffic?.soldGB ?? r.allocatedGB)} GB${traffic?.unlimitedUsers ? uiText(" + نامحدود") : ""}`;
@@ -266,7 +293,9 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                     return (
                       <TableRow key={r.id}>
                         <TableCell>
-                          <div className="font-semibold"><bdi dir="ltr">{r.username}</bdi></div>
+                          <div className="flex flex-wrap items-center gap-2 font-semibold"><bdi dir="ltr">{r.username}</bdi>
+                            {ovCount > 0 && <Badge variant="outline" className="text-xs text-primary" dir="ltr">OpenVPN · {faNum(ovCount)}</Badge>}
+                          </div>
                           {r.name && r.name !== r.username && <div className="text-xs text-muted-foreground">{r.name}</div>}
                           <div className="mt-2 flex flex-wrap gap-1.5 max-w-80" aria-label={uiText("آمار حجم {0}", r.username)}>
                             <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]" title={uiText("ماندهٔ قابل تخصیص پس از کسر سهمیه کاربران، مصرف تاریخی و رزرو عملیات")}>
@@ -544,6 +573,39 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
                 <Switch aria-label={uiText("حساب فعال")} checked={form.active} onCheckedChange={(v) => setForm({ ...form, active: v })} />
               </div>
             </div>
+
+            <fieldset className="min-w-0 space-y-2 rounded-xl border p-3" disabled={saving}>
+              <legend className="px-1 text-sm font-semibold">{uiText("نودهای مجاز OpenVPN")}</legend>
+              {openvpnNodes.length ? <>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Badge variant="secondary" dir="ltr">OpenVPN · {faNum(openvpnNodes.filter(n => hasNode(form.openvpnNodes, n)).length)} / {faNum(openvpnNodes.length)}</Badge>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setForm(f => ({
+                    ...f, openvpnNodes: openvpnNodes.every(n => hasNode(f.openvpnNodes, n)) ? [] : [...openvpnNodes],
+                  }))}>{openvpnNodes.every(n => hasNode(form.openvpnNodes, n)) ? uiText("لغو انتخاب همه") : uiText("انتخاب همه")}</Button>
+                </div>
+                <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+                  {openvpnNodes.map(node => {
+                    const checked = hasNode(form.openvpnNodes, node);
+                    return <label key={node.id} className={`flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-lg border p-2 text-sm transition-colors ${checked ? "border-[var(--brand)]/50 bg-[var(--brand-soft)]" : "border-border hover:bg-muted/60"}`}>
+                      <Checkbox aria-label={"OpenVPN · " + node.name} checked={checked}
+                        onCheckedChange={on => setForm(f => {
+                          const rest = f.openvpnNodes.filter(n => n.id !== node.id);
+                          return { ...f, openvpnNodes: on === true ? [...rest, node] : rest };
+                        })} />
+                      <bdi className="min-w-0 break-words">{node.name}</bdi>
+                    </label>;
+                  })}
+                </div>
+                <p className="text-xs leading-6 text-muted-foreground">{uiText("فقط نودهای انتخاب‌شده مجازند. برداشتن دسترسی، اشتراک‌های آن نود را متوقف می‌کند.")}</p>
+              </> : <p className="text-xs leading-6 text-muted-foreground">{uiText("از دکمهٔ OpenVPN بالای فهرست نماینده‌ها، اتصال را بررسی کنید.")}</p>}
+              {form.openvpnNodes.filter(n => !hasNode(openvpnNodes, n)).map(n =>
+                <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 text-xs tone-warn">
+                  <bdi className="break-all">{n.name}</bdi>{uiText("نود در دسترس نیست")}
+                  <Button type="button" variant="outline" size="sm" onClick={() => setForm(f => ({
+                    ...f, openvpnNodes: f.openvpnNodes.filter(g => g.id !== n.id),
+                  }))}>{uiText("حذف")}</Button>
+                </div>)}
+            </fieldset>
 
             <div className="space-y-2">
               <Label>{uiText("اینباندهای مجاز")} {form.multiLocation ? uiText("(قابل انتخاب چندگانه)") : uiText("(فقط یک اینباند برای هر کاربر)")}</Label>

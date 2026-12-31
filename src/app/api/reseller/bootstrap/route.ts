@@ -1,3 +1,4 @@
+import { canSellOpenVPN } from '@/lib/openvpn-client';
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireReseller } from "@/lib/session";
@@ -72,7 +73,8 @@ export async function GET() {
     panelError: "",
     liveStatus: "loading",
     permissions: {
-      openvpn: !!await db.setting.findFirst({ where: { key: 'ov.grant:' + reseller.id, value: { not: '[]' } }, select: { key: true } }),
+      openvpn: await canSellOpenVPN(reseller.id),
+      v2ray: reseller.inbounds.length > 0,
       multiLocation: reseller.multiLocation,
       allowIpLimit: reseller.allowIpLimit,
       trafficPoolGB: reseller.trafficPoolGB,

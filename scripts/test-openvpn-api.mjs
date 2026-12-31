@@ -61,8 +61,8 @@ try{
  const until=async fn=>{for(let i=0;i<90;i++){if(await fn())return;await wait(500)}throw Error('Timed out: '+fn.toString())};
  await until(()=>fetch(origin).then(r=>r.ok).catch(()=>false));
  const cookie=who=>'rp_session='+signAccountSession(who===admin?'ADMIN':'RESELLER',who,'dashboard',Date.now()+3600000);
- const api=async(who,url,body,expected=200)=>{
-  const res=await fetch(origin+'/api/'+url,{method:body?'POST':'GET',headers:{Cookie:cookie(who),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ const api=async(who,url,body,expected=200,method=body?'POST':'GET')=>{
+  const res=await fetch(origin+'/api/'+url,{method,headers:{Cookie:cookie(who),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   const raw=await res.text();if(Array.isArray(expected))expected.push(res.status);else assert.equal(res.status,expected,raw.slice(0,150));assert.ok(!raw.includes(secret));
   if(res.headers.get('content-disposition')){assert.match(res.headers.get('cache-control'),/no-store/);return raw;}
   return JSON.parse(raw);
@@ -73,6 +73,41 @@ try{
  assert.ok(!(await db.setting.findUnique({where:{key:'ov.connection.v1'}})).value.includes(secret));
  const create={op:'create',request:randomUUID(),alias:'demo',node:1,gb:5,days:5};
  await api(a,ov,create,403);
+ const route='admin/resellers';
+ const list=await api(admin,route);
+ const [n1,n2]=list.openvpnNodes;
+ assert.deepEqual(list.openvpnNodes,[{id:1,name:'Test A'},{id:2,name:'Test B'}]);
+ assert.ok(list.resellers.every(r=>!r.openvpnNodes.length));
+ assert.ok(!JSON.stringify(list).includes('vpn.invalid'));
+ const only={username:'ov_only',password:randomUUID(),trafficPoolGB:20,inbounds:[],openvpn:{expected:[],selected:[n2]}};
+ await api(admin,route,{...only,openvpn:undefined},400);
+ await api(admin,route,{...only,openvpn:{expected:[],selected:[{...n2,name:'wrong'}]}},409);
+ await api(admin,route,{...only,openvpn:{expected:[],selected:[n2,n2]}},400);
+ assert.equal(await db.reseller.count(),2);
+ const {id}=await api(admin,route,only);
+ const c=await db.reseller.findUniqueOrThrow({where:{id}});
+ const put=(who,owner,body,status=200)=>api(who,route+'/'+owner.id,body,status,'PUT');
+ assert.equal(await db.resellerInbound.count({where:{resellerId:id}}),0);
+ const perms=(await api(c,'reseller/bootstrap')).permissions;
+ assert.ok(perms.openvpn && !perms.v2ray);
+ assert.deepEqual((await api(c,ov)).nodes,[n2]);
+ await api(c,ov,create,403);
+ await api(c,ov,{...create,node:2,request:randomUUID()},201);
+ await put(c,b,{openvpn:only.openvpn},401);
+ await put(admin,c,{name:'renamed'});
+ assert.deepEqual((await api(c,ov)).nodes,[n2]);
+ await put(admin,c,{openvpn:{expected:[],selected:[n1]},name:'stale'},409);
+ await put(admin,c,{openvpn:{expected:[n2],selected:[{id:99,name:'Test A'}]},trafficPoolGB:999},409);
+ const after=await db.reseller.findUniqueOrThrow({where:{id}});
+ assert.equal(after.name,'renamed');assert.equal(after.trafficPoolGB,20);
+ await put(admin,c,{openvpn:{expected:[n2],selected:[]}});
+ assert.equal((await api(c,'reseller/bootstrap')).permissions.openvpn,false);
+ assert.deepEqual((await api(c,ov)).nodes,[]);
+ await api(c,ov,{...create,node:2,request:randomUUID()},403);
+ await db.resellerInbound.create({data:{resellerId:b.id,panelId:panel.id,inboundId:1,inboundTag:'Test',protocol:'vless',port:4001}});
+ const beforeRefs=await db.resellerInbound.findMany({where:{resellerId:b.id}});
+ console.log('PASS standalone OpenVPN sale, no implicit grants, atomic rollback, stale edit, revocation, isolated permissions');
+
  for(const who of [a,b])await api(admin,ad,{op:'grant',owner:who.id,nodes:[1]});
  await api(b,ov,{...create,node:2},403);
  await api(b,ov,{...create,gb:11},409);
@@ -123,6 +158,69 @@ try{
    assert.ok(await modal.getByRole('checkbox').first().isChecked());
    assert.equal(await modal.locator('input[type=password]').inputValue(),'');
    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await settings.keyboard.press('Escape');
+   await modal.waitFor({state:'hidden'});
+   const edit=async()=>{
+    await settings.locator('tr').filter({hasText:'two'}).getByTitle('ویرایش',{exact:true}).click();
+    await modal.getByText('نودهای مجاز OpenVPN',{exact:true}).scrollIntoViewIfNeeded();
+   };
+   const box=name=>modal.getByRole('checkbox',{name:'OpenVPN · Test '+name,exact:true});
+   const apply=async()=>{
+    const req=settings.waitForRequest(r=>r.method()==='PUT' && r.url().endsWith('/admin/resellers/'+b.id));
+    await modal.getByRole('button',{name:'ذخیره تغییرات',exact:true}).click();
+    const payload=(await req).postDataJSON();
+    assert.deepEqual(Object.keys(payload),['openvpn']);
+    await modal.waitFor({state:'hidden'});
+   };
+   await edit();
+   assert.ok(await box('A').isChecked());assert.ok(!await box('B').isChecked());
+   await box('B').click();
+   assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   if(process.env.PV_OV_SHOT){
+    await modal.getByText('نودهای مجاز OpenVPN',{exact:true}).evaluate(el=>el.scrollIntoView({block:'center'}));
+    await settings.screenshot({path:process.env.PV_OV_SHOT,animations:'disabled'});
+   }
+   await apply();
+   assert.deepEqual((await api(b,ov)).nodes,[n1,n2]);
+   assert.deepEqual((await api(a,ov)).nodes,[n1]);
+   await settings.setViewportSize({width:1440,height:900});
+   await edit();
+   assert.ok(await box('B').isChecked());
+   await box('B').click();
+   settings.once('dialog',d=>d.accept());
+   await apply();
+   assert.deepEqual((await api(b,ov)).nodes,[n1]);
+   assert.deepEqual(await db.resellerInbound.findMany({where:{resellerId:b.id}}),beforeRefs);
+   assert.equal((await api(b,ov)).remaining,5);
+   await settings.setViewportSize({width:320,height:780});
+   await settings.getByRole('button',{name:'نماینده جدید',exact:true}).click();
+   await box('A').scrollIntoViewIfNeeded();
+   assert.ok(!await box('A').isChecked() && !await box('B').isChecked());
+   assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   console.log('PASS inline node selection, saved grants, unchanged X-UI and balance, opt-in mobile defaults');
+   await box('B').click();
+   await modal.getByPlaceholder('Reseller1').fill('ov_mobile');
+   await modal.locator('input[type=password]').fill(randomUUID());
+   await modal.getByRole('button',{name:'ایجاد نماینده',exact:true}).click();
+   await modal.waitFor({state:'hidden'});
+   const mobile=await db.reseller.findUniqueOrThrow({where:{username:'ov_mobile'},include:{inbounds:true}});
+   assert.equal(mobile.inbounds.length,0);
+   assert.deepEqual((await api(mobile,ov)).nodes,[n2]);
+   const newContext=await browser.newContext({viewport:{width:320,height:790}});
+   await newContext.addCookies([{name:'rp_session',url:origin,value:cookie(mobile).split('=')[1]}]);
+   const mobilePage=await newContext.newPage();mobilePage.setDefaultTimeout(9000);await mobilePage.goto(origin);
+   await mobilePage.getByRole('button',{name:'OpenVPN',exact:true}).click();
+   const sale=mobilePage.getByRole('dialog');
+   await sale.locator('select').waitFor();
+   assert.deepEqual(await sale.locator('select option').allTextContents(),['Test B']);
+   await sale.getByLabel('نام کاربر',{exact:true}).fill('only_test');
+   await sale.getByLabel('حجم (گیگابایت)',{exact:true}).fill('3');
+   await sale.getByRole('button',{name:'ساخت اشتراک OpenVPN',exact:true}).click();
+   await sale.getByText('only_test',{exact:true}).waitFor();
+   const [profile]=await Promise.all([mobilePage.waitForEvent('download'),sale.getByRole('button',{name:'.ovpn',exact:true}).click()]);
+   assert.equal(profile.suggestedFilename(),'only_test.ovpn');
+   await newContext.close();
+   console.log('PASS mobile create OpenVPN-only seller, issue on its one permitted node, download file');
    await setupContext.close();
    console.log('PASS mobile administrator access list and redacted key');
    for(const width of [320,1440]){

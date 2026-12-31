@@ -19,6 +19,7 @@ export type InboundInfo = {
 export type InboundRefForm = { panelId: string; inboundId: number };
 
 export type ResellerInfo = {
+  openvpnNodes?: import('@/lib/openvpn-client').Location[];
   usageBilling?: boolean;
   usageStopped?: boolean;
   meteredGB?: number | null;
@@ -61,6 +62,7 @@ export type ResellerUserRow = {
 
 export type ResellerPermissions = {
   openvpn?: boolean;
+  v2ray?: boolean;
   usageBilling?: boolean;
   usageBlocked?: boolean;
   multiLocation: boolean;

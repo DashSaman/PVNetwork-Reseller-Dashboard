@@ -15,7 +15,7 @@ for page in "$README" "$ROOT/README.fa.md" "$ROOT/docs/openvpn-reseller.md" "$RO
 done
 for language in '' '.fa'; do
   grep -F "docs/openvpn-reseller$language.md" "$ROOT/README$language.md" >/dev/null || fail "missing guide link"
-  for img in ov-admin.png ov-seller.png; do
+  for img in ov-admin.png ov-inline.png ov-seller.png; do
     test -s "$ROOT/docs/screenshots/$img" || fail "missing $img"
     grep -F "screenshots/$img" "$ROOT/docs/openvpn-reseller$language.md" >/dev/null || fail "missing screenshot reference"
   done

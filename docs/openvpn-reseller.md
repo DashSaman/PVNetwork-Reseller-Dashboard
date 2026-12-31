@@ -28,9 +28,17 @@ An optional portable source installer can be generated from a checkout using `py
 1. Open **Resellers → OpenVPN**. Enter the public HTTPS origin of the OV panel, for example `https://vpn.example.com`. Omit the login path. The subscription URL must use the same origin. Use a valid TLS certificate.
 2. Enter the OV server's existing `MIRZA_API_KEY` from its service configuration into the password field. Only the administrator should handle this key. Do not paste it into chat, documentation, command arguments or Git. This key is separate from both a Telegram bot token and a reseller's sales token.
 3. Select **Test connection and save**. The dashboard reads active nodes. On subsequent refreshes, leave the key blank to keep it. After restoring on a different installation, re-enter the key to authorize that installation.
-4. Select an active reseller. Tick only the allowed nodes and **Save access**. New and existing resellers get no automatic grant. Removing a grant blocks downloads and schedules the affected accounts for suspension. Regranting access requires reviewing and manually re-enabling those accounts.
+## Choose nodes per reseller
 
-The example below grants only **Test A** to the synthetic reseller **two**.
+1. Close the connection dialog. On **Resellers**, use the pencil beside a reseller or select **New reseller**.
+2. Under **Allowed OpenVPN nodes** above the inbound list, select each permitted node. Leave the 3x-ui inbounds empty when creating an OpenVPN-only reseller.
+3. Save the form. The OpenVPN badge beside the reseller name shows the number of permitted nodes. Reopen **My users** in the reseller dashboard to see the new access.
+
+![Reseller form with two OpenVPN nodes and one separate 3x-ui inbound](screenshots/ov-inline.png)
+
+New and existing resellers get no automatic grant. Removing a grant blocks downloads and schedules the affected accounts for suspension. Regranting access requires reviewing and manually re-enabling those accounts.
+
+The **OpenVPN** connection dialog can still edit the same permissions via **Save access**. The example below grants only **Test A** to the synthetic reseller **two**.
 
 ![Administrator selecting one permitted OpenVPN node](screenshots/ov-admin.png)
 

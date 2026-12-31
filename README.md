@@ -19,7 +19,7 @@ The installer does not install 3x-ui, Xray, or Caddy. It also does not install a
 ## Give a reseller access
 
 1. For V2Ray, open **Settings and panels**, add a 3x-ui panel, test it and save. Assign its inbounds from **Resellers**.
-2. For OpenVPN, open **Resellers → OpenVPN** and verify the OV panel's HTTPS origin and integration key. Choose one reseller, tick only the allowed nodes and save.
+2. For OpenVPN, open **Resellers → OpenVPN** and verify the OV panel's HTTPS origin and integration key. Create or edit a reseller, tick the permitted **Allowed OpenVPN nodes** above the inbound list and save. For an OpenVPN-only reseller, leave the 3x-ui inbounds empty.
 3. Under **My users**, the reseller can issue a V2Ray subscription or open **OpenVPN**, select a permitted location and download the customer's `.ovpn` profile. [See both screens and the shared billing example](docs/openvpn-reseller.md).
 
 ## Bulk extension and backups

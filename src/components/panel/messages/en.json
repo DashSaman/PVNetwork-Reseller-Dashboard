@@ -1749,5 +1749,14 @@
   "مدت (روز)": "Duration (days)",
   "ساخت اشتراک OpenVPN": "Create OpenVPN subscription",
   "اعتبار یا آمار مصرف را بررسی کنید.": "Check the balance or usage readings.",
-  "بررسی مجدد": "Check again"
+  "بررسی مجدد": "Check again",
+  "نودهای مجاز OpenVPN": "Allowed OpenVPN nodes",
+  "حداقل یک اینباند یا نود OpenVPN انتخاب کنید.": "Select at least one inbound or OpenVPN node.",
+  "از دکمهٔ OpenVPN بالای فهرست نماینده‌ها، اتصال را بررسی کنید.": "Check the connection using OpenVPN above the reseller list.",
+  "برای ساخت و دریافت فایل اشتراک، OpenVPN را باز کنید.": "Open OpenVPN to create a subscription and download its profile.",
+  "هنوز دسترسی فروش برای شما انتخاب نشده است.": "You have no sales permissions yet.",
+  "نود در دسترس نیست": "Node unavailable",
+  "فهرست نودهای OpenVPN معتبر نیست.": "Invalid OpenVPN node list.",
+  "دسترسی OpenVPN تغییر کرده است. فهرست نماینده‌ها را دوباره باز کنید.": "OpenVPN permissions changed. Reopen the reseller list.",
+  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "The OpenVPN node changed or is unavailable. Refresh the list."
 }

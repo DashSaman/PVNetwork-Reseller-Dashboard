@@ -1,3 +1,4 @@
+import { canSellOpenVPN } from './openvpn-client';
 import { accounts, summary, sampleOpenVPN, enforceOpenVPN } from './openvpn-ledger';
 import { readMembershipPage } from './membership-state';
 import { deliverCreditAlerts } from './credit-alerts';
@@ -38,7 +39,8 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
     const scoped = scopeBridgeBundles(snapshot.stale || snapshot.pending ? [] : snapshot.panels, identities);
     const byAccount = indexScopedPanels(scoped);
     const ov = summary(await accounts(id));
-    if (!users.length && ov.sold > 0) complete = true;
+    // An OpenVPN-only reseller may not have a controller or a first sale yet.
+    if (!users.length && (ov.sold > 0 || (!complete && await canSellOpenVPN(id)))) complete = true;
     if (!ov.complete) complete = false;
     let activeBytes = ov.used;
     let enabled = false;

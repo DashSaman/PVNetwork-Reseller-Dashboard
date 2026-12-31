@@ -1,3 +1,4 @@
+import { writeGrant, GrantError, type GrantEdit } from '@/lib/openvpn-grants';
 import { NextRequest, NextResponse, after } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/session";
@@ -50,6 +51,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   try {
     const body = (await req.json()) as {
       password?: string;
+      openvpn?: GrantEdit;
       name?: string;
       active?: boolean;
       multiLocation?: boolean;
@@ -86,7 +88,8 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     if (metered && !previous && await db.resellerUser.count({ where: { resellerId: id, trafficGB: 0 } })) {
       return NextResponse.json({ error: 'ابتدا برای اشتراک‌های نامحدود سقف تعیین کنید.' }, { status: 409 });
     }
-    const updateMeter = async (tx: import('@prisma/client').Prisma.TransactionClient) => {
+    const updatePolicies = async (tx: import('@prisma/client').Prisma.TransactionClient) => {
+      if (body.openvpn !== undefined) await writeGrant(tx, id, body.openvpn);
       if (metered && !previous) {
         const value = JSON.stringify({ bytes: Math.round(current.consumedGB * 1073741824), sampledAt: 0, stopped: false });
         await tx.setting.create({ data: { key, value } });
@@ -180,7 +183,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
         });
       }
       await tx.reseller.update({ where: { id }, data });
-      await updateMeter(tx);
+      await updatePolicies(tx);
       await markInboundGrantChange(tx, id);
       scheduled = await scheduleInboundRevocations(tx, id, primary, panelResult.panels);
       });
@@ -188,7 +191,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     } else {
       await db.$transaction(async tx => {
         await tx.reseller.update({ where: { id }, data });
-        await updateMeter(tx);
+        await updatePolicies(tx);
       });
     }
 
@@ -196,12 +199,13 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       actorType: "ADMIN",
       actorName: admin.username,
       action: "ویرایش نماینده",
-      detail: `نماینده ${current.username} به‌روزرسانی شد | روش محاسبه: ${metered ? "مصرف واقعی" : "تخصیص"}${data.trafficPoolGB !== undefined ? ` — اعتبار قبلی ${current.trafficPoolGB}، جدید ${data.trafficPoolGB as number} گیگ` : ""}${current.active !== data.active ? ` — وضعیت از ${current.active?'فعال':'غیرفعال'} به ${data.active?'فعال':'غیرفعال'}` : ''}`,
+      detail: `نماینده ${current.username} به‌روزرسانی شد${body.openvpn ? " | OpenVPN: " + body.openvpn.selected.length : ""} | روش محاسبه: ${metered ? "مصرف واقعی" : "تخصیص"}${data.trafficPoolGB !== undefined ? ` — اعتبار قبلی ${current.trafficPoolGB}، جدید ${data.trafficPoolGB as number} گیگ` : ""}${current.active !== data.active ? ` — وضعیت از ${current.active?'فعال':'غیرفعال'} به ${data.active?'فعال':'غیرفعال'}` : ''}`,
       resellerId: id,
     });
     return NextResponse.json({ ok: true, revocationsScheduled: scheduled });
     });
   } catch (e) {
+    if (e instanceof GrantError) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error("update reseller error:", e);
     return NextResponse.json({ error: "خطا در ویرایش نماینده" }, { status: 500 });
   }

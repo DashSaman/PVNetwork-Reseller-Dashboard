@@ -28,7 +28,7 @@ export function downloadFile(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
 }
 
-export function OpenVPNSettings({ resellers }: { resellers: ResellerInfo[] }) {
+export function OpenVPNSettings({ resellers, onChanged }: { resellers: ResellerInfo[]; onChanged: () => void }) {
   useLanguage();
   const [data, setData] = useState<Settings>();
   const [origin, setOrigin] = useState('');
@@ -43,12 +43,12 @@ export function OpenVPNSettings({ resellers }: { resellers: ResellerInfo[] }) {
   }
   async function load(op?: 'connect' | 'grant') {
     setStatus(''); setBusy(true);
-    const payload = op === 'grant' ? { op, owner, nodes: ids } : { op, origin, key: secret };
+    const payload = op === 'grant' ? { op, owner, nodes: ids, expected: data?.grants[owner] ?? [], selected: data?.nodes.filter(n => ids.includes(n.id)) } : { op, origin, key: secret };
     const result = await api<Settings>(admin, op ? { method: 'POST', body: JSON.stringify(payload) } : undefined);
     setSecret(''); setBusy(false);
     if (!result.data) { setStatus(result.error || t('خطا')); return; }
     setData(result.data); setOrigin(result.data.origin); choose(op ? owner : '', result.data);
-    if (op) setStatus(t('تغییرات ذخیره شد'));
+    if (op) { setStatus(t('تغییرات ذخیره شد')); onChanged(); }
   }
   return <Dialog onOpenChange={open => { setSecret(''); if (open) void load(); }}>
     <DialogTrigger asChild><Button variant="outline"><Server className="size-4" />OpenVPN</Button></DialogTrigger>
@@ -69,7 +69,7 @@ export function OpenVPNSettings({ resellers }: { resellers: ResellerInfo[] }) {
               <input type="checkbox" checked={ids.includes(n.id)} onChange={e => setIds(e.target.checked ? [...ids, n.id] : ids.filter(x => x !== n.id))} /><bdi className="break-all">{n.name}</bdi>
             </label>)}
             <Button variant="outline" onClick={() => {
-              if (data.grants[owner]?.some(g => !ids.includes(g.id)) && !window.confirm(t('دسترسی حذف و اشتراک‌های مربوط متوقف شوند؟'))) return;
+              if (data.grants[owner]?.some(g => !data.nodes.some(n => n.id === g.id && n.name === g.name && ids.includes(n.id))) && !window.confirm(t('دسترسی حذف و اشتراک‌های مربوط متوقف شوند؟'))) return;
               void load('grant');
             }}>{t('ذخیره دسترسی')}</Button>
           </>}

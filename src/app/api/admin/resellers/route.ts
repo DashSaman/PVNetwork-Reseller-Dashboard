@@ -1,3 +1,5 @@
+import { adminGrants, writeGrant, GrantError, type GrantEdit } from '@/lib/openvpn-grants';
+import { grantKey } from '@/lib/openvpn-client';
 import { billingKey, parseMeter, billingPrefix } from '@/lib/usage-billing';
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -20,15 +22,19 @@ export async function GET() {
       users: { select: { id: true, trafficGB: true } },
     },
   });
+  const { nodes, grants } = await adminGrants();
   const ov = await (await import('@/lib/openvpn-ledger')).ovTotals();
   const meters = new Map((await db.setting.findMany({ where: { key: { startsWith: billingPrefix } } }))
     .map(row => [row.key, parseMeter(row.value)]));
   return NextResponse.json({
+    openvpnNodes: nodes,
     resellers: resellers.map((r) => ({
       id: r.id,
       username: r.username,
       name: r.name,
       active: r.active,
+      allowIpLimit: r.allowIpLimit,
+      openvpnNodes: grants.get(grantKey(r.id)) ?? [],
       multiLocation: r.multiLocation,
       trafficPoolGB: r.trafficPoolGB,
       usageBilling: meters.has(billingKey(r.id)),
@@ -61,6 +67,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       username?: string;
+      active?: boolean;
+      openvpn?: GrantEdit;
       password?: string;
       name?: string;
       multiLocation?: boolean;
@@ -87,8 +95,8 @@ export async function POST(req: NextRequest) {
     )
       .map((r) => ({ panelId: r.panelId || "", inboundId: Number(r.inboundId) }))
       .filter((r) => Number.isFinite(r.inboundId));
-    if (refs.length === 0) {
-      return NextResponse.json({ error: "حداقل یک اینباند باید برای نماینده انتخاب شود" }, { status: 400 });
+    if (!refs.length && !body.openvpn?.selected?.length) {
+      return NextResponse.json({ error: "حداقل یک اینباند یا نود OpenVPN انتخاب کنید." }, { status: 400 });
     }
 
     // بررسی تکراری بودن نام کاربری (بدون حساسیت به حروف بزرگ/کوچک)
@@ -100,9 +108,9 @@ export async function POST(req: NextRequest) {
 
     // متادیتای اینباندها از همه پنل‌ها (در صورت دسترس بودن)
     const { getAllPanelInboundsFresh } = await import("@/lib/panel-manager");
-    const panelResult = await getAllPanelInboundsFresh();
+    const panelResult = refs.length ? await getAllPanelInboundsFresh() : null;
     const metaMap = new Map<string, { tag: string; protocol: string; port: number; remark: string }>();
-    if (panelResult.ok) {
+    if (panelResult?.ok) {
       for (const p of panelResult.panels) {
         for (const i of p.inbounds) {
           metaMap.set(`${p.panelId}::${i.id}`, { tag: i.tag, protocol: i.protocol, port: i.port, remark: i.remark });
@@ -124,6 +132,7 @@ export async function POST(req: NextRequest) {
       const reseller = await tx.reseller.create({
         data: {
           username,
+          active: body.active ?? true,
           password,
           name: body.name?.trim() || null,
           multiLocation: !!body.multiLocation,
@@ -149,6 +158,7 @@ export async function POST(req: NextRequest) {
           },
         },
       });
+      if (body.openvpn !== undefined) await writeGrant(tx, reseller.id, body.openvpn);
       if (metered) {
         // This account has no existing subscriptions or historical usage.
         const value = JSON.stringify({ bytes: 0, sampledAt: Date.now(), stopped: false });
@@ -161,11 +171,12 @@ export async function POST(req: NextRequest) {
       actorType: "ADMIN",
       actorName: admin.username,
       action: "ایجاد نماینده",
-      detail: `نماینده ${username} — پول: ${trafficPoolGB > 0 ? `${trafficPoolGB} گیگ` : "نامحدود"} — ${metered ? "مصرف واقعی" : "تخصیص"} — ${refs.length} اینباند`,
+      detail: `نماینده ${username} — پول: ${trafficPoolGB > 0 ? `${trafficPoolGB} گیگ` : "نامحدود"} — ${metered ? "مصرف واقعی" : "تخصیص"} — ${refs.length} اینباند — OpenVPN: ${body.openvpn?.selected.length ?? 0}`,
       resellerId: reseller.id,
     });
     return NextResponse.json({ ok: true, id: reseller.id });
   } catch (e) {
+    if (e instanceof GrantError) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error("create reseller error:", e);
     return NextResponse.json({ error: "خطا در ایجاد نماینده" }, { status: 500 });
   }

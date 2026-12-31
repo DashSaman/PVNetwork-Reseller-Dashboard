@@ -1749,5 +1749,14 @@
   "مدت (روز)": "Süre (gün)",
   "ساخت اشتراک OpenVPN": "OpenVPN aboneliği oluştur",
   "اعتبار یا آمار مصرف را بررسی کنید.": "Bakiyeyi veya kullanım verilerini kontrol edin.",
-  "بررسی مجدد": "Tekrar kontrol et"
+  "بررسی مجدد": "Tekrar kontrol et",
+  "نودهای مجاز OpenVPN": "İzin verilen OpenVPN düğümleri",
+  "حداقل یک اینباند یا نود OpenVPN انتخاب کنید.": "En az bir inbound veya OpenVPN düğümü seçin.",
+  "از دکمهٔ OpenVPN بالای فهرست نماینده‌ها، اتصال را بررسی کنید.": "Bayi listesinin üstündeki OpenVPN düğmesiyle bağlantıyı kontrol edin.",
+  "برای ساخت و دریافت فایل اشتراک، OpenVPN را باز کنید.": "Abonelik oluşturmak ve profili indirmek için OpenVPN’i açın.",
+  "هنوز دسترسی فروش برای شما انتخاب نشده است.": "Henüz satış yetkiniz yok.",
+  "نود در دسترس نیست": "Düğüm kullanılamıyor",
+  "فهرست نودهای OpenVPN معتبر نیست.": "OpenVPN düğüm listesi geçersiz.",
+  "دسترسی OpenVPN تغییر کرده است. فهرست نماینده‌ها را دوباره باز کنید.": "OpenVPN izinleri değişti. Bayi listesini yeniden açın.",
+  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "OpenVPN düğümü değişti veya kullanılamıyor. Listeyi yenileyin."
 }

@@ -1,3 +1,4 @@
+import { writeGrant, GrantError } from '@/lib/openvpn-grants';
 import { db } from '@/lib/db';
 import { operationInstallation } from '@/lib/operation-installation';
 import { requireAdmin } from '@/lib/session';
@@ -49,8 +50,22 @@ export async function POST(req: Request) {
       if (!owner) return fail('نماینده فعال نیست', 409);
       const allowed = existing.nodes.filter(n => body.nodes.includes(n.id));
       if (allowed.length !== body.nodes.length) return fail('نود انتخابی معتبر نیست');
-      const key = grantKey(owner.id), value = JSON.stringify(allowed);
-      await db.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+      try {
+        await db.$transaction(async tx => {
+          // Keep existing API clients that sent only numeric node IDs working.
+          const current = await tx.setting.findUnique({ where: { key: grantKey(owner.id) } });
+          const expected = body.expected === undefined ? JSON.parse(current?.value ?? '[]') : body.expected;
+          const selected = body.selected === undefined ? allowed : body.selected;
+          if (!Array.isArray(selected) || selected.length !== allowed.length ||
+            selected.some(n => !allowed.some(a => a.id === n?.id && a.name === n?.name))) {
+            throw new GrantError('نود انتخابی معتبر نیست');
+          }
+          await writeGrant(tx, owner.id, { expected, selected });
+        });
+      } catch (e) {
+        if (e instanceof GrantError) return fail(e.message, e.status);
+        throw e;
+      }
       await logActivity({ actorType: 'ADMIN', actorName: admin.username, resellerId: owner.id,
         action: 'دسترسی OpenVPN', detail: owner.username + ' | ' + allowed.length });
       return view(existing);

@@ -1124,9 +1124,9 @@ function UsersTab({
           </Button>
           <Button variant="outline" onClick={() => setExtensionOpen(true)}>{uiText("افزایش گروهی حجم و زمان")}</Button>
           {permissions.openvpn && <OpenVPNUsers reload={reload} />}
-          <Button onClick={() => { setCreateOpen(true); void refreshInbounds(); }} className="brand-gradient text-white hover:opacity-90 font-bold">
+          {permissions.v2ray !== false && <Button onClick={() => { setCreateOpen(true); void refreshInbounds(); }} className="brand-gradient text-white hover:opacity-90 font-bold">
             <Plus className="h-4 w-4" /> {uiText("کاربر جدید")}{permissions.openvpn && " · V2Ray"}
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -1137,7 +1137,7 @@ function UsersTab({
       </CustomerToolsBar>
       {groupsError && <p role="status" className="text-xs text-muted-foreground">{uiText(groupsError)}</p>}
       {tools.error && <p role="status" className="text-xs text-muted-foreground">{uiText(tools.error)}</p>}
-      {panelError && (
+      {panelError && (permissions.v2ray !== false || users.length > 0) && (
         <p role="status" className={`text-sm border rounded-md px-3 py-2 ${livePending ? 'text-muted-foreground' : 'tone-danger'}`}>{uiText(panelError)}</p>
       )}
       {extensionOpen && <BulkExtensionDialog scope="reseller" reseller={{ id: session.uid, username: session.username }} onClose={() => setExtensionOpen(false)} onUpdated={reload} />}
@@ -1150,7 +1150,9 @@ function UsersTab({
             </div>
           ) : filtered.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
-              {users.length === 0 ? uiText("هنوز کاربری نساخته‌اید. با دکمه «کاربر جدید» شروع کنید.") : uiText("نتیجه‌ای برای جستجو پیدا نشد.")}
+              {users.length === 0 && permissions.v2ray === false
+                ? permissions.openvpn ? uiText("برای ساخت و دریافت فایل اشتراک، OpenVPN را باز کنید.") : uiText("هنوز دسترسی فروش برای شما انتخاب نشده است.")
+                : users.length === 0 ? uiText("هنوز کاربری نساخته‌اید. با دکمه «کاربر جدید» شروع کنید.") : uiText("نتیجه‌ای برای جستجو پیدا نشد.")}
             </div>
           ) : (
             <div className="pv-records">

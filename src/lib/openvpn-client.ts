@@ -23,10 +23,14 @@ export async function connection(): Promise<Connection | null> {
 }
 
 export async function granted(owner: string, config: Connection | null) {
-  if (!config) return [];
+  if (!config?.installation || config.installation !== operationInstallation()) return [];
   const row = await db.setting.findUnique({ where: { key: grantKey(owner) } });
   const nodes: Location[] = JSON.parse(row?.value ?? '[]');
   return config.nodes.filter(n => nodes.some(g => g.id === n.id && g.name === n.name));
+}
+
+export async function canSellOpenVPN(owner: string) {
+  return (await granted(owner, await connection())).length > 0;
 }
 
 // Fixed local executable, no shell, no inherited application secrets or proxies.
