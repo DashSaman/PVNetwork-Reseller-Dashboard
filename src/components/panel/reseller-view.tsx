@@ -382,6 +382,7 @@ export function ResellerView({ session, onLogout }: { session: Session; onLogout
 type StatsCharts = {
   trafficByInbound: { tag: string; usedGB: number; totalGB: number }[];
   usersPerInbound: { tag: string; users: number }[];
+  locationCoverage?: { unattributedGB: number; unattributedUsers: number };
   topUsers: { email: string; name: string | null; usedGB: number; totalGB: number }[];
   statusBreakdown: { name: string; value: number }[];
 };
@@ -430,12 +431,49 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
           <CardContent className="p-5">
             <h3 className="font-bold text-sm flex items-center gap-2 mb-4">
               <Globe className="h-4 w-4 text-[var(--brand-orange)]" />
-              {uiText("مصرف ترافیک به تفکیک لوکیشن (گیگابایت)")}
+              {uiText("مصرف اشتراک‌ها بر اساس لوکیشن")}
             </h3>
-            {!liveAvailable || (charts?.trafficByInbound.length || 0) === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? uiText('داده مصرفی موجود نیست') : unavailableText}</p>
+            {!liveAvailable || !charts?.locationCoverage ? (
+              <p role="status" className="text-sm text-muted-foreground py-16 text-center">{unavailableText}</p>
             ) : (
-              <TrafficChart rows={charts!.trafficByInbound} />
+              <div className="space-y-4" data-location-usage>
+                {charts.locationCoverage.unattributedUsers > 0 && (
+                  <div className="rounded-xl border border-border bg-muted/40 p-4" data-location-shared>
+                    <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
+                      <span className="font-semibold">{uiText("مصرف بدون تفکیک لوکیشن")}</span>
+                      <span className="text-muted-foreground">{uiText("{0} اشتراک", faNum(charts.locationCoverage.unattributedUsers))}</span>
+                    </div>
+                    <strong className="my-2 inline-block text-xl tabular-nums text-[var(--brand-deep)]" dir="ltr">
+                      {faNum(charts.locationCoverage.unattributedGB)} GB
+                    </strong>
+                    <p className="text-xs leading-6 text-muted-foreground">
+                      {uiText("برای این اشتراک‌ها فقط مصرف کل ثبت شده است. این مقدار یک بار در مصرف کل شما حساب شده است.")}
+                    </p>
+                  </div>
+                )}
+                {charts.trafficByInbound.length > 0 ? (
+                  <div className="space-y-3">
+                    <p className="text-xs font-medium text-muted-foreground">{uiText("مصرف اشتراک‌های تک‌لوکیشن در هر پنل")}</p>
+                    <TrafficChart rows={charts.trafficByInbound} />
+                  </div>
+                ) : charts.locationCoverage.unattributedUsers === 0 && (
+                  <p className="text-sm text-muted-foreground py-10 text-center">{uiText("داده مصرفی موجود نیست")}</p>
+                )}
+                {charts.usersPerInbound.length > 0 && (
+                  <details className="border-t border-border pt-3">
+                    <summary className="cursor-pointer py-2 text-sm font-medium">{uiText("تعداد اشتراک‌ها در هر لوکیشن")}</summary>
+                    <p className="mb-2 text-xs text-muted-foreground">{uiText("هر اشتراک ممکن است در چند لوکیشن عضو باشد.")}</p>
+                    <ul className="divide-y divide-border">
+                      {charts.usersPerInbound.map(({tag, users}, i) => (
+                        <li key={i} className="flex items-center justify-between gap-2 py-2 text-xs">
+                          <bdi className="min-w-0 break-words">{tag}</bdi>
+                          <strong className="shrink-0 tabular-nums">{faNum(users)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
             )}
           </CardContent>
         </Card>

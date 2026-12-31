@@ -59,7 +59,8 @@ const routes = {
   "/reseller/customer-tools":{users:observations}, "/reseller/customer-tools/status":{batch:null},
   "/reseller/subscription-groups":{groups:[{id:"g1",name:"Studio",emails:[users[2].email]}]},
   "/reseller/stats":{stats:{...permissions,usersCount:8,activeUsers:7,expiredUsers:0,inboundsCount:5},trafficLedger:rows[0],
-    charts:{trafficByInbound:traffic,topUsers:users,statusBreakdown:[{name:"فعال",value:7},{name:"غیرفعال",value:1}]}},
+    charts:{trafficByInbound:traffic.slice(0,2),locationCoverage:{unattributedGB:34.91,unattributedUsers:4},
+      usersPerInbound:traffic.map(({tag,clients})=>({tag,users:clients})),topUsers:users,statusBreakdown:[{name:"فعال",value:7},{name:"غیرفعال",value:1}]}},
   "/reseller/server-status":{ok:true,up:1500000,down:700000,cpu:17,memUsed:2**30,memTotal:4*2**30,tcpCount:45,xrayRunning:true},
   "/reseller/whitelabel":{whitelabel:saved}, "/reseller/operations":{operations:[]},
   "/reseller/support-members":{members:[]}, "/reseller/support-contact":{username:""},
@@ -240,6 +241,15 @@ async function scenario(browser,role,width,locale,dark) {
       if(id==="stats"){
         await page.locator(".pv-speed .recharts-surface").first().waitFor();
         await page.locator(".pv-breakdown .pv-wheel").waitFor();
+        const locations=page.locator("[data-location-usage]");
+        await locations.locator("[data-location-shared]").waitFor();
+        await locations.locator(".pv-ranks li").first().waitFor();
+        assert.equal(await locations.locator(".pv-ranks li").count(),2);
+        await locations.locator("summary").click();
+        assert.equal(await locations.locator("details li").count(),5);
+        assert.doesNotMatch(await locations.locator("details").innerText(),/GB/);
+        assert.equal(await locations.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+        await locations.locator("summary").click();
         const freeze=page.locator(".pv-freeze");
         await freeze.click();
         assert.equal(await page.locator(".pv-speed").getAttribute("data-paused"),"true");

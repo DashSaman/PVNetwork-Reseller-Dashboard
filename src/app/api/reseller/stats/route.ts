@@ -40,14 +40,32 @@ export async function GET() {
   let totalQuotaGB = 0;
 
   const trafficByInbound: { tag: string; usedGB: number; totalGB: number }[] = [];
+  const unattributedUsers = new Set<string>();
+  let unattributedBytes = 0;
   const topUsers: { email: string; name: string | null; usedGB: number; totalGB: number }[] = [];
   const usersPerInbound: { tag: string; users: number }[] = [];
 
   if (panelResult.ok) {
     const trackedMap = new Map(tracked.map((t) => [t.email, t]));
-    const scopedPanels = scopeBridgeBundles(panelResult.panels, new Map(tracked.map(user => [user.email, {
-      subId: user.subId, panelIds: new Set(parseInboundRefs(user.inboundIds, user.panelId || primaryPanelId).map(ref => ref.panelId)),
-    }])));
+    const grants = new Map<string, Set<number>>();
+    for (const grant of reseller.inbounds) {
+      const id = grant.panelId || primaryPanelId;
+      const allowed = grants.get(id) ?? new Set<number>();
+      allowed.add(grant.inboundId);
+      grants.set(id, allowed);
+    }
+    const selected = new Map<string, Map<string, Set<number>>>();
+    const identities = new Map(tracked.map(user => {
+      const byPanel = new Map<string, Set<number>>();
+      for (const ref of parseInboundRefs(user.inboundIds, user.panelId || primaryPanelId)) {
+        const ids = byPanel.get(ref.panelId) ?? new Set<number>();
+        ids.add(ref.inboundId);
+        byPanel.set(ref.panelId, ids);
+      }
+      selected.set(user.email, byPanel);
+      return [user.email, { subId: user.subId, panelIds: new Set(byPanel.keys()) }] as const;
+    }));
+    const scopedPanels = scopeBridgeBundles(panelResult.panels, identities);
 
     // مصرف واقعی هر کاربر = جمع مصرف به تفکیک پنل (داخل پنل: بیشینه بین اینباندها)
     const usagePerEmail = new Map<string, { used: number; total: number }>();
@@ -55,18 +73,33 @@ export async function GET() {
 
     for (const bundle of scopedPanels) {
       const panelStatByEmail = new Map<string, { used: number; total: number }>();
+      // 3x-ui backfills the same per-email counter onto sibling inbounds.
+      // Its inboundId identifies the home row, not the path the bytes took.
+      const observed = new Map<string, number | null>();
+      const locations = new Map<number, { tag: string; members: Set<string>; used: number | null }>();
       for (const inb of bundle.inbounds) {
-        let inboundUsed = 0;
-        let inboundUsers = 0;
+        const allowed = inb.id > 0 && grants.get(bundle.panelId)?.has(inb.id);
         // Keep the first matching profile, just like Array.find on duplicate records.
         const firstClient = new Map<string, (typeof inb.clients)[number]>();
         for (const client of inb.clients) {
-          if (!firstClient.has(client.email)) firstClient.set(client.email, client);
+          const email = client.email;
+          if (firstClient.has(email)) continue;
+          firstClient.set(email, client);
+          // Count memberships even if only one replica included a traffic sample.
+          if (!observed.has(email)) observed.set(email, inb.id);
+          else if (observed.get(email) !== inb.id) observed.set(email, null);
+          if (!allowed || !selected.get(email)?.get(bundle.panelId)?.has(inb.id)) continue;
+          let location = locations.get(inb.id);
+          if (!location) {
+            location = { tag: publicLocationLabel(inb.remark || inb.tag, bundle.panelName), members: new Set(), used: null };
+            locations.set(inb.id, location);
+          }
+          location.members.add(email);
         }
         for (const stat of inb.clientStats) {
           if (!trackedMap.has(stat.email)) continue;
           const usedBytes = (stat.up || 0) + (stat.down || 0);
-          inboundUsed += usedBytes;
+          if (stat.inboundId && stat.inboundId !== inb.id) observed.set(stat.email, null);
           const prev = panelStatByEmail.get(stat.email);
           if (!prev || usedBytes > prev.used) {
             panelStatByEmail.set(stat.email, { used: usedBytes, total: 0 });
@@ -80,24 +113,26 @@ export async function GET() {
             state.expiryTime = Math.max(state.expiryTime, client.expiryTime || 0);
             status.set(stat.email, state);
           }
-          inboundUsers++;
-        }
-        if (inboundUsers > 0) {
-          trafficByInbound.push({
-            tag: publicLocationLabel(inb.remark || inb.tag, bundle.panelName),
-            usedGB: Math.round((inboundUsed / 1073741824) * 100) / 100,
-            totalGB: 0,
-          });
-          usersPerInbound.push({
-            tag: publicLocationLabel(inb.remark || inb.tag, bundle.panelName),
-            users: inboundUsers,
-          });
         }
       }
-      // جمع بین پنل‌ها
+      // Partition the canonical bytes exactly once per customer and panel.
+      // A stale, revoked or ambiguous membership cannot establish a location.
       for (const [email, s] of panelStatByEmail) {
+        const id = observed.get(email);
+        const refs = selected.get(email)?.get(bundle.panelId);
+        const location = id && refs?.size === 1 && refs.has(id) ? locations.get(id) : undefined;
+        if (location?.members.has(email)) {
+          location.used = (location.used ?? 0) + s.used;
+        } else {
+          unattributedBytes += s.used;
+          unattributedUsers.add(email);
+        }
         const prev = usagePerEmail.get(email) || { used: 0, total: 0 };
         usagePerEmail.set(email, { used: prev.used + s.used, total: Math.max(prev.total, s.total) });
+      }
+      for (const { tag, members, used } of locations.values()) {
+        usersPerInbound.push({ tag, users: members.size });
+        if (used !== null) trafficByInbound.push({ tag, usedGB: Math.round(used / 2 ** 30 * 100) / 100, totalGB: 0 });
       }
     }
 
@@ -144,6 +179,10 @@ export async function GET() {
     },
     charts: {
       trafficByInbound,
+      locationCoverage: {
+        unattributedGB: Math.round(unattributedBytes / 2 ** 30 * 100) / 100,
+        unattributedUsers: unattributedUsers.size,
+      },
       usersPerInbound,
       topUsers: topUsers.slice(0, 6),
       statusBreakdown: [

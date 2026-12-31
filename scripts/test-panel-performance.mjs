@@ -119,29 +119,91 @@ test('chart uses the first profile in an inbound, highest counter per panel, and
     { email: 'one', subId: 's1', totalGB: GB, enable: false },
     { email: 'two', subId: 's2', totalGB: 10 * GB, enable: false },
   ];
-  const inbound = (a,b) => ({ clients, tag: 'test', clientStats: [
+  const inbound = (id,a,b) => ({ id, clients, tag: 'test', clientStats: [
     { email: 'one', up: 0, down: a * GB }, { email: 'two', up: 0, down: b * GB },
   ] });
   const panels = [
-    { panelId: 'A', inbounds: [inbound(2, 1), inbound(3, 1)] },
-    { panelId: 'B', inbounds: [inbound(2, 99)] },
+    { panelId: 'A', inbounds: [inbound(1, 2, 1), inbound(2, 3, 1)] },
+    { panelId: 'B', inbounds: [inbound(1, 2, 99)] },
   ];
   const api = moduleWithMocks('src/app/api/reseller/stats/route.ts', {
     'next/server': { NextResponse: { json: body => body } },
     '@/lib/db': { db: { resellerUser: { findMany: async () => tracked }, panelConfig: { findFirst: async () => null } } },
     '@/lib/session': { requireReseller: async () => ({ uid: 'r' }) },
-    '@/lib/reseller-helpers': { getResellerWithAccess: async () => ({ id: 'r', inbounds: [] }),
+    '@/lib/reseller-helpers': { getResellerWithAccess: async () => ({ id: 'r', inbounds: [ref(1),ref(2),ref(1,'B')] }),
       parseInboundRefs: value => JSON.parse(value) },
     '@/lib/bridge-snapshot': { scopeBridgeBundles },
     '@/lib/panel-manager': { getAllPanelInboundsForUi: async () => ({ ok: true, panels, errors: [] }) },
     '@/lib/reseller-presentation': { publicLocationLabel: tag => tag },
     '@/lib/admin-traffic-ledger': { getAdminTrafficLedger: async () => ({ resellers: [] }) },
   });
-  for (const user of tracked) user.inboundIds = JSON.stringify([...user.panelIds].map(panelId => ({panelId})));
+  for (const user of tracked) user.inboundIds = JSON.stringify([...user.panelIds].flatMap(id => id==='A' ? [ref(1),ref(2)] : [ref(1,id)]));
   const { stats, charts } = await api.GET();
   assert.deepEqual([stats.activeUsers, stats.expiredUsers, stats.disabledUsers], [1, 0, 1]);
   assert.equal(stats.totalUsedGB, 6);
   assert.equal(stats.totalQuotaGB, 16);
   assert.deepEqual(charts.topUsers.map(row => row.usedGB), [5, 1]);
   assert.deepEqual(charts.usersPerInbound.map(row => row.users), [2,2,1]);
+});
+
+async function locationStats({tracked,panels,grants,stale=false}) {
+  const api = moduleWithMocks('src/app/api/reseller/stats/route.ts', {
+    'next/server': { NextResponse: { json: body => body } },
+    '@/lib/db': { db: { resellerUser: { findMany: async () => tracked }, panelConfig: { findFirst: async () => ({ id:'A' }) } } },
+    '@/lib/session': { requireReseller: async () => ({ uid:'r' }) },
+    '@/lib/reseller-helpers': {
+      getResellerWithAccess: async () => ({ id:'r', inbounds:grants }),
+      parseInboundRefs: raw => JSON.parse(raw),
+    },
+    '@/lib/bridge-snapshot': { scopeBridgeBundles },
+    '@/lib/panel-manager': { getAllPanelInboundsForUi: async () => ({ ok:true, panels, errors:[], stale }) },
+    '@/lib/reseller-presentation': { publicLocationLabel: tag => tag },
+    '@/lib/admin-traffic-ledger': { getAdminTrafficLedger: async () => ({ resellers:[{id:'r',usageKnownUsers:tracked.length}] }) },
+  });
+  return api.GET();
+}
+
+const ref = (inboundId,panelId='A') => ({inboundId,panelId});
+const member = (email,...refs) => ({ email, subId:'id-'+email, inboundIds: JSON.stringify(refs) });
+const inboundWith = (id, entries, tag='Loc-'+id) => ({
+  id, tag, up:4000 * 2**30, down:5000 * 2**30,
+  clients:entries.map(([email])=>({email,subId:'id-'+email,enable:true})),
+  clientStats:entries.filter(([,gb])=>gb!=null).map(([email,gb,origin])=>({
+    email, inboundId:origin, up:0, down:Math.round(gb*2**30),
+  })),
+});
+
+test('one shared 702.01 GB counter on fourteen locations is reported once, never attributed by home ID', async()=>{
+  const refs=Array.from({length:14},(_,i)=>ref(i+1));
+  const result=await locationStats({
+    tracked:[member('shared',...refs)], grants:refs,
+    panels:[{panelId:'A',inbounds:refs.map(r=>inboundWith(r.inboundId,[['shared',702.01,1],['foreign',500]]))}],
+  });
+  assert.equal(result.stats.totalUsedGB,702.01);
+  assert.deepEqual(result.charts.trafficByInbound,[]);
+  assert.deepEqual(result.charts.locationCoverage,{unattributedGB:702.01,unattributedUsers:1});
+  assert.equal(result.charts.usersPerInbound.length,14);
+  assert.equal(result.charts.topUsers.length,1);
+});
+
+test('independent counters, duplicate rows, differing copies, revoked grants and partial memberships',async()=>{
+  const a=ref(1), b=ref(2), c=ref(1,'B'), denied=ref(3);
+  const input={
+    tracked:[member('mixed',a,b,c),member('solo',a),member('equal',b),member('missing',a,b),
+      member('revoked',denied),member('moved',a),member('home',a)],
+    grants:[a,b,c],panels:[
+      {panelId:'A',inbounds:[
+        inboundWith(1,[['mixed',8],['solo',3],['solo',3],['missing',2],['moved',1],['home',2,3]]),
+        inboundWith(2,[['mixed',9],['equal',3],['missing',null],['moved',null]]),
+        inboundWith(3,[['revoked',4]],'private-location')]},
+      {panelId:'B',inbounds:[inboundWith(1,[['mixed',5],['solo',88]],'Other')]},
+    ],
+  };
+  const {charts,stats}=await locationStats(input);
+  assert.equal(stats.totalUsedGB,29);
+  assert.deepEqual(charts.trafficByInbound.map(({tag,usedGB})=>[tag,usedGB]),[['Loc-1',3],['Loc-2',3],['Other',5]]);
+  assert.deepEqual(charts.locationCoverage,{unattributedGB:18,unattributedUsers:5});
+  assert.ok(!JSON.stringify(charts).includes('private-location'));
+  assert.equal(charts.usersPerInbound.find(r=>r.tag==='Loc-1').users,5);
+  assert.equal((await locationStats({...input,stale:true})).stats.liveAvailable,false);
 });

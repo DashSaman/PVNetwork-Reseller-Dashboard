@@ -1720,5 +1720,12 @@
   "لوکیشن‌ها و تونل‌ها": "Locations & tunnels",
   "جستجو": "Search",
   "مرتب‌سازی": "Sort by",
-  "نام": "Name"
+  "نام": "Name",
+  "مصرف اشتراک‌ها بر اساس لوکیشن": "Subscription usage by location",
+  "مصرف بدون تفکیک لوکیشن": "Usage without a location breakdown",
+  "{0} اشتراک": "{0} subscriptions",
+  "برای این اشتراک‌ها فقط مصرف کل ثبت شده است. این مقدار یک بار در مصرف کل شما حساب شده است.": "Only total usage is available for these subscriptions. It is counted once in your total.",
+  "مصرف اشتراک‌های تک‌لوکیشن در هر پنل": "Usage of subscriptions with one location per panel",
+  "تعداد اشتراک‌ها در هر لوکیشن": "Subscriptions per location",
+  "هر اشتراک ممکن است در چند لوکیشن عضو باشد.": "One subscription can belong to several locations."
 }

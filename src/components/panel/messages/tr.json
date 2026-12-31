@@ -1720,5 +1720,12 @@
   "لوکیشن‌ها و تونل‌ها": "Konumlar ve tüneller",
   "جستجو": "Ara",
   "مرتب‌سازی": "Sıralama",
-  "نام": "Ad"
+  "نام": "Ad",
+  "مصرف اشتراک‌ها بر اساس لوکیشن": "Konuma göre abonelik kullanımı",
+  "مصرف بدون تفکیک لوکیشن": "Konumu belirlenemeyen kullanım",
+  "{0} اشتراک": "{0} abonelik",
+  "برای این اشتراک‌ها فقط مصرف کل ثبت شده است. این مقدار یک بار در مصرف کل شما حساب شده است.": "Bu abonelikler için yalnızca toplam kullanım biliniyor. Bu miktar toplamınıza bir kez dahil edildi.",
+  "مصرف اشتراک‌های تک‌لوکیشن در هر پنل": "Her panelde tek konumlu aboneliklerin kullanımı",
+  "تعداد اشتراک‌ها در هر لوکیشن": "Konum başına abonelik sayısı",
+  "هر اشتراک ممکن است در چند لوکیشن عضو باشد.": "Bir abonelik birden çok konumda yer alabilir."
 }
