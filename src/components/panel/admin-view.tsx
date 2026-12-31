@@ -2,7 +2,7 @@
 
 import { StackPreview } from "./stack-preview";
 
-import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+import { displayLocale, translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
 
 import { T, useLanguage } from "./language";
 import { Devices } from "./devices";
@@ -45,7 +45,7 @@ const SellerChart = dynamic(() => import("./admin-charts").then(m=>m.SellerChart
 const LocationsChart = dynamic(() => import("./admin-charts").then(m=>m.LocationsChart), {ssr:false});
 
 
-type Tab = "overview" | "resellers" | "users" | "settings" | "logs" | "backups" | "operations";
+type Tab = "overview" | "resellers" | "users" | "settings" | "logs" | "backups" | "operations" | "locations";
 
 type OverviewData = {
   stats: {
@@ -113,6 +113,7 @@ type PanelSummaryData = {
   latencyMs: number | null;
   pending: boolean;
   stale: boolean;
+  observedAt?: number;
 };
 
 
@@ -165,6 +166,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
     { id: "logs", label: "گزارش‌ها", icon: <History className="h-4 w-4" /> },
     { id: "operations", label: "پیگیری عملیات", icon: <ListChecks className="h-4 w-4" /> },
     { id: "backups", label: "بکاپ", icon: <Download className="h-4 w-4" /> },
+    { id: "locations", label: "لوکیشن‌ها و تونل‌ها", icon: <Globe className="h-4 w-4" /> },
   ];
 
   return (
@@ -174,7 +176,7 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
         if (id === "resellers") void loadInbounds();
       }}>
         <CreditAlerts />
-        {tab === "overview" && <OverviewTab inbounds={inbounds} panelConnected={panelConnected} reloadInbounds={loadInbounds} />}
+        {(tab === "overview" || tab === "locations") && <OverviewTab locations={tab === "locations"} inbounds={inbounds} panelConnected={panelConnected} reloadInbounds={loadInbounds} />}
         {tab === "resellers" && <ResellersTab inbounds={inbounds} panelConnected={panelConnected} />}
         {tab === "users" && <AdminUsersTab />}
         {tab === "settings" && <div className="space-y-5"><PanelSettingsTab /><Devices /><EventWebhook /></div>}
@@ -186,15 +188,20 @@ export function AdminView({ session, onLogout }: { session: Session; onLogout: (
 }
 
 function OverviewTab({
+  locations,
   inbounds,
   panelConnected,
   reloadInbounds,
 }: {
+  locations: boolean;
   inbounds: InboundInfo[];
   panelConnected: boolean | null;
   reloadInbounds: () => void;
 }) {
   useDisplayLanguage();
+  const [filter, setFilter] = useState("");
+  const [order, setOrder] = useState<"traffic" | "clients" | "name">("traffic");
+  const [failed, setFailed] = useState(false);
   const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [panelSummary, setPanelSummary] = useState<PanelSummaryData | null>(null);
@@ -206,10 +213,11 @@ function OverviewTab({
 
   const load = useCallback(async () => {
     setLoading(true);
-    const r = await api<OverviewData>("/api/admin/overview");
+    setFailed(false);
+    const r = await api<OverviewData>("/api/admin/overview", { signal: AbortSignal.timeout(12000) });
     setLoading(false);
     if (r.ok && r.data) setData(r.data);
-    else toast({ title: uiText("خطا"), description: r.error, variant: "destructive" });
+    else { setFailed(true); toast({ title: uiText("خطا"), description: r.error, variant: "destructive" }); }
   }, []);
 
   const loadPanel = useCallback(async () => {
@@ -240,6 +248,41 @@ function OverviewTab({
     return () => clearInterval(timer);
   }, [panelRefreshing, loadPanel]);
 
+  const panel = panelSummary?.panel;
+  const panelState = panelError ? "OFFLINE" : panelSummary?.state ?? "CHECKING";
+  const trafficRows = panelSummary?.trafficByInbound ?? [];
+  const label = (t: PanelSummaryData["trafficByInbound"][number]) =>
+    panel && panel.panelsCount > 1 && t.panelName ? t.panelName + " · " + t.tag : t.tag;
+  if (locations) {
+    const query = filter.trim().toLowerCase();
+    const rows = trafficRows.filter(t=>label(t).toLowerCase().includes(query))
+      .sort((a,b)=>order==="name" ? label(a).localeCompare(label(b)) : order==="clients" ? b.clients-a.clients : b.upGB+b.downGB-a.upGB-a.downGB);
+    const max = trafficRows.reduce((max,t)=>Math.max(max,t.upGB+t.downGB),1);
+    const fresh = panel?.connected && !panelError && !panelSummary?.stale && !panelSummary?.pending && panelState==="ONLINE";
+    const size = (n:number)=>faNum(Math.round(n*100)/100)+" GB";
+    return <section className="orbit-locations">
+      <div className="orbit-controls">
+        <h2>{uiText("لوکیشن‌ها و تونل‌ها")} · {faNum(rows.length)} / {faNum(trafficRows.length)}</h2>
+        <input type="search" value={filter} onChange={e=>setFilter(e.target.value)} aria-label={uiText("جستجو")} placeholder={uiText("جستجو")}/>
+        <select value={order} aria-label={uiText("مرتب‌سازی")} onChange={e=>setOrder(e.target.value as typeof order)}>
+          <option value="traffic">{uiText("مصرف کل")}</option><option value="clients">{uiText("کاربران")}</option><option value="name">{uiText("نام")}</option>
+        </select>
+        <Button size="sm" variant="outline" disabled={panelLoading && !panelError} onClick={loadPanel}><RefreshCw size={15}/>{uiText("به‌روزرسانی")}</Button>
+      </div>
+      <p role="status" className="orbit-stamp">{fresh ? uiText("پنل متصل است") : panelRefreshing ? uiText("در حال دریافت...") : uiText("آمار زنده موقتاً در دسترس نیست")} {panelSummary?.observedAt ? " · "+uiText("آخرین مشاهده")+" "+new Date(panelSummary.observedAt).toLocaleString(displayLocale()) : ""}</p>
+      <div className="orbit-cards">
+        {rows.map((r,i)=><article key={i}>
+          <div className="orbit-head"><strong><bdi>{r.tag}</bdi></strong><span>{faNum(r.clients)} {uiText("کاربر")}</span></div>
+          <div className="orbit-small"><bdi>{r.panelName}</bdi><b dir="ltr">{size(r.downGB+r.upGB)}</b></div>
+          <div className="orbit-meter" dir="ltr" aria-hidden="true"><i style={{width:100*r.downGB/max+"%"}}/><i style={{width:100*r.upGB/max+"%"}}/></div>
+          <div className="orbit-small"><span>{uiText("دانلود")} <bdi dir="ltr">{size(r.downGB)}</bdi></span><span>{uiText("آپلود")} <bdi dir="ltr">{size(r.upGB)}</bdi></span></div>
+        </article>)}
+      </div>
+      {!rows.length && !panelLoading && <p className="py-8 text-center text-sm">{uiText("داده‌ای موجود نیست")}</p>}
+    </section>;
+  }
+
+  if (!data && failed) return <Button onClick={load}>{uiText("تلاش مجدد")}</Button>;
   if (!data) {
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-muted-foreground">
@@ -250,11 +293,9 @@ function OverviewTab({
   }
 
   const { stats, charts } = data;
-  const panel = panelSummary?.panel;
   const businessLedger = panelSummary?.trafficLedger ?? data.trafficLedger;
-  const panelState = panelError ? "OFFLINE" : panelSummary?.state ?? "CHECKING";
-  const donutData = (panelSummary?.trafficByInbound || []).map((t) => ({ tag: t.tag, usedGB: t.upGB + t.downGB })).slice(0, 8);
-  const usersPerInbound = (panelSummary?.trafficByInbound || []).map((t) => ({ tag: t.tag, users: t.clients }));
+  const donutData = trafficRows.map(t => ({ tag: label(t), usedGB: t.upGB + t.downGB }));
+  const usersPerInbound = trafficRows.map(t => ({ tag: label(t), users: t.clients }));
 
   const panelStateColor =
     panelState === "ONLINE" ? "tone-ok"
@@ -362,12 +403,10 @@ function OverviewTab({
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-bold text-sm flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-[var(--brand)]" />
-                {uiText("روند ساخت کاربران (۱۴ روز اخیر)")}
+                {uiText("روند ساخت کاربران")}
               </h3>
             </div>
-            <div dir="ltr" className="h-64">
-              <GrowthChart rows={charts.usersSeries} />
-            </div>
+            <GrowthChart rows={charts.usersSeries} />
           </CardContent>
         </Card>
 
@@ -385,9 +424,13 @@ function OverviewTab({
             ) : donutData.length === 0 ? (
               <p className="text-sm text-muted-foreground py-16 text-center">{uiText("داده مصرفی موجود نیست")}</p>
             ) : (
-              <div dir="ltr" className="h-64">
+              <>
                 <DistributionChart rows={donutData} />
-              </div>
+                {!!panelSummary?.observedAt && <div className="pv-observed">
+                  {!panelError && !panelSummary.pending && !panelSummary.stale && panelState==="ONLINE" && <i/>}
+                  {uiText("آخرین مشاهده")} <bdi>{new Date(panelSummary.observedAt).toLocaleTimeString(displayLocale())}</bdi>
+                </div>}
+              </>
             )}
           </CardContent>
         </Card>
@@ -442,9 +485,7 @@ function OverviewTab({
             {charts.resellersBreakdown.length === 0 ? (
               <p className="text-sm text-muted-foreground py-16 text-center">{uiText("هنوز نماینده‌ای ساخته نشده است")}</p>
             ) : (
-              <div dir="ltr" className="h-60">
-                <SellerChart rows={charts.resellersBreakdown} />
-              </div>
+              <SellerChart rows={charts.resellersBreakdown} />
             )}
           </CardContent>
         </Card>
@@ -463,9 +504,7 @@ function OverviewTab({
             ) : usersPerInbound.length === 0 ? (
               <p className="text-sm text-muted-foreground py-16 text-center">{uiText("داده‌ای موجود نیست")}</p>
             ) : (
-              <div dir="ltr" className="h-60">
-                <LocationsChart rows={usersPerInbound} />
-              </div>
+              <LocationsChart rows={usersPerInbound} />
             )}
           </CardContent>
         </Card>

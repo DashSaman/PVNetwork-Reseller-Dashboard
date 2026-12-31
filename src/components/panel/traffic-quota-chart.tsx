@@ -1,22 +1,46 @@
 "use client";
 
-import { translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
+import { useId } from "react";
+import { displayLocale, translate as uiText, useLanguage as useDisplayLanguage } from "@/components/panel/language";
 
 import { quotaChartModel, type QuotaChartData } from "@/lib/quota-chart";
 import { faNum } from "./shared";
 
 const gb = (value: number | null | undefined) => value == null ? uiText("نامشخص") : `${faNum(Math.round(value * 100) / 100)} GB`;
 
+function SalesGauge({data, known}: {data: QuotaChartData; known: boolean}) {
+  const gradient = useId().replace(/:/g, "");
+  const ratio = known && data.soldGB > 0 && data.soldButUnusedGB !== null
+    ? Math.max(0, Math.min(1, (data.soldGB - data.soldButUnusedGB) / data.soldGB)) : null;
+  const percent = ratio === null ? "—" : ratio.toLocaleString(displayLocale(), {style:"percent",maximumFractionDigits:1});
+  const total = data.poolGB === null ? uiText("نامحدود") : gb(data.poolGB);
+  return (
+    <div className="pv-gauge pv-insight">
+      <svg viewBox="0 0 200 180" aria-hidden="true" fill="none">
+        <defs>
+          <linearGradient id={gradient} x1="0" x2="1" y1="0" y2="1">
+            <stop stopColor="var(--plot-2)"/>
+            <stop offset=".5" stopColor="var(--plot-0)"/>
+            <stop offset="1" stopColor="var(--plot-1)"/>
+          </linearGradient>
+        </defs>
+        <circle cx="100" cy="100" r="95" pathLength="100" stroke="var(--muted-foreground)" opacity=".55"
+          strokeWidth="5" strokeDasharray=".16 1.84" transform="rotate(135 100 100)" clipPath={`url(#${gradient}ticks)`}/>
+        <clipPath id={gradient+"ticks"}><path d="M0 0H200V200L100 100L0 200Z" transform="rotate(-135 100 100)"/></clipPath>
+        <circle cx="100" cy="100" r="78" pathLength="100" stroke="var(--muted)" strokeLinecap="round" strokeWidth="16" strokeDasharray="75 100" transform="rotate(135 100 100)" />
+        {ratio !== null && ratio>0 && <circle className="pv-gauge-progress" cx="100" cy="100" r="78" pathLength="100"
+          stroke={`url(#${gradient})`} strokeLinecap="round" strokeWidth="16" strokeDasharray={`${ratio*75} 100`} transform="rotate(135 100 100)" />}
+      </svg>
+      <div className="pv-gauge-value"><strong>{percent}</strong><span>{uiText("مصرف‌شده از فروش")}</span></div>
+      <div className="pv-gauge-total">{uiText("سهمیه کل")} <bdi dir="ltr">{total}</bdi></div>
+    </div>
+  );
+}
+
 export function TrafficQuotaChart({ data, compact = false, label = uiText("نمودار حجم") }: { data: QuotaChartData | null | undefined; compact?: boolean; label?: string }) {
   useDisplayLanguage();
   if (!data) return <div aria-label={label} className="rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground">{uiText("در حال دریافت اطلاعات نمودار…")}</div>;
   const model = quotaChartModel(data);
-  const total = model.donut.reduce((sum, s) => sum + s.value, 0);
-  const gradient = model.donut.map((s, index) => {
-    const start = total ? model.donut.slice(0, index).reduce((sum, item) => sum + item.value, 0) / total * 100 : 0;
-    const end = start + (total ? s.value / total * 100 : 0);
-    return `${s.color} ${start}% ${end}%`;
-  }).join(", ");
   const bars = (segments: typeof model.pool, title: string) => {
     const sum = segments.reduce((n, s) => n + s.value, 0);
     return <div role="img" aria-label={`${title}: ${segments.length ? segments.map(s => `${uiText(s.label)} ${gb(s.value)}`).join("، ") : uiText("بدون حجم")}`} className={`${compact ? "h-2" : "h-3"} flex w-full overflow-hidden rounded-full bg-muted`} dir="ltr">
@@ -34,9 +58,7 @@ export function TrafficQuotaChart({ data, compact = false, label = uiText("نم�
       <h3 className="text-sm font-bold">{label}</h3><p className="mt-1 text-[11px] text-muted-foreground">{uiText("فروش یک حجم کلی است؛ مصرف‌شده و مصرف‌نشده، دو بخش آن هستند.")}</p>
     </div>
     <div className="grid items-center gap-5 p-4 sm:p-5 md:grid-cols-[170px_1fr]">
-      <div role="img" aria-label={uiText("توزیع سهمیه: {0}", model.donut.map(s => `${uiText(s.label)} ${gb(s.value)}`).join("، ") || (data.poolGB === null ? uiText("نامحدود") : uiText("بدون حجم")))} className="relative mx-auto flex h-40 w-40 items-center justify-center rounded-full shadow-inner" style={{ background: gradient ? `conic-gradient(${gradient})` : "var(--muted)" }}>
-        <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-card text-center shadow-sm"><span className="text-[11px] text-muted-foreground">{uiText("سهمیه کل")}</span><strong className="mt-1 text-base" dir="ltr">{data.poolGB === null ? uiText("نامحدود") : gb(data.poolGB)}</strong></div>
-      </div>
+      <SalesGauge data={data} known={model.sales !== null} />
       <div className="min-w-0 space-y-4">
         <div className="grid grid-cols-2 gap-2">
           {[

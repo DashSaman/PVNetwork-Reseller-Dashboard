@@ -76,6 +76,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 const QRCode = dynamic(() => import('react-qr-code'), { ssr: false });
+const SpeedChart = dynamic(() => import("./reseller-charts").then(m=>m.SpeedChart), {ssr:false});
 const StatusChart = dynamic(() => import("./reseller-charts").then(m=>m.StatusChart), {ssr:false});
 const TrafficChart = dynamic(() => import("./reseller-charts").then(m=>m.TrafficChart), {ssr:false});
 
@@ -419,9 +420,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
             {!liveAvailable || statusData.length === 0 ? (
               <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? uiText('هنوز کاربری ندارید') : unavailableText}</p>
             ) : (
-              <div dir="ltr" className="h-60">
-                <StatusChart rows={statusData} />
-              </div>
+              <StatusChart rows={statusData} />
             )}
           </CardContent>
         </Card>
@@ -436,9 +435,7 @@ function StatsTab({ stats, charts, trafficLedger }: { stats: Record<string, numb
             {!liveAvailable || (charts?.trafficByInbound.length || 0) === 0 ? (
               <p className="text-sm text-muted-foreground py-16 text-center">{liveAvailable ? uiText('داده مصرفی موجود نیست') : unavailableText}</p>
             ) : (
-              <div dir="ltr" className="h-60">
-                <TrafficChart rows={charts!.trafficByInbound} />
-              </div>
+              <TrafficChart rows={charts!.trafficByInbound} />
             )}
           </CardContent>
         </Card>
@@ -1856,31 +1853,37 @@ type ServerStatus = {
   xrayRunning: boolean;
 };
 
-function formatSpeed(bps: number): string {
-  if (bps >= 1048576) return `${faNum(Math.round((bps / 1048576) * 10) / 10)} MB/s`;
-  if (bps >= 1024) return `${faNum(Math.round(bps / 1024))} KB/s`;
-  return `${faNum(bps)} B/s`;
-}
-
 function LiveSpeedCard() {
   useDisplayLanguage();
   const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [samples, setSamples] = useState<import("./reseller-charts").SpeedSample[]>([]);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let alive = true;
     let pending = false;
+    const controller = new AbortController();
     async function poll() {
       if (!alive || pending || document.visibilityState !== 'visible') return;
       pending = true;
       try {
-        const r = await api<ServerStatus>("/api/reseller/server-status");
+        const r = await api<ServerStatus>("/api/reseller/server-status", {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
         if (!alive) return;
-        if (r.ok && r.data) {
+        if (r.ok && r.data && [r.data.up,r.data.down].every(v => Number.isFinite(v) && v >= 0)) {
+          const point = { at: Date.now(), up: r.data.up, down: r.data.down };
+          setSamples(prev => {
+            const last = prev.at(-1);
+            // Do not connect samples across a suspended tab, network outage or clock reset.
+            if (!last || point.at <= last.at || point.at - last.at > 7000) return [point];
+            return [...prev.filter(p => point.at - p.at <= 60000).slice(-59),point];
+          });
           setStatus(r.data);
           setErr("");
         } else {
+          setSamples([]);
           setErr(r.error || uiText("عدم دسترسی به سرور"));
         }
       } finally { pending = false; }
@@ -1890,6 +1893,7 @@ function LiveSpeedCard() {
     document.addEventListener('visibilitychange', poll);
     return () => {
       alive = false;
+      controller.abort();
       clearInterval(t);
       document.removeEventListener('visibilitychange', poll);
     };
@@ -1905,7 +1909,7 @@ function LiveSpeedCard() {
           <div>
             <div className="text-sm font-bold flex items-center gap-1.5">
               {uiText("سرعت لحظه‌ای شبکه")}
-              <span className="inline-block h-2 w-2 rounded-full bg-green-500 animate-pulse" title={uiText("به‌روزرسانی هر ۳ ثانیه")} />
+              {!err && status && <span className="inline-block h-2 w-2 rounded-full bg-green-500 motion-safe:animate-pulse" title={uiText("به‌روزرسانی هر ۳ ثانیه")} />}
             </div>
             <div className="text-xs text-muted-foreground">{uiText("مجموع ترافیک زنده سرور — به‌روزرسانی خودکار")}</div>
           </div>
@@ -1916,14 +1920,6 @@ function LiveSpeedCard() {
           <Spinner className="text-muted-foreground" />
         ) : (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" dir="ltr">
-            <div className="flex items-center gap-1.5">
-              <span className="text-emerald-500 font-bold">↑</span>
-              <span className="font-extrabold">{formatSpeed(status.up)}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[var(--brand-orange)] font-bold">↓</span>
-              <span className="font-extrabold">{formatSpeed(status.down)}</span>
-            </div>
             <div className="text-xs text-muted-foreground">
               CPU: {faNum(Math.round(status.cpu))}{uiText("٪ · TCP:")} {faNum(status.tcpCount)} ·{" "}
               {status.xrayRunning ? <span className="text-emerald-500">{uiText("Xray فعال")}</span> : <span className="text-red-500">{uiText("Xray متوقف!")}</span>}
@@ -1933,6 +1929,7 @@ function LiveSpeedCard() {
             </Button>
           </div>
         )}
+        {!err && samples.length > 0 && <SpeedChart samples={samples} />}
       </CardContent>
     </Card>
   );

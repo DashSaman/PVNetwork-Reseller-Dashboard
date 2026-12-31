@@ -3,6 +3,7 @@ import "./globals.css";
 import "./workspace.css";
 import "./screens.css";
 import "./records.css";
+import "./insights.css";
 import { Toaster } from "@/components/ui/toaster";
 import { InstallPanel } from '@/components/panel/install-panel';
 

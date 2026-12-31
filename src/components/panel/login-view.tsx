@@ -1,5 +1,6 @@
 "use client";
 
+import { LoginOrbit } from "./login-orbit";
 import { StackPreview } from "./stack-preview";
 
 import { translate as uiText } from "@/components/panel/language";
@@ -9,7 +10,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ShieldCheck, Loader2, Eye, EyeOff, Send } from "lucide-react";
+import { ShieldCheck, Loader2, Eye, EyeOff, Send, UserRound, LockKeyhole, ArrowRight } from "lucide-react";
 import { api, PvLogo } from "./shared";
 import { ThemeToggle } from "./theme";
 import type { DashboardSessionResponse, LoginNotice, Session } from "./types";
@@ -59,6 +60,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
     <main className="pv-login">
       <div className="pv-login-card">
         <aside className="pv-atlas">
+          <LoginOrbit />
           <div className="pv-logo-line">
             <PvLogo size={50} />
             <strong><bdi translate="no">{brand}</bdi></strong>
@@ -72,18 +74,18 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
 
         <section className="pv-login-form">
           <div className="pv-login-tools">
-            <div className="pv-mobile-brand">
-              <PvLogo size={36} /><bdi translate="no">{brand}</bdi>
-            </div>
             <div className="pv-utility"><LanguagePicker /><ThemeToggle /></div>
           </div>
           <div className="pv-login-fields">
+            <div className="pv-access-mark" aria-hidden="true"><ShieldCheck size={25} /></div>
             <h1><T text="ورود به سامانه"/></h1>
             <p className="text-sm text-muted-foreground mt-2 mb-7"><T text="با حساب ادمین یا حساب نماینده وارد شوید"/></p>
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="username"><T text="نام کاربری"/></Label>
-              <Input
+              <div className="pv-credential" dir="ltr">
+                <UserRound size={17} aria-hidden />
+                <Input
                 id="username" name="username" spellCheck={false} autoCapitalize="none"
                 dir="ltr"
                 className="latin-input h-11"
@@ -92,11 +94,13 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
                 placeholder="admin"
                 autoComplete="username"
                 required
-              />
+                />
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="password"><T text="رمز عبور"/></Label>
-              <div className="relative" dir="ltr">
+              <div className="pv-credential" dir="ltr">
+                <LockKeyhole size={17} aria-hidden />
                 <Input
                   id="password" name="password"
                   dir="ltr"
@@ -160,6 +164,7 @@ export function LoginView({ onLogin, notice }: { onLogin: (s: Session) => void; 
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               <T text={need2fa ? uiText("تأیید کد و ورود") : uiText("ورود به پنل")}/>
+              {!loading && <ArrowRight className="rtl:rotate-180" size={18} aria-hidden />}
             </Button>
           </form>
 

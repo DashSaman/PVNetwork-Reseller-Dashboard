@@ -116,6 +116,8 @@ async function scenario(browser,role,width,locale,dark) {
     await page.locator("html[lang="+locale+"]").waitFor();
     if(!role){
       await page.locator("#username").waitFor();
+      await page.locator(".pv-orbit svg").waitFor();
+      assert.equal(await page.locator(".pv-orbit").evaluate(el=>el.getAnimations({subtree:true}).length),0);
       await capture("login");
       await page.locator(".pv-login-fields button[type=button]").click();
       assert.equal(await page.locator("#password").getAttribute("type"),"text");
@@ -153,6 +155,26 @@ async function scenario(browser,role,width,locale,dark) {
     if (role==="SUPPORT"){ await page.locator("article").first().waitFor(); await capture("support");return; }
     await page.locator(isAdmin?".pv-trends .recharts-surface":".pv-subscribers tbody tr").first().waitFor();
     await capture(role);
+    if(isAdmin) {
+      const trend = page.locator(".pv-growth");
+      const buttons = trend.locator("button");
+      await buttons.first().click();
+      assert.equal(await trend.locator("ul li").count(),7);
+      await trend.locator(".pv-previous").waitFor();
+      await buttons.nth(3).click();
+      await trend.locator(".recharts-bar-rectangle").first().waitFor();
+      assert.equal(await trend.locator(".recharts-bar-rectangle").count(),7);
+      await buttons.nth(1).click();
+      await buttons.nth(2).click();
+      assert.equal(await trend.locator("ul li").count(),14);
+      assert.equal(await trend.locator(".pv-previous").count(),0);
+      const slice = page.locator(".pv-slices button").first();
+      await slice.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await slice.getAttribute("aria-pressed"),"true");
+      await page.keyboard.press("Escape");
+      assert.equal(await slice.getAttribute("aria-pressed"),"false");
+    }
     assert.equal(await page.locator(".pv-utility a").getAttribute("href"),"/guide/reseller-operations");
     if (!isAdmin){
       const sortHeaders=page.locator(".pv-subscribers thead button:visible");
@@ -189,7 +211,7 @@ async function scenario(browser,role,width,locale,dark) {
       await page.keyboard.press("Escape");
       await page.locator("[role=dialog]").waitFor({state:"hidden"});
     }
-    const ids=isAdmin?["resellers","users","settings","logs","operations","backups"]:["stats","operations","brand","account","support"];
+    const ids=isAdmin?["resellers","users","settings","logs","operations","backups","locations"]:["stats","operations","brand","account","support"];
     for(const [index,id] of ids.entries()){
       if(mobile)await page.locator(".pv-trigger").click();
       const nav=page.locator(mobile?".pv-drawer nav":".pv-rail nav");
@@ -197,6 +219,34 @@ async function scenario(browser,role,width,locale,dark) {
       await page.locator('[data-view="'+id+'"]').waitFor();
       if(mobile)await page.locator(".pv-drawer").waitFor({state:"hidden"});
       if(id==="resellers"||id==="users")await page.locator("tbody tr").first().waitFor();
+      if(id==="locations"){
+        const cards=page.locator(".orbit-cards article");
+        await cards.first().waitFor();
+        assert.equal(await cards.count(),names.length);
+        const search=page.locator(".orbit-controls input");
+        await search.fill(" north ");
+        assert.equal(await cards.count(),1);
+        assert.equal(await cards.locator("strong").first().innerText(),"North");
+        await search.fill("missing");
+        assert.equal(await cards.count(),0);
+        await search.fill("");
+        await page.locator(".orbit-controls select").selectOption("clients");
+        assert.equal(await cards.locator("strong").first().innerText(),"Atlas");
+        await page.locator(".orbit-controls select").selectOption("name");
+        assert.equal(await cards.locator("strong").nth(1).innerText(),"Nimbus");
+        await page.locator(".orbit-controls button").click();
+        await page.evaluate(()=>window.scrollTo(0,0));
+      }
+      if(id==="stats"){
+        await page.locator(".pv-speed .recharts-surface").first().waitFor();
+        await page.locator(".pv-breakdown .pv-wheel").waitFor();
+        const freeze=page.locator(".pv-freeze");
+        await freeze.click();
+        assert.equal(await page.locator(".pv-speed").getAttribute("data-paused"),"true");
+        await freeze.click();
+        assert.equal(await page.locator(".pv-speed").getAttribute("data-paused"),"false");
+        await page.evaluate(()=>window.scrollTo(0,0));
+      }
       await capture(role+"-"+id);
       if (id==="resellers") {
         await page.locator(".pv-partners summary").first().click();
