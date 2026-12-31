@@ -1,20 +1,26 @@
-# PVNetwork — Reseller Dashboard for 3x-ui | داشبورد نمایندگی PVNetwork
+# PVNetwork · Reseller dashboard for 3x-ui and OpenVPN
 
-> 🇮🇷 [نسخهٔ فارسی](README.fa.md) | 🇬🇧 English
+[راهنمای فارسی](README.fa.md) · [OpenVPN setup](docs/openvpn-reseller.md) · [آموزش تصویری اتصال و فروش](docs/openvpn-reseller.fa.md)
 
-[![Deploy](https://img.shields.io/badge/deploy-one%20line-10615b)](#-quick-start)
-
-A self-hosted reseller dashboard for one or more existing 3x-ui servers — traffic pools, multi-panel management, Mirza bot sales, white-label branding, 2FA, subscription portal, and hardened accounting.
+Sell V2Ray and OpenVPN subscriptions from one self-hosted dashboard. Each reseller uses a single traffic pool. The administrator chooses the allowed 3x-ui inbounds and OpenVPN nodes separately. OpenVPN is off for every reseller until the administrator saves a grant.
 
 ## ⚡ Quick Start
+
+On a fresh Ubuntu or Debian host, point a domain at the server, make sure ports 80 and 443 are available for Apache, and run this one line in a **root Bash shell**. If you normally use sudo, open a root shell with `sudo -i` first.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/DashSaman/PVNetwork-Reseller-Dashboard/main/install.sh)
 ```
 
-That's it. The installer asks for your panel domain, handles Docker, Apache TLS, Let's Encrypt, and database setup — all in one command. Your existing 3x-ui servers, Xray, and other services are **never touched**.
+Enter the dashboard domain without `https://`, then choose the administrator username. The installer sets up Docker, Apache, TLS and SQLite in `/opt/pv-reseller`. Keep the initial credentials private and change the password after signing in. No Codex, ChatGPT account or OpenAI API key is required.
 
-This dashboard-only installer does not install 3x-ui, Xray, or Caddy. Connect your existing external 3x-ui panels in the admin panel settings. Point the dashboard DNS to its host and use Cloudflare **Full (strict)** TLS with the origin certificate installed by the installer.
+The installer does not install 3x-ui, Xray, or Caddy. It also does not install an OpenVPN server. Connect your existing external 3x-ui or OV-PvNetwork services after signing in. If you use Cloudflare, set its TLS mode to **Full (strict)** once the origin certificate is valid. On an existing dashboard host this script runs the update path. Check your backup and plan for a short dashboard restart.
+
+## Give a reseller access
+
+1. For V2Ray, open **Settings and panels**, add a 3x-ui panel, test it and save. Assign its inbounds from **Resellers**.
+2. For OpenVPN, open **Resellers → OpenVPN** and verify the OV panel's HTTPS origin and integration key. Choose one reseller, tick only the allowed nodes and save.
+3. Under **My users**, the reseller can issue a V2Ray subscription or open **OpenVPN**, select a permitted location and download the customer's `.ovpn` profile. [See both screens and the shared billing example](docs/openvpn-reseller.md).
 
 ## Bulk extension and backups
 
@@ -228,7 +234,7 @@ Full visual walkthrough: [docs/guide-mirza-bot.fa.md](docs/guide-mirza-bot.fa.md
 ## 🏗️ Architecture
 
 ```text
-Browser / Cloudflare → Apache :443 → Docker (127.0.0.1:31080) → external 3x-ui panels
+Browser / Cloudflare → Apache :443 → Docker (127.0.0.1:31080) → 3x-ui / OV-PvNetwork
                                                             ↘ SQLite (volume-mounted)
 ```
 

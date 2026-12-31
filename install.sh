@@ -326,7 +326,13 @@ sync_repository() {
     die "Repository has local changes; refusing to overwrite $REPO_DIR"
   fi
   log "Updating dashboard source"
-  git -C "$REPO_DIR" fetch --depth 1 origin main
+  # A new depth-one fetch can disconnect the installed commit from the new tip.
+  # Repair earlier shallow boundaries and still refuse diverged local history.
+  if [[ "$(git -C "$REPO_DIR" rev-parse --is-shallow-repository)" == true ]]; then
+    git -C "$REPO_DIR" fetch --unshallow --no-tags origin main
+  else
+    git -C "$REPO_DIR" fetch --no-tags origin main
+  fi
   git -C "$REPO_DIR" merge --ff-only FETCH_HEAD
 }
 
