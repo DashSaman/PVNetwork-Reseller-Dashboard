@@ -23,7 +23,10 @@ export async function GET() {
     db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }], select: { id: true } }),
     getAllPanelInboundsForUi(),
   ]);
-  const usersCount = tracked.length;
+  const { accounts, summary } = await import('@/lib/openvpn-ledger');
+  const ov = await accounts(reseller.id);
+  const totals = summary(ov);
+  const usersCount = tracked.length + ov.length;
   const primaryPanelId = primaryPanel?.id || "";
   const ledger = await getAdminTrafficLedger(
     { ...panelResult, ok: panelResult.ok && panelResult.errors.length === 0 },
@@ -152,10 +155,29 @@ export async function GET() {
         totalGB: Math.round((u.total / 1073741824) * 100) / 100,
       });
     }
-    topUsers.sort((a, b) => b.usedGB - a.usedGB);
+
     totalUsedGB = [...usagePerEmail.values()].reduce((sum, u) => sum + u.used, 0) / 1073741824;
   }
 
+  const locations = new Map<string, { bytes: number; users: number }>();
+  for (const row of ov) {
+    const tag = 'OpenVPN · ' + row.label;
+    const location = locations.get(tag) ?? { bytes: 0, users: 0 };
+    location.users++; location.bytes += row.used;
+    locations.set(tag, location);
+    if (row.status === 'expired' || row.status === 'limited') expiredUsers++;
+    else if (row.enabled && row.status === 'active') activeUsers++;
+    else disabledUsers++;
+    topUsers.push({ email: 'ov-' + row.request, name: row.alias + ' · OpenVPN',
+      usedGB: Math.round(row.used / 2 ** 30 * 100) / 100, totalGB: row.limit / 2 ** 30 });
+  }
+  for (const [tag, row] of locations) {
+    usersPerInbound.push({ tag, users: row.users });
+    trafficByInbound.push({ tag, usedGB: Math.round(row.bytes / 2 ** 30 * 100) / 100, totalGB: 0 });
+  }
+  totalUsedGB += totals.used / 2 ** 30;
+  totalQuotaGB += totals.sold / 2 ** 30;
+  topUsers.sort((a, b) => b.usedGB - a.usedGB);
   return NextResponse.json({
     pending: panelResult.pending || false,
     trafficLedger,
@@ -175,7 +197,7 @@ export async function GET() {
       panelConnected: panelResult.ok,
       liveAvailable: !!trafficLedger && trafficLedger.usageKnownUsers === usersCount && panelResult.ok && !panelResult.pending && !panelResult.stale && panelResult.errors.length === 0,
       livePending: panelResult.pending || false,
-      liveStale: panelResult.stale || panelResult.errors.length > 0,
+      liveStale: !totals.complete || panelResult.stale || panelResult.errors.length > 0,
     },
     charts: {
       trafficByInbound,

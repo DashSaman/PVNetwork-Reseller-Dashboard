@@ -1,3 +1,4 @@
+import { accounts, summary, sampleOpenVPN, enforceOpenVPN } from './openvpn-ledger';
 import { readMembershipPage } from './membership-state';
 import { deliverCreditAlerts } from './credit-alerts';
 import { db } from './db';
@@ -36,7 +37,10 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
     }
     const scoped = scopeBridgeBundles(snapshot.stale || snapshot.pending ? [] : snapshot.panels, identities);
     const byAccount = indexScopedPanels(scoped);
-    let activeBytes = 0;
+    const ov = summary(await accounts(id));
+    if (!users.length && ov.sold > 0) complete = true;
+    if (!ov.complete) complete = false;
+    let activeBytes = ov.used;
     let enabled = false;
     for (const user of users) {
       const required = identities.get(user.email)?.panelIds;
@@ -116,6 +120,19 @@ export function initializePoolMonitor() {
     catch { console.warn('[usage-pool] unable to verify consumption'); }
     finally { running = false; }
   }
+  // One independent, bounded OV round. A slow OV host cannot stall X-UI polling.
+  let polling = false;
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    try { await sampleOpenVPN(); }
+    catch { console.warn('[OV] usage unavailable'); }
+    try { await enforceOpenVPN(); }
+    catch { console.warn('[OV] policy retry scheduled'); }
+    finally { polling = false; }
+  }
+  setTimeout(poll, 1000).unref();
+  setInterval(poll, 10000).unref();
   setTimeout(check, 2000).unref();
   setInterval(check, 10000).unref();
 }

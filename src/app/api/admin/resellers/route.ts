@@ -20,6 +20,7 @@ export async function GET() {
       users: { select: { id: true, trafficGB: true } },
     },
   });
+  const ov = await (await import('@/lib/openvpn-ledger')).ovTotals();
   const meters = new Map((await db.setting.findMany({ where: { key: { startsWith: billingPrefix } } }))
     .map(row => [row.key, parseMeter(row.value)]));
   return NextResponse.json({
@@ -33,9 +34,9 @@ export async function GET() {
       usageBilling: meters.has(billingKey(r.id)),
       usageStopped: !!meters.get(billingKey(r.id))?.stopped,
       meteredGB: (meters.get(billingKey(r.id))?.bytes ?? 0) / 1073741824,
-      allocatedGB: r.users.reduce((s, u) => s + (u.trafficGB || 0), 0),
+      allocatedGB: (ov.get(r.id)?.sold ?? 0) / 1073741824 + r.users.reduce((s, u) => s + (u.trafficGB || 0), 0),
       consumedGB: Number(r.consumedGB || 0),
-      usersCount: r.users.length,
+      usersCount: r.users.length + (ov.get(r.id)?.count ?? 0),
       allowWhitelabel: r.allowWhitelabel,
       brandName: r.brandName,
       customDomain: r.customDomain,

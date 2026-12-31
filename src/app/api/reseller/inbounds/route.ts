@@ -76,6 +76,7 @@ export async function GET(req: Request) {
     pending: panelResult.pending,
     observedAt: panelResult.observedAt,
     permissions: {
+      openvpn: !!await db.setting.findFirst({ where: { key: 'ov.grant:' + reseller.id, value: { not: '[]' } }, select: { key: true } }),
       multiLocation: reseller.multiLocation,
       allowIpLimit: reseller.allowIpLimit,
       trafficPoolGB: reseller.trafficPoolGB,

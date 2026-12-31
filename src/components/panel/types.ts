@@ -60,6 +60,7 @@ export type ResellerUserRow = {
 };
 
 export type ResellerPermissions = {
+  openvpn?: boolean;
   usageBilling?: boolean;
   usageBlocked?: boolean;
   multiLocation: boolean;

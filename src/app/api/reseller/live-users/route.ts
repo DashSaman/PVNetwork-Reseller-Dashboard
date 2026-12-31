@@ -83,9 +83,11 @@ export async function GET() {
   });
 
   // Sum exact counters before display rounding. No stale or partial pool estimates.
-  const dataComplete = snapshot.ok && users.every(user => user.liveFresh && usage.has(user.email));
+  const { summary, accounts } = await import('@/lib/openvpn-ledger');
+  const ov = summary(await accounts(reseller.id));
+  const dataComplete = ov.complete && (snapshot.ok || !tracked.length) && users.every(user => user.liveFresh && usage.has(user.email));
   const currentUsageGB = dataComplete && !snapshot.pending && !snapshot.stale
-    ? tracked.reduce((sum, user) => sum + usage.get(user.email)!.usedBytes, 0) / GIB : null;
+    ? tracked.reduce((sum, user) => sum + usage.get(user.email)!.usedBytes, ov.used) / GIB : null;
   const res = NextResponse.json({
     users,
     currentUsageGB,

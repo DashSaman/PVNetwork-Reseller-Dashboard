@@ -28,6 +28,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!validHandoverToken(body.token, handoverToken(id, current.username, current.users))) {
       return NextResponse.json({ error: "فهرست یا تنظیمات کاربران تغییر کرده است؛ پیش‌نمایش را دوباره دریافت کنید" }, { status: 409 });
     }
+    if (await (await import('@/lib/openvpn-ledger')).hasAccounts(id)) return NextResponse.json({ error: 'ابتدا حساب‌های OpenVPN را تعیین تکلیف کنید.' }, { status: 409 });
     const activeOperations = await db.operationJournal.count({ where: { resellerId: id, status: { in: ["PENDING", "RUNNING", "PARTIAL", "NEEDS_REPAIR"] } } });
     if (activeOperations) return NextResponse.json({ error: "این نماینده عملیات ناتمام دارد؛ ابتدا آن را تعیین تکلیف کنید", activeOperations }, { status: 409 });
     const record: HandoverRecord = {

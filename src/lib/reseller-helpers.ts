@@ -120,7 +120,8 @@ export async function getAllocatedGB(resellerId: string, excludeUserId?: string)
     where: { resellerId, ...(excludeUserId ? { id: { not: excludeUserId } } : {}) },
     select: { trafficGB: true },
   });
-  return rows.reduce((s, r) => s + (r.trafficGB || 0), 0);
+  const { accounts, summary } = await import('./openvpn-ledger');
+  return rows.reduce((s, r) => s + (r.trafficGB || 0), 0) + summary(await accounts(resellerId)).sold / 1073741824;
 }
 
 /** مصرف قطعی ثبت‌شده (کاربران حذف/ریست‌شده) — با حذف کاربر آزاد نمی‌شود */

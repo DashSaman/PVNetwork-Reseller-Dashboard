@@ -76,6 +76,9 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ error: 'روش محاسبه معتبر نیست' }, { status: 400 });
     }
     const metered = body.usageBilling ?? !!previous;
+    if (previous && !metered && await (await import('@/lib/openvpn-ledger')).hasAccounts(id)) {
+      return NextResponse.json({ error: 'با وجود حساب OpenVPN نمی‌توان محاسبهٔ مصرف واقعی را خاموش کرد.' }, { status: 409 });
+    }
     const pool = body.trafficPoolGB === undefined ? current.trafficPoolGB : Math.round(Number(body.trafficPoolGB));
     if (metered && (!Number.isSafeInteger(pool) || pool <= 0 || !Number.isSafeInteger(pool * 1073741824))) {
       return NextResponse.json({ error: 'برای فروش بر اساس مصرف، حجم خریداری‌شده باید مثبت باشد.' }, { status: 400 });
@@ -215,6 +218,7 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
   if (await isAdminManagedReseller(id)) return NextResponse.json({ error: "سابقهٔ کاربران منتقل‌شده به ادمین باید حفظ شود" }, { status: 409 });
 
   // حذف ناامن ممنوع: کاربران tracked یا عملیات فعال یعنی کلاینت‌های ریموتِ متعلق به این نماینده زنده‌اند
+  if (await (await import('@/lib/openvpn-ledger')).hasAccounts(id)) return NextResponse.json({ error: 'ابتدا حساب‌های OpenVPN را تعیین تکلیف کنید.' }, { status: 409 });
   const userCount = await db.resellerUser.count({ where: { resellerId: id } });
   const activeOps = await db.operationJournal.count({ where: { resellerId: id, status: { in: ["PENDING", "RUNNING", "PARTIAL", "NEEDS_REPAIR"] } } });
   if (userCount > 0 || activeOps > 0) {
@@ -226,7 +230,7 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
 
   const { billingKey } = await import('@/lib/usage-billing');
   await db.$transaction([
-    db.setting.deleteMany({ where: { key: { in: [billingKey(id), 'creditDelivery:' + id] } } }),
+    db.setting.deleteMany({ where: { key: { in: [billingKey(id), 'creditDelivery:' + id, 'ov.grant:' + id] } } }),
     db.reseller.delete({ where: { id } }),
   ]);
   await logActivity({

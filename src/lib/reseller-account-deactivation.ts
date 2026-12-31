@@ -98,6 +98,16 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
       const current = await db.setting.findUnique({ where: { key: billingKey(resellerId) } });
       if (current?.value !== stoppedPolicy || !parseMeter(current.value)?.stopped) return null;
     }
+    const ovResults: Result[] = [];
+    if (!after && stoppedPolicy === undefined) {
+      const config = await (await import('./openvpn-client')).connection();
+      if (config) {
+        const { accounts, enforceOwner } = await import('./openvpn-ledger');
+        const ov = await accounts(resellerId);
+        const pending = await enforceOwner(resellerId, config, true).catch(() => ov.map(a => a.alias));
+        for (const a of ov) ovResults.push({ email: 'OpenVPN / ' + a.alias, status: pending.includes(a.alias) ? 'pending' : 'disabled' });
+      }
+    }
     const [tracked, legacy] = await Promise.all([
       db.resellerUser.findMany({ where: { resellerId } }),
       db.operationJournal.findMany({ where: { resellerId, type: 'CREATE', status: 'NEEDS_REPAIR', accountingCommitted: false }, orderBy: { createdAt: 'asc' } }),
@@ -114,7 +124,7 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
     const next = page.length > limit ? page[limit - 1].key : null;
     const batch = page.slice(0, limit);
     const results = new Map(batch.map<[string, Result]>(u => [u.key, { email: u.email, status: 'pending', reason: unavailable }]));
-    if (!batch.length) return { results: [], next };
+    if (!batch.length) return { results: ovResults, next };
 
     const [outside, journals] = await Promise.all([
       db.resellerUser.findMany({ where: { resellerId: { not: resellerId } }, select: { email: true, subId: true } }),
@@ -239,7 +249,7 @@ export async function deactivateResellerAccounts(resellerId: string, username: s
     });
     const disabled = [...results.values()].filter(r => r.status === 'disabled').length;
     if (disabled && !stoppedPolicy) await logActivity({ actorType: 'ADMIN', actorName: actor, resellerId, action: 'غیرفعال‌سازی تمام اکانت‌های نمایندگی', detail: 'حساب تأییدشده: ' + disabled });
-    return { results: [...results.values()], next };
+    return { results: [...ovResults, ...results.values()], next };
   });
 }
 

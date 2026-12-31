@@ -15,6 +15,7 @@ type LedgerSnapshot = {
 };
 
 type LedgerResellerInput = {
+  ov?: { count: number; sold: number; used: number; complete: boolean };
   id: string;
   username: string;
   name: string | null;
@@ -136,7 +137,8 @@ export function calculateAdminTrafficLedger(input: {
     const reservations = input.reservations
       .filter((r: LedgerReservationInput & { resellerId: string }) => r.resellerId === reseller.id && ["CREATE", "UPDATE", "RESET"].includes(r.type) && ACTIVE_RESERVATION_STATUSES.includes(r.status))
       .reduce((sum, row) => sum + (row.reservedGB || 0), 0);
-    const soldGB = users.reduce((sum, user) => sum + Math.max(0, user.trafficGB || 0), 0);
+    const ov = reseller.ov;
+    const soldGB = (ov?.sold ?? 0) / GIB + users.reduce((sum, user) => sum + Math.max(0, user.trafficGB || 0), 0);
     const unlimitedUsers = users.filter((user) => user.trafficGB <= 0).length;
     const unlimitedPool = reseller.trafficPoolGB <= 0;
     if (unlimitedPool) anyUnlimitedPool = true;
@@ -147,10 +149,10 @@ export function calculateAdminTrafficLedger(input: {
       : Math.max(0, reseller.trafficPoolGB - soldGB - (reseller.consumedGB || 0) - (reseller.forfeitedGB || 0) - reservations);
     if (remainingGB === null) allRemainingKnown = false;
 
-    let usageKnownUsers = 0;
-    let actualUsedGB: number | null = 0;
-    let soldButUnusedGB: number | null = 0;
-    let resellerUsageKnown = Boolean(input.snapshot?.ok && !input.snapshot.pending && !input.snapshot.stale);
+    let usageKnownUsers = ov?.complete ? ov.count : 0;
+    let actualUsedGB: number | null = (ov?.used ?? 0) / GIB;
+    let soldButUnusedGB: number | null = Math.max(0, (ov?.sold ?? 0) - (ov?.used ?? 0)) / GIB;
+    let resellerUsageKnown = Boolean(ov?.complete !== false && input.snapshot?.ok && !input.snapshot.pending && !input.snapshot.stale);
     for (const user of users) {
       let refs: { panelId: string; inboundId: number }[] = [];
       try {
@@ -217,7 +219,7 @@ export function calculateAdminTrafficLedger(input: {
       reservedGB: reservations,
       forfeitedGB: reseller.forfeitedGB || 0,
       usageKnownUsers,
-      users: users.length,
+      users: users.length + (ov?.count ?? 0),
     };
   });
 
@@ -252,8 +254,9 @@ export async function getAdminTrafficLedger(snapshot?: LedgerSnapshot, primaryPa
     }),
     (await import('./deletion-refund-ledger')).getForfeitedGBByReseller(resellerId),
   ]);
+  const ov = await (await import("./openvpn-ledger")).ovTotals(resellerId);
   return calculateAdminTrafficLedger({
-    resellers: resellers.map(r => ({ ...r, forfeitedGB: forfeited.get(r.id) || 0, ...(transferred.has(r.id) ? { name: `مدیریت ادمین (${transferred.get(r.id)?.sourceName || transferred.get(r.id)?.sourceUsername || r.username})` } : {}) })),
+    resellers: resellers.map(r => ({ ...r, ov: ov.get(r.id), forfeitedGB: forfeited.get(r.id) || 0, ...(transferred.has(r.id) ? { name: `مدیریت ادمین (${transferred.get(r.id)?.sourceName || transferred.get(r.id)?.sourceUsername || r.username})` } : {}) })),
     users,
     reservations,
     snapshot,

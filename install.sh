@@ -307,6 +307,16 @@ backup_existing_install() {
 sync_repository() {
   mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$BACKUP_DIR"
   chmod 700 "$DATA_DIR" "$BACKUP_DIR"
+  if [[ -n "${PVNET_INSTALL_SOURCE:-}" ]]; then
+    [[ -f "$PVNET_INSTALL_SOURCE/docker/Dockerfile" && -f "$PVNET_INSTALL_SOURCE/native/openvpn/main.go" ]] || die "Invalid installer payload"
+    [[ ! -e "$REPO_DIR" ]] || die "Packaged installation is only for a fresh host. The existing dashboard was not replaced."
+    mkdir "$REPO_DIR"
+    cp -a "$PVNET_INSTALL_SOURCE/." "$REPO_DIR/"
+    git -C "$REPO_DIR" init -q -b main
+    git -C "$REPO_DIR" add -f -- .
+    git -C "$REPO_DIR" -c user.name=PVNetwork -c user.email=installer@localhost commit -qm "PVNetwork packaged installation"
+    return 0
+  fi
   if [[ ! -d "$REPO_DIR/.git" ]]; then
     log "Cloning dashboard repository"
     git clone --depth 1 "$REPO_URL" "$REPO_DIR"
@@ -593,6 +603,9 @@ configure_apache_tls() {
 }
 
 main() {
+  if [[ -n "${PVNET_INSTALL_SOURCE:-}" && -e "$INSTALL_DIR" ]]; then
+    die "This one-file installer is only for a fresh installation. Existing data was not changed."
+  fi
   resolve_inputs
   preflight
   prepare_dependencies
@@ -619,6 +632,7 @@ main() {
   else
     printf 'Password: unchanged (use the current password stored in the Dashboard)\n'
   fi
+  log "3x-ui / Sanaei: Admin > Panel settings. OV-PvNetwork: Admin > Resellers > OpenVPN. Grant nodes individually."
   printf 'Data:     %s\n' "$DATA_DIR"
   printf 'Backups:  %s\n' "$BACKUP_DIR"
   [[ -n "${LAST_BACKUP_DIR:-}" ]] && printf 'Latest backup: %s\n' "$LAST_BACKUP_DIR"

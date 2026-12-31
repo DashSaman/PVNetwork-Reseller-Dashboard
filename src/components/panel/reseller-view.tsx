@@ -3,6 +3,7 @@
 import { translate as uiText, useLanguage as useDisplayLanguage, displayDirection } from "@/components/panel/language";
 
 import { T, useLanguage } from "./language";
+import { OpenVPNUsers, downloadFile } from "./openvpn";
 import { Devices } from "./devices";
 import { BrandTab } from "./whitelabel-settings";
 import { CreditAlerts } from "./credit-alerts";
@@ -1122,8 +1123,9 @@ function UsersTab({
             <Download className="h-4 w-4" /> <span className="hidden sm:inline">CSV</span>
           </Button>
           <Button variant="outline" onClick={() => setExtensionOpen(true)}>{uiText("افزایش گروهی حجم و زمان")}</Button>
+          {permissions.openvpn && <OpenVPNUsers reload={reload} />}
           <Button onClick={() => { setCreateOpen(true); void refreshInbounds(); }} className="brand-gradient text-white hover:opacity-90 font-bold">
-            <Plus className="h-4 w-4" /> {uiText("کاربر جدید")}
+            <Plus className="h-4 w-4" /> {uiText("کاربر جدید")}{permissions.openvpn && " · V2Ray"}
           </Button>
         </div>
       </div>
@@ -1807,10 +1809,14 @@ function UsersTab({
 
               {/* لینک‌های اتصال مستقیم */}
               <div className="space-y-2">
-                <div className="text-sm font-bold flex items-center justify-between gap-2">
+                <div className="text-sm font-bold flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
                     <Globe className="h-4 w-4 text-[var(--brand-orange)]" /> {uiText("لینک‌های اتصال (V2Ray)")}
                   </span>
+                  {linkData.links.length > 0 && <Button size="sm" variant="outline" onClick={() =>
+                    downloadFile(new Blob([linkData.links.map(l => l.uri).join("\n")], { type: "text/plain;charset=utf-8" }), linkData.email.replace(/[^a-zA-Z0-9_-]/g, "_") + ".txt")}>
+                    <Download className="size-4" />.txt
+                  </Button>}
                   {linkData.links.length > 0 && (
                     <Button size="sm" variant="outline" onClick={() => copyText(linkData.links.map((l) => l.uri).join("\n"), uiText("همه لینک‌ها"))}>
                       <Copy className="h-3.5 w-3.5" /> {uiText("کپی همه")}

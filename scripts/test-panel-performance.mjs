@@ -113,6 +113,7 @@ test('password verification yields, bounds concurrency and recovers capacity aft
 
 test('chart uses the first profile in an inbound, highest counter per panel, and one status per person', async () => {
   const GB = 2 ** 30;
+  const ov = [];
   const tracked = [...owner].map(([email, {subId, panelIds}]) => ({ email, subId, panelIds }));
   const clients = [
     { email: 'one', subId: 's1', totalGB: 6 * GB, enable: true },
@@ -127,6 +128,8 @@ test('chart uses the first profile in an inbound, highest counter per panel, and
     { panelId: 'B', inbounds: [inbound(1, 2, 99)] },
   ];
   const api = moduleWithMocks('src/app/api/reseller/stats/route.ts', {
+    '@/lib/openvpn-ledger': { accounts: async () => ov,
+      summary: rows => ({ used: rows.reduce((s,r)=>s+r.used,0), sold: rows.reduce((s,r)=>s+r.limit,0), complete:true }) },
     'next/server': { NextResponse: { json: body => body } },
     '@/lib/db': { db: { resellerUser: { findMany: async () => tracked }, panelConfig: { findFirst: async () => null } } },
     '@/lib/session': { requireReseller: async () => ({ uid: 'r' }) },
@@ -146,8 +149,10 @@ test('chart uses the first profile in an inbound, highest counter per panel, and
   assert.deepEqual(charts.usersPerInbound.map(row => row.users), [2,2,1]);
 });
 
-async function locationStats({tracked,panels,grants,stale=false}) {
+async function locationStats({tracked,panels,grants,stale=false,ov=[]}) {
   const api = moduleWithMocks('src/app/api/reseller/stats/route.ts', {
+    '@/lib/openvpn-ledger': { accounts: async () => ov,
+      summary: rows => ({ used: rows.reduce((s,r)=>s+r.used,0), sold: rows.reduce((s,r)=>s+r.limit,0), complete:true }) },
     'next/server': { NextResponse: { json: body => body } },
     '@/lib/db': { db: { resellerUser: { findMany: async () => tracked }, panelConfig: { findFirst: async () => ({ id:'A' }) } } },
     '@/lib/session': { requireReseller: async () => ({ uid:'r' }) },
@@ -158,7 +163,7 @@ async function locationStats({tracked,panels,grants,stale=false}) {
     '@/lib/bridge-snapshot': { scopeBridgeBundles },
     '@/lib/panel-manager': { getAllPanelInboundsForUi: async () => ({ ok:true, panels, errors:[], stale }) },
     '@/lib/reseller-presentation': { publicLocationLabel: tag => tag },
-    '@/lib/admin-traffic-ledger': { getAdminTrafficLedger: async () => ({ resellers:[{id:'r',usageKnownUsers:tracked.length}] }) },
+    '@/lib/admin-traffic-ledger': { getAdminTrafficLedger: async () => ({ resellers:[{id:'r',usageKnownUsers:tracked.length+ov.length}] }) },
   });
   return api.GET();
 }
@@ -206,4 +211,14 @@ test('independent counters, duplicate rows, differing copies, revoked grants and
   assert.ok(!JSON.stringify(charts).includes('private-location'));
   assert.equal(charts.usersPerInbound.find(r=>r.tag==='Loc-1').users,5);
   assert.equal((await locationStats({...input,stale:true})).stats.liveAvailable,false);
+});
+
+test('OV and 3x-ui use separate identities and a shared traffic total',async()=>{
+  const result=await locationStats({tracked:[member('same',ref(1))],grants:[ref(1)],
+    panels:[{panelId:'A',inbounds:[inboundWith(1,[['same',1]])]}],
+    ov:[{request:'different',alias:'same',used:3*2**30,limit:5*2**30,status:'active',enabled:true,label:'Loc-1'}]});
+  assert.equal(result.stats.usersCount,2);
+  assert.equal(result.stats.totalUsedGB,4);
+  assert.equal(result.stats.liveAvailable,true);
+  assert.deepEqual(result.charts.trafficByInbound.map(r=>r.usedGB),[1,3]);
 });

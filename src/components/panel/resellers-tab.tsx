@@ -21,6 +21,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { OpenVPNSettings } from "./openvpn";
 import { ResellerHandoverDialog } from "./reseller-handover-dialog";
 import { DEACTIVATE_ACCOUNTS_LABEL, ResellerAccountDeactivationDialog } from "./reseller-account-deactivation-dialog";
 import { toast } from "@/hooks/use-toast";
@@ -223,9 +224,12 @@ export function ResellersTab({ inbounds, panelConnected }: { inbounds: InboundIn
             {uiText("سهمیه، دسترسی و وضعیت حساب نماینده‌ها را مدیریت کنید.")}
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <OpenVPNSettings resellers={resellers} />
         <Button onClick={openCreate} className="brand-gradient text-white hover:opacity-90 font-bold">
           <Plus className="h-4 w-4" /> {uiText("نماینده جدید")}
         </Button>
+        </div>
       </div>
 
       <Card className="bg-card card-soft">

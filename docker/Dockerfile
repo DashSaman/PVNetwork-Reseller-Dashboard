@@ -5,6 +5,11 @@
 #   مرحله ۲ (runtime): node:22-slim فقط با خروجی standalone
 # ============================================================================
 
+FROM golang:1.25-bookworm AS ovbuilder
+WORKDIR /build
+COPY native/openvpn/*.go ./
+RUN CGO_ENABLED=0 go test main.go main_test.go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/pv-openvpn main.go
+
 # ---------- builder ----------
 FROM oven/bun:1 AS builder
 ENV NEXT_TELEMETRY_DISABLED=1 \
@@ -60,6 +65,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0
 
 COPY --from=builder /app/.next/standalone ./
+COPY --from=ovbuilder /out/pv-openvpn /app/pv-openvpn
 COPY --from=builder /app/prisma-template ./prisma-template
 COPY docker/entrypoint.sh /app/entrypoint.sh
 COPY scripts/panel-backup.py scripts/run-backup.cjs scripts/configure-node-sync.cjs /app/scripts/
