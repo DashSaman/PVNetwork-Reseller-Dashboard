@@ -108,6 +108,45 @@ async function runUserRevocation(resellerId: string, journalId: string): Promise
   });
 }
 
+// Only a discovery index, never an input to a write. A mismatch (including
+// native-only membership) always takes the existing fresh reconciliation path.
+export function grantAuditIndex(panels: PanelBundle[]) {
+  const members = new Map<string, Set<string>>();
+  for (const panel of panels) for (const inbound of panel.inbounds) {
+    if (inbound.id <= 0) continue;
+    const key = refKey({ panelId: panel.panelId, inboundId: inbound.id });
+    for (const client of inbound.clients) {
+      if (!client.subId) continue;
+      const identity = JSON.stringify([client.email, client.subId]);
+      const keys = members.get(identity) ?? new Set<string>();
+      keys.add(key);
+      members.set(identity, keys);
+    }
+  }
+  return members;
+}
+
+export async function needsGrantReconciliation(resellerId: string, primary: string, members: ReturnType<typeof grantAuditIndex>) {
+  const where = { resellerId };
+  // The grant editor persists its queue atomically. Never acknowledge, alter
+  // or skip an existing work item based on a discovery snapshot.
+  const [queue, pending, grants, users] = await db.$transaction([
+    db.setting.findUnique({ where: { key: QUEUE + resellerId }, select: { key: true } }),
+    db.operationJournal.findFirst({ where: { resellerId, type: 'REVOKE', status: { in: ACTIVE } }, select: { id: true } }),
+    db.resellerInbound.findMany({ where, select: { panelId: true, inboundId: true } }),
+    db.resellerUser.findMany({ where, select: { email: true, subId: true, panelId: true, inboundIds: true } }),
+  ]);
+  if (queue || pending) return true;
+  const allowed = new Set(grants.map(g => refKey({ panelId: g.panelId || primary, inboundId: g.inboundId })));
+  for (const user of users) {
+    if (parseInboundRefs(user.inboundIds, user.panelId || primary).some(r => !allowed.has(refKey(r)))) return true;
+    if (!user.subId) continue;
+    const native = members.get(JSON.stringify([user.email, user.subId]));
+    if (native && [...native].some(key => !allowed.has(key))) return true;
+  }
+  return false;
+}
+
 /** Used by the existing observation job and explicit admin mutations. Every
  * continuation rereads ownership and the exact journal after taking its lock. */
 export async function reconcileInboundRevocations(resellerId: string, options: { schedule?: boolean; budgetMs?: number; maxUsers?: number } = {}) {

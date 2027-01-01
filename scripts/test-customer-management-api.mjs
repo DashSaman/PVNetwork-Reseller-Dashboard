@@ -12,7 +12,7 @@ process.env.DATABASE_URL='file:../.local-dev/'+path.basename(dir)+'/test.db';pro
 // This unattended, isolated fixture cannot answer interactive CLI upgrade prompts.
 process.env.CI='1';process.env.__NEXT_AGENT_UPGRADE='security';
 const {PrismaClient}=await import('@prisma/client');const {encryptSecret,hashPassword,signAccountSession}=await import('../src/lib/crypto.ts');
-const GB=1024**3,clients=new Map(),mode=new Map();const nativeWrites=[];let db,app,server,checks=0;const failures=[];
+const GB=1024**3,clients=new Map(),mode=new Map();const nativeWrites=[];let db,app,server,checks=0,inventoryReads=0;const failures=[];
 function check(name,fn){try{fn();checks++;console.log('PASS',name)}catch(e){failures.push(name+': '+e.message);console.error('FAIL',name,e.message)}}
 const key=(p,e)=>p+':'+e;
 function inbound(p,id){const members=[...clients.entries()].filter(([k,c])=>k.startsWith(p+':')&&c.ids.has(id)).map(([,c])=>c);return {id,enable:!(id===2&&mode.get('disable-inbound-2')),nodeId:(id===3&&mode.get('eligibility-mode')||id===1&&mode.get('sync-targets'))?1:null,tag:'loc-'+id,port:4400+id,protocol:'vless',settings:JSON.stringify({clients:members.map(c=>({...c,uuid:undefined,ids:undefined,used:undefined}))}),clientStats:members.map(c=>({email:c.email,up:c.used,down:0,total:c.totalGB,enable:c.enable,expiryTime:c.expiryTime})),streamSettings:'{}'};}
@@ -23,7 +23,7 @@ try{
   if(/clients\/(add|update|del|resetTraffic)|\/(attach|detach)$/.test(url))nativeWrites.push(url);
   const email=decodeURIComponent(url.split('/').at(-1)),c=clients.get(key(p,email)),m=mode.get(email)||{};
   if(url.startsWith('/sub/')){const value=[...clients.values()].find(v=>v.subId===email);res.writeHead(value?200:404,{'content-type':'text/plain'});res.end(value?Buffer.from([...value.ids].map(id=>`vless://${value.id}@fixture.example:${4400+id}?encryption=none&type=tcp&security=none&fp=chrome#loc-${id}`).join('\n')).toString('base64'):'missing');return;}
-  if(url==='/panel/api/inbounds/list'){if(mode.get('delay'))await new Promise(r=>setTimeout(r,1500));obj=[1,2,3].filter(id=>!(id===1&&mode.get('delete-inbound-1'))).map(id=>inbound(p,id));}
+  if(url==='/panel/api/inbounds/list'){inventoryReads++;if(mode.get('delay'))await new Promise(r=>setTimeout(r,1500));obj=[1,2,3].filter(id=>!(id===1&&mode.get('delete-inbound-1'))).map(id=>inbound(p,id));}
   else if(url==='/panel/api/clients/list')obj=[...clients.entries()].filter(([k])=>k.startsWith(p+':')).map(([,c])=>c);
   else if(url==='/panel/api/nodes/list'){if(mode.get('nodes-unavailable')){success=false;msg='temporarily unavailable'}else obj=[{id:1,enable:true,status:mode.get('nodes-offline')?'offline':'online',configDirty:!mode.get('defer-native-dirty')&&(!!mode.get('node-pending')||[...mode.values()].some(m=>m?.pendingUpdate===true)),xrayState:'running',parentGuid:'fixture-controller',lastHeartbeat:Math.floor(Date.now()/1000)-(mode.get('stale-node')?600:0)}];}
   else if(url==='/panel/api/server/status')obj={panelGuid:'fixture-controller',xray:{state:mode.get('local-stopped')?'stopped':'running'}};
@@ -196,7 +196,9 @@ try{
  result=await api(source,'/api/reseller/customer-tools/alerts','PUT',{usagePercent:0,expiryDays:9999});
  check('alert threshold bounds enforced',()=>assert.equal(result.status,400));
  const protectedBefore=JSON.stringify(await db.resellerUser.findMany({orderBy:{id:'asc'}})),beforeJobWrites=nativeWrites.length;
+ const readsBeforeJob=inventoryReads;
  process.env.PORT=String(port);await child(['scripts/run-customer-observations.cjs']);
+ check('idle grant discovery and post-recovery usage take two inventories, independent of owner count',()=>assert.equal(inventoryReads-readsBeforeJob,2));
  const protectedAfter=JSON.stringify(await db.resellerUser.findMany({orderBy:{id:'asc'}}));
  check('independent signed job changes no customer row or native state',()=>{assert.equal(protectedAfter,protectedBefore);assert.equal(nativeWrites.length,beforeJobWrites)});
  first.used=3*GB;await adminApi('/api/admin/customer-observations','POST');

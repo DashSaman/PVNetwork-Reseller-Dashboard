@@ -4,11 +4,11 @@ import { nextUsageObservation } from './customer-model';
 import { CUSTOMER_ACTIVE, customerHistory, customerHistoryKey, parseSetting } from './customer-management';
 import { canonicalUserUsage, withResellerLock } from './reseller-helpers';
 import { getRequiredUserPanelIds, confirmQueuedUserUpdates, continuePendingDestructiveOperations } from './accounting-ops';
-import { getAllPanelInboundsFresh } from './panel-manager';
+import { getAllPanelInboundsFresh, getPrimaryPanel } from './panel-manager';
 import { sendThresholdAlerts, type ThresholdAlert } from './telegram';
 import { isAdminManagedReseller } from './reseller-ownership';
 import { confirmQueuedCreations } from './user-create';
-import { reconcileInboundRevocations } from './inbound-revocation';
+import { grantAuditIndex, needsGrantReconciliation, reconcileInboundRevocations } from './inbound-revocation';
 import { retainDetachedAccounting } from './retained-accounting';
 import { indexScopedPanels, scopeBridgeBundles } from './bridge-snapshot';
 
@@ -80,6 +80,10 @@ export async function collectCustomerObservations() {
   }
 
   try {
+    // One read-only membership scan per round, instead of two full controller
+    // transfers per idle reseller. Keep a separate post-recovery usage reading.
+    const primary = (await getPrimaryPanel())?.id ?? '';
+    const discovery = grantAuditIndex((await getAllPanelInboundsFresh({ publishForDisplay: true })).panels);
     // All mutation recovery keeps its own fresh reads and durable guards.
     for await (const reseller of owners()) {
       if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
@@ -87,7 +91,9 @@ export async function collectCustomerObservations() {
       try {
         await continuePendingDestructiveOperations(reseller.id);
         stage = 'locations';
-        await reconcileInboundRevocations(reseller.id, { schedule: true, budgetMs: 20000 });
+        if (await needsGrantReconciliation(reseller.id, primary, discovery)) {
+          await reconcileInboundRevocations(reseller.id, { schedule: true, budgetMs: 20000 });
+        }
         await withResellerLock(reseller.id, async () => {
           stage = 'edits';
           await confirmQueuedUserUpdates(reseller.id, true);
@@ -107,7 +113,7 @@ export async function collectCustomerObservations() {
     // change invalidates that account's sample, so it is skipped until next run.
     if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
     const sampledAt = Date.now();
-    const snapshot = await getAllPanelInboundsFresh();
+    const snapshot = await getAllPanelInboundsFresh({ publishForDisplay: true });
     for await (const reseller of owners()) {
       if (!await renewLease()) return { busy: true, observed, skipped, registered, creationsConfirmed, failures };
       const alerts: ThresholdAlert[] = [];

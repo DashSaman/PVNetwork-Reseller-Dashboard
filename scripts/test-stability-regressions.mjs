@@ -45,12 +45,12 @@ test('overlapping readers share a slow flight and reuse completion briefly; muta
   await api.getAllPanelInbounds();assert.equal(calls,2);
 });
 
-test('observation pages cover 101 owners and 2001 customers with one shared read; failures are isolated', async () => {
+test('observation pages cover 101 owners and 2001 customers with one discovery and one final usage read; failures are isolated', async () => {
   const owners=Array.from({length:101},(_,i)=>({id:'owner-'+String(i).padStart(3,'0'),username:'fixture-'+i,active:true}));
   const users=Array.from({length:2001},(_,i)=>({id:'user-'+String(i).padStart(4,'0'),resellerId:owners[100].id,email:'fixture-'+i,
     subId:'sub-'+i,panelId:'panel',inboundIds:'[1]',trafficGB:10,createdAt:new Date(1)}));
   const map=new Map(), measured=new Set();
-  let snapshots=0, recovered=0;
+  let snapshots=0, recovered=0, audited=0, reconciled=0;
   const settings={
     upsert:async ({where,create,update})=>{
       const item=map.has(where.key)?{...map.get(where.key),...update}:create;
@@ -89,17 +89,27 @@ test('observation pages cover 101 owners and 2001 customers with one shared read
     './reseller-helpers':{canonicalUserUsage:()=>({usedBytes:0}),withResellerLock:async(_id,fn)=>fn()},
     './accounting-ops':{getRequiredUserPanelIds:async()=>({ok:true,panelIds:['panel']}),confirmQueuedUserUpdates:async()=>{},
       continuePendingDestructiveOperations:async id=>{recovered++;if(id===owners[1].id)throw Error('fixture failure')}},
-    './panel-manager':{getAllPanelInboundsFresh:async()=>{snapshots++;return snapshot}},
+    './panel-manager':{getPrimaryPanel:async()=>({id:'panel'}),getAllPanelInboundsFresh:async()=>{
+      snapshots++;
+      if (snapshots === 1) return {ok:true,panels:[]}; // discovery never supplies a usage reading
+      assert.equal(recovered,101);
+      return snapshot;
+    }},
     './telegram':{sendThresholdAlerts:async()=>{}},
     './reseller-ownership':{isAdminManagedReseller:async()=>false},
     './user-create':{confirmQueuedCreations:async()=>({registered:0,confirmed:0})},
-    './inbound-revocation':{reconcileInboundRevocations:async()=>{}},
+    './inbound-revocation':{grantAuditIndex:panels=>panels,needsGrantReconciliation:async(id,primary,index)=>{
+      assert.equal(primary,'panel');assert.equal(index.length,0);audited++;
+      return id===owners[2].id;
+    },reconcileInboundRevocations:async id=>{assert.equal(id,owners[2].id);reconciled++;}},
     './retained-accounting':{retainDetachedAccounting:async panels=>panels},
     './bridge-snapshot':scope,
   };
   const {collectCustomerObservations}=compile(fs.readFileSync('src/lib/customer-observations.ts','utf8'),{require:name=>mocks[name],console:{warn:()=>{}}});
   const result=await collectCustomerObservations();
-  assert.equal(snapshots,1);
+  assert.equal(snapshots,2);
+  assert.equal(audited,100);
+  assert.equal(reconciled,1);
   assert.equal(recovered,101);
   assert.equal(result.observed,2001);
   assert.equal(measured.size,2001);

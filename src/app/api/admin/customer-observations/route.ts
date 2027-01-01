@@ -5,7 +5,7 @@ import { collectCustomerObservations } from '@/lib/customer-observations';
 import { customerHistory, customerLastOnline, customerMetadata } from '@/lib/customer-management';
 import { confirmQueuedCreations } from '@/lib/user-create';
 import { logActivity } from '@/lib/logger';
-export const maxDuration = 300;
+export const maxDuration = 900;
 export async function POST(req: NextRequest) {
   const admin = await requireAdmin();
   if (!admin) return NextResponse.json({ error: 'دسترسی غیرمجاز' }, { status: 401 });
