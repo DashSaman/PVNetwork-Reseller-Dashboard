@@ -159,3 +159,22 @@ test('unlimited reseller pools and unlimited user quotas remain explicit', () =>
   assert.equal(result.totals.actualUsedGB, 0);
   assert.equal(result.totals.soldButUnusedGB, null);
 });
+
+test('recorded admin usage excludes booked resets, never crosses periods or assumes missing means zero', () => {
+  const { recordedCounter, combineReadings } = ledgerModule;
+  const now = 2000000000000, observedAt = now - 3600000;
+  const owned = { id: 'u', subId: 'owned', createdAt: new Date(observedAt-1), trafficGB: 10 };
+  const reset = { userId:'u', updatedAt:new Date(observedAt-5), accountingCommitted:true, status:'SUCCESS', usageSnapshotGB:7 };
+  const raw = JSON.stringify({lifetimeGB:10, observedAt});
+  const read = recordedCounter(owned, raw, [reset], now);
+  assert.deepEqual(read, {observedAt, users:1, soldGB:10, actualUsedGB:3, soldButUnusedGB:7});
+  for (const bad of [undefined,'{',JSON.stringify({observedAt,lifetimeGB:6}),JSON.stringify({observedAt,lifetimeGB:null})])
+    assert.equal(recordedCounter(owned, bad, [reset], now), undefined);
+  for (const bad of [{userId:'foreign'}, {status:'RUNNING'}, {accountingCommitted:false}, {updatedAt:new Date(now)}, {usageSnapshotGB:null}])
+    assert.equal(recordedCounter(owned, raw, [{...reset,...bad}], now), undefined);
+  for (const t of [now+86400000, observedAt-1]) assert.equal(recordedCounter(owned,raw,[reset],t),undefined);
+  for (const bad of [{createdAt:new Date(now)},{subId:null}]) assert.equal(recordedCounter({...owned,...bad},raw,[reset],now),undefined);
+  assert.equal(combineReadings([]),undefined);
+  assert.deepEqual(combineReadings([read,{...read,observedAt:now}]),{...read,users:2,soldGB:20,actualUsedGB:6,soldButUnusedGB:14});
+  assert.equal(combineReadings([read,{...read,soldButUnusedGB:null}]).soldButUnusedGB,null);
+});

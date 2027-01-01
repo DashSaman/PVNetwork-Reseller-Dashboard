@@ -32,3 +32,11 @@ test('unknown sales retain unsplit sold donut instead of fabricating purple',()=
  const m=quotaChartModel({...row,actualUsedGB:null,soldButUnusedGB:null});assert.deepEqual(m.donut,m.pool);
  assert.deepEqual(quotaChartModel({...row,poolGB:null,unsoldGB:null}).donut,[]);
 });
+
+test('partial coverage uses only measured sales; unknown quota is not counted as usage',()=>{
+  const model=quotaChartModel({...row,measuredSoldGB:10,actualUsedGB:3,soldButUnusedGB:7});
+  assert.deepEqual(model.sales.map(s=>s.value),[3,7]);
+  assert.equal(model.donut.find(s=>s.label==='فروش بدون آمار مصرف').value,20);
+  assert.equal(model.donut.reduce((n,s)=>n+s.value,0),100);
+  assert.equal(model.overQuotaGB,0);
+});

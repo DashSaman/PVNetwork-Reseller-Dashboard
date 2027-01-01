@@ -3,6 +3,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -29,14 +30,16 @@ var uuidRE = regexp.MustCompile("^[a-fA-F0-9-]{32,36}$")
 var partRE = regexp.MustCompile("^[A-Za-z0-9_-]+$")
 
 type Job struct {
-	Op      string
-	Name    string
-	ID      string
-	Node    int
-	Label   string
-	Limit   int64
-	Expire  int64
-	Enabled bool
+	Op           string
+	Name         string
+	ID           string
+	Node         int
+	Label        string
+	Limit        int64
+	Expire       int64
+	Enabled      bool
+	Locations    []Node
+	ExpectedUsed *int64
 }
 type Request struct {
 	Origin, Key string
@@ -64,13 +67,15 @@ type Account struct {
 	Subscription string   `json:"subscription_url"`
 }
 type Result struct {
-	Error   string `json:"error,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Used    int64  `json:"used"`
-	Status  string `json:"status,omitempty"`
-	Enabled bool   `json:"enabled"`
-	Nodes   []Node `json:"nodes,omitempty"`
-	Profile string `json:"profile,omitempty"`
+	Error    string `json:"error,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Used     int64  `json:"used"`
+	Status   string `json:"status,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Nodes    []Node `json:"nodes,omitempty"`
+	Profile  string `json:"profile,omitempty"`
+	Complete bool   `json:"complete"`
+	Absent   bool   `json:"absent,omitempty"`
 }
 
 var invalid = errors.New("invalid")
@@ -179,30 +184,78 @@ func (c *Client) run(ctx context.Context, j Job) (Result, error) {
 	if !nameRE.MatchString(j.Name) || j.Node <= 0 || j.Limit < 1 || j.Limit > maxBytes || j.Expire < 1 {
 		return r, invalid
 	}
+	if len(j.Locations) == 0 {
+		j.Locations = []Node{{ID: j.Node, Name: j.Label}}
+	}
+	labels := make(map[int]string, len(j.Locations))
+	ids := make([]int, 0, len(j.Locations))
+	for _, n := range j.Locations {
+		if n.ID <= 0 || n.Name == "" || labels[n.ID] != "" {
+			return r, invalid
+		}
+		labels[n.ID] = n.Name
+		ids = append(ids, n.ID)
+	}
+	if labels[j.Node] != j.Label || j.Label == "" {
+		return r, invalid
+	}
 	path := "/users/" + j.Name
 	var a Account
 	if j.Op == "create" {
-		body := map[string]any{"username": j.Name, "node_ids": []int{j.Node}, "data_limit": j.Limit, "expire": j.Expire, "device_limit": 1, "anyconnect_enabled": false}
+		body := map[string]any{"username": j.Name, "node_ids": ids, "data_limit": j.Limit, "expire": j.Expire, "device_limit": 1, "anyconnect_enabled": false}
 		if e := c.call(ctx, "POST", "/users", body, &a); e != nil {
 			return r, e
 		}
-	} else if j.Op == "get" || j.Op == "status" || j.Op == "file" {
+	} else if j.Op == "get" || j.Op == "status" || j.Op == "file" || j.Op == "bundle" || j.Op == "delete" || j.Op == "verify" {
+		if j.Op == "verify" {
+			if j.ID == "" {
+				return r, invalid
+			}
+			req, err := http.NewRequestWithContext(ctx, "GET", c.origin+prefix+path, nil)
+			if err != nil {
+				return r, invalid
+			}
+			req.Header.Set("X-Mirza-Key", c.key)
+			resp, err := c.http.Do(req)
+			if err != nil {
+				return r, errors.New("unreachable")
+			}
+			defer resp.Body.Close()
+			var absent struct{ Detail string }
+			if resp.StatusCode == http.StatusNotFound && json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&absent) == nil && absent.Detail == "User not found" {
+				return Result{Absent: true}, nil
+			}
+			return r, invalid
+		}
 		if e := c.call(ctx, "GET", path, nil, &a); e != nil {
 			return r, e
 		}
 	} else {
 		return r, invalid
 	}
+	matches := func(names bool) bool {
+		if len(a.Nodes) != len(labels) || (names && len(a.Labels) != len(a.Nodes)) {
+			return false
+		}
+		seen := map[int]bool{}
+		for i, id := range a.Nodes {
+			if seen[id] || labels[id] == "" || (names && labels[id] != a.Labels[i]) {
+				return false
+			}
+			seen[id] = true
+		}
+		return true
+	}
 	valid := func() bool {
 		return a.Name == j.Name && uuidRE.MatchString(a.ID) && (j.ID == "" || j.ID == a.ID) &&
-			a.Used != nil && *a.Used >= 0 && *a.Used <= maxBytes && a.Enabled != nil && len(a.Nodes) == 1 && a.Nodes[0] == j.Node &&
+			a.Used != nil && *a.Used >= 0 && *a.Used <= maxBytes && a.Enabled != nil && matches(false) &&
 			a.Expire == j.Expire && a.Limit == j.Limit && (a.Status == "expired" || a.Status == "limited" || a.Status == "active" || a.Status == "disabled")
 	}
 	if !valid() {
 		return r, invalid
 	}
 	if j.Op == "status" {
-		if j.ID == "" || (j.Enabled && (a.Status == "expired" || a.Status == "limited" || *a.Used >= j.Limit || len(a.Labels) != 1 || a.Labels[0] != j.Label)) {
+		if j.ID == "" || (j.Enabled && (a.Status == "expired" || a.Status == "limited" || *a.Used >= j.Limit || !matches(true))) {
 			return r, invalid
 		}
 		if *a.Enabled != j.Enabled {
@@ -210,17 +263,36 @@ func (c *Client) run(ctx context.Context, j Job) (Result, error) {
 			if e := c.call(ctx, "PUT", path+"/status", map[string]bool{"status": j.Enabled}, &a); e != nil {
 				return r, e
 			}
-			if !valid() || *a.Enabled != j.Enabled {
+			if !valid() || *a.Enabled != j.Enabled || (j.Enabled && !matches(true)) {
 				return r, invalid
 			}
 		}
 	}
+	if j.Op == "delete" {
+		// Only a frozen, fully matched profile may be removed. A later counter
+		// must go back through the settling window before any destructive call.
+		if j.ID == "" || *a.Enabled || a.Status == "active" || !matches(true) || j.ExpectedUsed == nil || *j.ExpectedUsed != *a.Used {
+			return r, invalid
+		}
+		body, err := c.request(ctx, "DELETE", prefix+path, nil, true)
+		if err != nil {
+			return r, err
+		}
+		var receipt struct {
+			Success  bool
+			Username string
+		}
+		if json.Unmarshal(body, &receipt) != nil || !receipt.Success || receipt.Username != j.Name {
+			return r, invalid
+		}
+	}
+	r.Complete = matches(true)
 	r.ID = a.ID
 	r.Used = *a.Used
 	r.Status = a.Status
 	r.Enabled = *a.Enabled
-	if j.Op == "file" {
-		if j.ID == "" || !r.Enabled || r.Status != "active" || r.Used >= j.Limit || len(a.Labels) != 1 || a.Labels[0] != j.Label || strings.ContainsAny(j.Label, "/\\?#%\r\n") || j.Label == ".." || j.Label == "." {
+	if j.Op == "file" || j.Op == "bundle" {
+		if j.ID == "" || !r.Enabled || r.Status != "active" || r.Used >= j.Limit || !matches(true) || strings.ContainsAny(j.Label, "/\\?#%\r\n") || j.Label == ".." || j.Label == "." {
 			return r, invalid
 		}
 		u, e := url.Parse(a.Subscription)
@@ -236,14 +308,52 @@ func (c *Client) run(ctx context.Context, j Job) (Result, error) {
 				return r, invalid
 			}
 		}
-		file, e := c.request(ctx, "GET", "/"+strings.Join(parts[:len(parts)-1], "/")+"/download/"+a.ID+"/"+url.PathEscape(j.Label), nil, false)
-		if e != nil {
-			return r, e
+		download := func(label string) ([]byte, error) {
+			if label == "" || strings.ContainsAny(label, "/\\?#%\r\n") || label == ".." || label == "." {
+				return nil, invalid
+			}
+			file, e := c.request(ctx, "GET", "/"+strings.Join(parts[:len(parts)-1], "/")+"/download/"+a.ID+"/"+url.PathEscape(label), nil, false)
+			if e != nil {
+				return nil, e
+			}
+			if !bytes.Contains(file, []byte("remote ")) || !bytes.Contains(file, []byte("client")) || bytes.Contains(bytes.ToLower(file), []byte("<html")) || bytes.IndexByte(file, 0) >= 0 {
+				return nil, invalid
+			}
+			return file, nil
 		}
-		if !bytes.Contains(file, []byte("remote ")) || !bytes.Contains(file, []byte("client")) || bytes.Contains(bytes.ToLower(file), []byte("<html")) || bytes.IndexByte(file, 0) >= 0 {
-			return r, invalid
+		if j.Op == "file" {
+			file, err := download(j.Label)
+			if err != nil {
+				return r, err
+			}
+			r.Profile = base64.StdEncoding.EncodeToString(file)
+		} else {
+			var buf bytes.Buffer
+			z := zip.NewWriter(&buf)
+			for _, n := range j.Locations {
+				file, err := download(n.Name)
+				if err != nil {
+					return r, err
+				}
+				safe := strings.Map(func(c rune) rune {
+					if c < 32 || strings.ContainsRune("<>:\"/\\|?*", c) {
+						return '_'
+					}
+					return c
+				}, n.Name)
+				w, err := z.Create(fmt.Sprintf("%d-%s.ovpn", n.ID, safe))
+				if err != nil {
+					return r, invalid
+				}
+				if _, err = w.Write(file); err != nil || buf.Len() > 1024*1024 {
+					return r, invalid
+				}
+			}
+			if z.Close() != nil || buf.Len() > 1024*1024 {
+				return r, invalid
+			}
+			r.Profile = base64.StdEncoding.EncodeToString(buf.Bytes())
 		}
-		r.Profile = base64.StdEncoding.EncodeToString(file)
 	}
 	return r, nil
 }

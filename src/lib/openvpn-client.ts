@@ -10,11 +10,12 @@ export const accountPrefix = (id: string) => 'ov.account:' + id + ':';
 export type Location = { id: number; name: string };
 export type Connection = { installation: string; origin: string; secret: string; nodes: Location[] };
 export type Job = {
-  op: 'nodes' | 'create' | 'get' | 'status' | 'file';
+  op: 'nodes' | 'create' | 'get' | 'status' | 'file' | 'bundle' | 'delete' | 'verify';
+  locations?: Location[]; expectedUsed?: number;
   name?: string; id?: string; label?: string; node?: number; expire?: number; limit?: number; enabled?: boolean;
 };
 export type Reading = {
-  error?: string; nodes?: Location[]; profile?: string; id?: string; status?: string; used: number; enabled?: boolean;
+  error?: string; complete?: boolean; absent?: boolean; nodes?: Location[]; profile?: string; id?: string; status?: string; used: number; enabled?: boolean;
 };
 
 export async function connection(): Promise<Connection | null> {

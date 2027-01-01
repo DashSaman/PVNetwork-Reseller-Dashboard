@@ -23,7 +23,7 @@ export async function GET() {
     db.panelConfig.findFirst({ orderBy: [{ sortOrder: "asc" }, { updatedAt: "asc" }], select: { id: true } }),
     getAllPanelInboundsForUi(),
   ]);
-  const { accounts, summary } = await import('@/lib/openvpn-ledger');
+  const { accounts, summary, locations: accountLocations } = await import('@/lib/openvpn-ledger');
   const ov = await accounts(reseller.id);
   const totals = summary(ov);
   const usersCount = tracked.length + ov.length;
@@ -159,12 +159,21 @@ export async function GET() {
     totalUsedGB = [...usagePerEmail.values()].reduce((sum, u) => sum + u.used, 0) / 1073741824;
   }
 
-  const locations = new Map<string, { bytes: number; users: number }>();
+  const locations = new Map<string, { bytes: number; users: number; measured: boolean }>();
   for (const row of ov) {
-    const tag = 'OpenVPN · ' + row.label;
-    const location = locations.get(tag) ?? { bytes: 0, users: 0 };
-    location.users++; location.bytes += row.used;
-    locations.set(tag, location);
+    const assigned = accountLocations(row);
+    for (const node of assigned) {
+      const tag = 'OpenVPN · ' + node.name;
+      const location = locations.get(tag) ?? { bytes: 0, users: 0, measured: false };
+      location.users++;
+      if (assigned.length === 1) { location.bytes += row.used; location.measured = true; }
+      locations.set(tag, location);
+    }
+    // OV sends one aggregate, so multi-node bytes cannot be attributed to individual nodes.
+    if (assigned.length > 1) {
+      unattributedBytes += row.used;
+      unattributedUsers.add('ov:' + row.request);
+    }
     if (row.status === 'expired' || row.status === 'limited') expiredUsers++;
     else if (row.enabled && row.status === 'active') activeUsers++;
     else disabledUsers++;
@@ -173,7 +182,7 @@ export async function GET() {
   }
   for (const [tag, row] of locations) {
     usersPerInbound.push({ tag, users: row.users });
-    trafficByInbound.push({ tag, usedGB: Math.round(row.bytes / 2 ** 30 * 100) / 100, totalGB: 0 });
+    if (row.measured) trafficByInbound.push({ tag, usedGB: Math.round(row.bytes / 2 ** 30 * 100) / 100, totalGB: 0 });
   }
   totalUsedGB += totals.used / 2 ** 30;
   totalQuotaGB += totals.sold / 2 ** 30;

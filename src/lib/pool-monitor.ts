@@ -3,6 +3,7 @@ import { accounts, summary, sampleOpenVPN, enforceOpenVPN } from './openvpn-ledg
 import { readMembershipPage } from './membership-state';
 import { deliverCreditAlerts } from './credit-alerts';
 import { db } from './db';
+import { rememberUsage } from './display-cache';
 import { getAllPanelInboundsFresh, type AllPanelsResult } from './panel-manager';
 import { getRequiredUserPanelIds } from './accounting-ops';
 import { retainDetachedAccounting } from './retained-accounting';
@@ -57,7 +58,11 @@ async function measure(id: string, snapshot: AllPanelsResult, started: number) {
       if (!valid.length || valid.length !== required.size) complete = false;
       if (valid.some(p => p.inbounds.some(i => i.clients.some(c => c.email === user.email && c.enable) ||
         i.clientStats.some(r => r.email === user.email && r.enable)))) enabled = true;
-      activeBytes += canonicalUserUsage(valid, user.email).usedBytes;
+      const usedBytes = canonicalUserUsage(valid, user.email).usedBytes;
+      activeBytes += usedBytes;
+      if (valid.length > 0 && valid.length === required.size && snapshot.ok && !snapshot.stale && !snapshot.pending) {
+        rememberUsage(user.id, { owner: id, usedGB: usedBytes / 1073741824, at: started });
+      }
     }
     const meter = observeMeter(previous, owner.trafficPoolGB, owner.consumedGB, activeBytes, started);
     // Verified partial totals can prove exhaustion, never available credit.
@@ -84,7 +89,7 @@ export async function inspectUsagePools() {
   const policies = await db.setting.findMany({ where: { key: { startsWith: billingPrefix } }, select: { key: true } });
   if (!policies.length) return;
   const started = Date.now();
-  const snapshot = await getAllPanelInboundsFresh().catch(() => ({ ok: false, panels: [], errors: [] }));
+  const snapshot = await getAllPanelInboundsFresh({ publishForDisplay: true }).catch(() => ({ ok: false, panels: [], errors: [] }));
   await Promise.allSettled(policies.map(async ({ key }) => {
     const id = key.slice(billingPrefix.length);
     const stop = await measure(id, snapshot, started);

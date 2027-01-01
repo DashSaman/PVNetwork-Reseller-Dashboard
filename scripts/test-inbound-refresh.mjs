@@ -12,9 +12,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-if (!src.includes('if (t.id === "resellers")')) fail("resellers tab does not trigger a refresh condition");
-if (!src.includes('void loadInbounds();')) fail("resellers tab does not call loadInbounds");
-if (!/onClick=\{\(\) => \{[\s\S]*setTab\(t\.id\);[\s\S]*t\.id === "resellers"[\s\S]*loadInbounds\(\)/m.test(src)) {
-  fail("refresh is not wired into the tab click handler");
+if (!/onSelect=\{id => \{\s*setTab\(id\);\s*if \(id === "resellers"\) void loadInbounds\(\);/m.test(src)) {
+  fail("refresh is not wired into the reseller workspace selection handler");
 }
 console.log("PASS: resellers tab refreshes inbounds before use");

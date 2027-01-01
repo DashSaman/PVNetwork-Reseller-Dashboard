@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -95,5 +98,103 @@ func TestContract(t *testing.T) {
 	origin = "https://other.test"
 	if _, e = c.run(ctx, j); e == nil {
 		t.Fatal("cross origin")
+	}
+}
+
+func TestMultiProfileAndFinalUsage(t *testing.T) {
+	name := "pv_" + strings.Repeat("a", 32)
+	id := "1788fd45-4c0d-4d8c-83b0-000000000000"
+	deleted, enabled := false, true
+	var origin string
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deleted {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"detail":"User not found"}`)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/sub/download/") {
+			if r.Header.Get("X-Mirza-Key") != "" {
+				t.Error("leaked API key")
+			}
+			fmt.Fprint(w, "client\nremote vpn.test 443\n# "+r.URL.Path)
+			return
+		}
+		if r.Method == "POST" {
+			var body struct {
+				IDs   []int `json:"node_ids"`
+				Limit int   `json:"data_limit"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || fmt.Sprint(body.IDs) != "[1 2 3 4]" || body.Limit != 10 {
+				t.Error("not one shared quota")
+			}
+		}
+		if r.Method == "DELETE" {
+			deleted = true
+			fmt.Fprintf(w, `{"success":true,"username":"%s"}`, name)
+			return
+		}
+		if r.Method == "PUT" {
+			enabled = false
+		}
+		status := "active"
+		if !enabled {
+			status = "disabled"
+		}
+		fmt.Fprintf(w, `{"success":true,"data":{"username":"%s","uuid":"%s","used_traffic":3,"data_limit":10,"expire":1900000000,"status":"%s","enabled":%t,"nodes":["B","A","D","C"],"node_ids":[2,1,4,3],"subscription_url":"%s/sub/%s"}}`, name, id, status, enabled, origin, id)
+	}))
+	defer s.Close()
+	origin = s.URL
+	c := Client{origin, strings.Repeat("k", 32), s.Client()}
+	var j Job
+	json.Unmarshal([]byte(`{"locations":[{"id":1,"name":"A"},{"id":2,"name":"B"},{"id":3,"name":"C"},{"id":4,"name":"D"}]}`), &j)
+	j.Name = name
+	j.Op = "create"
+	j.Node = 1
+	j.Label = "A"
+	j.Limit = 10
+	j.Expire = 1900000000
+	ctx := context.Background()
+	run := func(ok bool) Result {
+		r, e := c.run(ctx, j)
+		if (e == nil) != ok {
+			t.Fatalf("%s: wanted success %t, err %v", j.Op, ok, e)
+		}
+		return r
+	}
+	run(true)
+	j.ID = id
+	j.Op = "file"
+	j.Node = 4
+	j.Label = "D"
+	run(true)
+	j.Op = "bundle"
+	raw, err := base64.StdEncoding.DecodeString(run(true).Profile)
+	z, ze := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil || ze != nil || len(z.File) != 4 || z.File[3].Name != "4-D.ovpn" {
+		t.Fatal("missing profiles")
+	}
+	j.Op = "file"
+	j.Node = 5
+	j.Label = "E"
+	run(false)
+	j.Node = 1
+	j.Label = "A"
+	j.Op = "delete"
+	run(false)
+	j.Op = "status"
+	run(true)
+	j.Op = "delete"
+	run(false)
+	if deleted {
+		t.Fatal("deleted without a matching reading")
+	}
+	json.Unmarshal([]byte(`{"expectedUsed":3}`), &j)
+	run(true)
+	if !deleted {
+		t.Fatal("not deleted")
+	}
+	j.Op = "verify"
+	if !run(true).Absent {
+		t.Fatal("missing provider confirmation")
 	}
 }

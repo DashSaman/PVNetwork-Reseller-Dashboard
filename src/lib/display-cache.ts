@@ -12,6 +12,17 @@ export function clearDisplayCache<T>(cache: DisplayCache<T>) {
   cache.entries.clear();
   if (cache === shared.__pvnetDisplayCache) shared.__pvnetInventoryGeneration = inventoryGeneration() + 1;
 }
+// A successful scheduled inventory can serve the UI. Never read this cache
+// back into the meter, or publish a result across a write/config change.
+export function publishDisplayEntry<T>(key: string, value: T, started: number, generation: number) {
+  const cache = sharedDisplayCache<T>();
+  const current = cache.entries.get(key);
+  const now = Date.now();
+  if (generation !== inventoryGeneration() || started <= (current?.at ?? 0) ||
+      started > now || now - started > 30_000) return;
+  cache.entries.set(key, { value, at: started, latencyMs: now - started, retryAt: 0 });
+  current?.controller?.abort();
+}
 export async function readDisplayEntry<T>(
   cache: DisplayCache<T>, key: string, loader: (signal: AbortSignal) => Promise<T>,
   options: { deadlineMs: number; freshMs: number; maxAgeMs: number; retryMs: number; awaitRefresh?: boolean },
@@ -51,4 +62,20 @@ export async function readDisplayEntry<T>(
     failedAt: current.failedAt || null,
     latencyMs: current.latencyMs ?? null,
   };
+}
+
+// Keep only a bounded, short-lived reading, never a credential or a panel
+// response. Admin charts can use it between the durable half-hour samples.
+type UsagePoint = { owner: string; usedGB: number; at: number };
+const points = ((globalThis as { __pvUsagePoints?: Map<string, UsagePoint> }).__pvUsagePoints ??= new Map());
+export function rememberUsage(id: string, point: UsagePoint) {
+  if (!id || !point.owner || !Number.isFinite(point.usedGB) || point.usedGB < 0 ||
+      !Number.isSafeInteger(point.at) || point.at > Date.now() || point.at <= (points.get(id)?.at ?? 0)) return;
+  points.delete(id);
+  points.set(id, point);
+  if (points.size > 20_000) points.delete(points.keys().next().value!);
+}
+export function lastUsage(id: string, owner: string, now: number) {
+  const point = points.get(id);
+  if (point && point.owner === owner && point.at <= now && now - point.at < 3_600_000) return point;
 }

@@ -24,14 +24,21 @@ const fs=require('node:fs'), q=JSON.parse(fs.readFileSync(0,'utf8'));
 const fake=${JSON.stringify(dir)};
 if(q.key!==${JSON.stringify(secret)} || q.origin!=='https://vpn.invalid')process.exit(1);
 const output=q.jobs.map(j=>{
- if(j.op==='nodes')return {nodes:[{id:1,name:'Test A'},{id:2,name:'Test B'}]};
+ if(j.op==='nodes')return {nodes:[1,2,3,4].map(id=>({id,name:'Test '+String.fromCharCode(64+id)}))};
  const file=fake+'/'+j.name;
- if(j.op==='create' && !fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({id:require('node:crypto').randomUUID(),used:0,enabled:true,status:'active'}));
+ if(j.op==='create' && !fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({id:require('node:crypto').randomUUID(),used:0,enabled:true,status:'active',complete:true,locations:j.locations}));
  if(j.op==='create' && fs.existsSync(fake+'/lost')){fs.unlinkSync(fake+'/lost');return {error:'unreachable'}}
- if(!fs.existsSync(file))return {error:'http_404'};
+ if(!fs.existsSync(file))return j.op==='verify'?{absent:true}:{error:'http_404'};
  const a=JSON.parse(fs.readFileSync(file));
  if(j.id&&j.id!==a.id)throw Error('Identity changed');
  if(j.op==='status'){a.enabled=j.enabled;a.status=j.enabled?'active':'disabled';fs.writeFileSync(file,JSON.stringify(a));}
+ if(j.op==='delete'){
+   if(a.enabled||a.used!==j.expectedUsed||!a.complete)throw Error('unsafe delete');
+   fs.unlinkSync(file);
+   if(fs.existsSync(fake+'/lost-delete')){fs.unlinkSync(fake+'/lost-delete');return {error:'unreachable'}}
+ }
+ if(j.op==='verify')return {error:'invalid'};
+ if(j.op==='bundle')a.profile=Buffer.from('PK'+a.locations.length).toString('base64');
  if(j.op==='file')a.profile=Buffer.from('client\\nremote vpn.invalid 443\\n').toString('base64');
  return a;
 });
@@ -75,8 +82,8 @@ try{
  await api(a,ov,create,403);
  const route='admin/resellers';
  const list=await api(admin,route);
- const [n1,n2]=list.openvpnNodes;
- assert.deepEqual(list.openvpnNodes,[{id:1,name:'Test A'},{id:2,name:'Test B'}]);
+ const [n1,n2,n3,n4]=list.openvpnNodes;
+ assert.deepEqual(list.openvpnNodes,[1,2,3,4].map(id=>({id,name:'Test '+String.fromCharCode(64+id)})));
  assert.ok(list.resellers.every(r=>!r.openvpnNodes.length));
  assert.ok(!JSON.stringify(list).includes('vpn.invalid'));
  const only={username:'ov_only',password:randomUUID(),trafficPoolGB:20,inbounds:[],openvpn:{expected:[],selected:[n2]}};
@@ -123,6 +130,37 @@ try{
  await api(b,ov,{op:'file',request:create.request},409);
  await api(b,ov,{op:'status',request:create.request,enabled:true});
  console.log('PASS authorization, encrypted setup, scope, quota, idempotency, profile, manual pause/resume');
+ const seller4=await make('four');
+ const grant4=async()=>api(admin,ad,{op:'grant',owner:seller4.id,nodes:[1,2,3,4]});
+ await grant4();
+ const multi={op:'create',request:randomUUID(),alias:'all_nodes',days:30,gb:10,nodes:[4,2,1,3]};
+ await api(seller4,ov,multi,403);
+ await put(admin,seller4,{multiLocation:true});
+ for(const nodes of [[],[1,1],[null],['1']])await api(seller4,ov,{...multi,nodes},400);
+ await api(seller4,ov,{...multi,nodes:[1,2,3,5]},403);
+ const four=(await api(seller4,ov,multi,201)).account;
+ assert.deepEqual(four.locations,[n1,n2,n3,n4]);
+ assert.equal((await api(seller4,ov)).remaining,0);
+ const replay=await api(seller4,ov,{...multi,nodes:[1,2,3,4]});
+ assert.equal(replay.account.request,four.request);
+ await api(seller4,ov,{...multi,nodes:[1,2]},409);
+ const op=(op,more={})=>({op,request:four.request,...more});
+ for(const node of [1,2,3,4])assert.match(await api(seller4,ov,op('file',{node})),/client/);
+ assert.equal(await api(seller4,ov,op('bundle')),'PK4');
+ await api(seller4,ov,op('file',{node:5}),403);
+ await api(b,ov,op('delete'),403);
+ await api(seller4,ov,op('status',{enabled:false}));
+ await api(seller4,ov,op('bundle'),409);
+ assert.equal((await api(seller4,ov)).remaining,0);
+ await api(seller4,ov,op('status',{enabled:true}));
+ const ledger=(owner,id)=>'ov.account:'+owner.id+':'+id;
+ const state=async key=>JSON.parse((await db.setting.findUniqueOrThrow({where:{key}})).value);
+ const key4=ledger(seller4,four.request);
+ const remote4=join(dir,(await state(key4)).remote);
+ assert.deepEqual(JSON.parse(readFileSync(remote4)).locations,[n1,n2,n3,n4]);
+ const setRemote=(file,patch)=>writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file)),...patch}));
+ setRemote(remote4,{used:2*2**30});
+ console.log('PASS four authorized locations share one quota, per-node files, bundle, disable/restore and idempotent sale');
  const meter='usageBilling:'+a.id;
  await db.setting.create({data:{key:meter,value:JSON.stringify({bytes:1073741824,sampledAt:Date.now(),stopped:false})}});
  writeFileSync(join(dir,'lost'),'simulate lost reply');
@@ -211,8 +249,9 @@ try{
    const mobilePage=await newContext.newPage();mobilePage.setDefaultTimeout(9000);await mobilePage.goto(origin);
    await mobilePage.getByRole('button',{name:'OpenVPN',exact:true}).click();
    const sale=mobilePage.getByRole('dialog');
-   await sale.locator('select').waitFor();
-   assert.deepEqual(await sale.locator('select option').allTextContents(),['Test B']);
+   await sale.getByText('Test B',{exact:true}).waitFor();
+   assert.equal(await sale.locator('input[name=location]').count(),1);
+   assert.ok(await sale.locator('input[name=location]').isChecked());
    await sale.getByLabel('نام کاربر',{exact:true}).fill('only_test');
    await sale.getByLabel('حجم (گیگابایت)',{exact:true}).fill('3');
    await sale.getByRole('button',{name:'ساخت اشتراک OpenVPN',exact:true}).click();
@@ -221,6 +260,36 @@ try{
    assert.equal(profile.suggestedFilename(),'only_test.ovpn');
    await newContext.close();
    console.log('PASS mobile create OpenVPN-only seller, issue on its one permitted node, download file');
+   const multiContext=await browser.newContext({viewport:{width:320,height:800},isMobile:true,hasTouch:true});
+   await multiContext.addCookies([{name:'rp_session',url:origin,value:cookie(seller4).split('=')[1]}]);
+   const mp=await multiContext.newPage();mp.setDefaultTimeout(10000);await mp.goto(origin);
+   await mp.getByRole('button',{name:'OpenVPN',exact:true}).click();
+   const md=mp.getByRole('dialog');
+   await md.getByText('all_nodes',{exact:true}).waitFor();
+   assert.equal(await md.locator('input[name=location]:checked').count(),4);
+   await md.getByRole('button',{name:'لغو انتخاب همه',exact:true}).click();
+   assert.ok(await md.getByRole('button',{name:'ساخت اشتراک OpenVPN'}).isDisabled());
+   await md.getByText('Test C',{exact:true}).click();
+   assert.equal(await md.locator('input[name=location]:checked').count(),1);
+   await md.getByRole('button',{name:'انتخاب همه',exact:true}).click();
+   assert.equal(await md.locator('input[name=location]:checked').count(),4);
+   const bundle=md.getByRole('button',{name:'دانلود همه (ZIP)'});
+   const [zip]=await Promise.all([mp.waitForEvent('download'),bundle.click()]);
+   assert.equal(zip.suggestedFilename(),'all_nodes.zip');
+   assert.ok(await md.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   if(process.env.PV_OV_MULTI_SHOT){
+    await mp.setViewportSize({width:410,height:1080});
+    await md.evaluate(el=>el.scrollTop=0);
+    await mp.screenshot({path:process.env.PV_OV_MULTI_SHOT,animations:'disabled'});
+   }
+   await md.getByRole('button',{name:'غیرفعال کردن',exact:true}).click();
+   await md.getByRole('button',{name:'فعال کردن',exact:true}).click();
+   await bundle.waitFor();
+   mp.once('dialog',d=>d.dismiss());
+   await md.getByRole('button',{name:'حذف',exact:true}).click();
+   assert.equal((await api(seller4,ov)).users[0].status,'active');
+   await multiContext.close();
+   console.log('PASS mobile all/none/subset selection, download archive, disable/enable and cancel deletion');
    await setupContext.close();
    console.log('PASS mobile administrator access list and redacted key');
    for(const width of [320,1440]){
@@ -237,6 +306,36 @@ try{
   }finally{await browser.close()}
   console.log('PASS mobile 320 and desktop 1440 profile downloads');
  }
+ const remove=op('delete');
+ await Promise.all([api(seller4,ov,remove,202),api(seller4,ov,remove,202)]);
+ assert.equal((await api(seller4,ov)).users[0].status,'deleting');
+ assert.equal((await api(seller4,ov)).remaining,0);
+ assert.equal(JSON.parse(readFileSync(remote4)).enabled,false);
+ await api(seller4,ov,op('status',{enabled:true}),409);
+ await api(seller4,ov,op('file'),409);
+ // Advance only this synthetic account's saved settling window.
+ const aged=async key=>{
+  const a=await state(key);
+  assert.ok(a.deletion.since);
+  a.deletion.since=Date.now()-180000;
+  await db.setting.update({where:{key},data:{value:JSON.stringify(a)}});
+ };
+ await aged(key4);
+ setRemote(remote4,{used:3*2**30});
+ await until(async()=> (await state(key4)).used===3*2**30);
+ assert.ok(existsSync(remote4));
+ assert.equal((await api(seller4,ov)).remaining,0);
+ writeFileSync(join(dir,'lost-delete'),'lost');
+ await aged(key4);
+ await until(async()=>!existsSync(remote4));
+ await until(async()=>!(await api(seller4,ov)).users.length);
+ assert.equal((await api(seller4,ov)).remaining,7);
+ for(let i=0;i<2;i++)assert.equal((await api(seller4,ov,remove)).unused,7*2**30);
+ await api(seller4,ov,multi,409);
+ const settled=await db.reseller.findUniqueOrThrow({where:{id:seller4.id}});
+ assert.equal(settled.consumedGB,3);assert.equal(settled.trafficPoolGB,10);
+ assert.equal((await api(b,ov)).remaining,5);
+ console.log('PASS late usage, interrupted deletion, recovery, exactly 7 of 10 GB released once, other owners unchanged');
  await api(admin,ad,{op:'grant',owner:b.id,nodes:[]});
  await api(b,ov,{op:'file',request:create.request},403);
  await until(async()=>!(await api(b,ov)).users[0].enabled);
@@ -254,6 +353,19 @@ try{
  await until(async()=> (await api(a,ov)).users[0].status==='review');
  assert.ok((await reading()).bytes>=11*2**30);
  console.log('PASS a remote counter reset does not refund previous usage');
+ change(10);
+ await until(async()=> {
+  const restored=(await api(a,ov)).users[0];
+  return restored.status==='disabled' && !restored.enabled && restored.used===10*2**30;
+ });
+ await api(a,ov,{op:'delete',request:create.request},202);
+ await aged(ledger(a,create.request));
+ await until(async()=>!(await api(a,ov)).users.length);
+ await until(async()=> (await reading()).sampledAt>Date.now()-3000);
+ assert.equal((await api(a,ov)).remaining,19);
+ assert.equal((await db.reseller.findUniqueOrThrow({where:{id:a.id}})).consumedGB,10);
+ assert.equal((await reading()).bytes,11*2**30);
+ console.log('PASS actual-usage mode retains 10 GB OV + 1 GB X-UI without a second credit or charge');
  writeFileSync(join(dir,'.operation-installation'),'0'.repeat(48));
  await api(admin,ad,{op:'connect',origin:'https://vpn.invalid',key:''},409);
  await api(admin,ad,{op:'connect',origin:'https://vpn.invalid',key:secret});

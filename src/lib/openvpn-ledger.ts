@@ -1,9 +1,10 @@
 import { db } from './db';
 import { decryptSecret, encryptSecret } from './crypto';
-import { accountPrefix, bridge, connection, granted, type Connection, type Job, type Reading } from './openvpn-client';
+import { accountPrefix, bridge, connection, granted, type Connection, type Job, type Reading, type Location } from './openvpn-client';
 import { openvpnMeterWasm } from './openvpn-meter-wasm';
 import { billingKey, parseMeter, meteredBalance } from './usage-billing';
 import { operationInstallation } from './operation-installation';
+import { BYTES_PER_GIB } from './traffic-quota';
 import { withResellerLock } from './reseller-helpers';
 
 type Policy = {
@@ -17,9 +18,15 @@ function policy() {
 }
 export type Account = {
   request: string; owner: string; alias: string; remote: string; identity?: string;
+  locations?: Location[]; deletion?: { since?: number; confirmed?: boolean; issued?: boolean };
   node: number; label: string; limit: number; expire: number; days: number; used: number;
   status: string; enabled: boolean; sampled: number; manual?: boolean; held?: boolean; drift?: boolean;
 };
+// Single-node records from the original release need no database migration.
+export const locations = (a: Account): Location[] => a.locations ?? [{ id: a.node, name: a.label }];
+export const permitted = (a: Account, allowed: Location[]) => locations(a).length > 0 &&
+  locations(a).every(l => allowed.some(n => n.id === l.id && n.name === l.name));
+export const receiptKey = (owner: string, request: string) => 'ov.deleted:' + owner + ':' + request;
 export const accountKey = (a: Account) => accountPrefix(a.owner) + a.request;
 export const hasAccounts = async (id: string) => !!await db.setting.findFirst({
   where: { key: { startsWith: accountPrefix(id) } }, select: { key: true },
@@ -52,17 +59,20 @@ export async function ovTotals(owner?: string) {
     items.push(a);
     groups.set(a.owner, items);
   }
-  return new Map(Array.from(groups, ([id, items]) => [id, { ...summary(items), count: items.length }]));
+  return new Map(Array.from(groups, ([id, items]) => [id, { ...summary(items), count: items.length,
+    oldest: items.reduce((at, a) => a.drift || !Number.isSafeInteger(a.sampled) || a.sampled > Date.now() ? 0 : Math.min(at, a.sampled), Infinity),
+    unused: items.reduce((sum, a) => sum + Math.max(0, a.limit - a.used), 0),
+  }]));
 }
 export function details(a: Account) {
-  return { request: a.request, alias: a.alias, label: a.label, node: a.node, days: a.days,
+  return { request: a.request, alias: a.alias, locations: locations(a), label: a.label, node: a.node, days: a.days,
     expire: a.expire, used: a.used, limit: a.limit, manual: !!a.manual, enabled: a.enabled,
-    status: !a.identity ? 'pending' : a.drift ? 'review' : a.held ? 'held' : a.status };
+    status: a.deletion ? 'deleting' : !a.identity ? 'pending' : a.drift ? 'review' : a.held ? 'held' : a.status };
 }
 export function job(a: Account, op: Job['op'], enabled?: boolean): Job {
   const id = a.identity ? decryptSecret(a.identity) : '';
   if (a.identity && !id) throw new Error('OV identity unavailable');
-  return { op, name: a.remote, id, node: a.node, label: a.label, limit: a.limit, expire: a.expire, enabled };
+  return { op, name: a.remote, id, locations: locations(a), node: a.node, label: a.label, limit: a.limit, expire: a.expire, enabled };
 }
 export function record(a: Account, r: Reading) {
   if (r.error || !r.id || !r.status || typeof r.enabled !== 'boolean' ||
@@ -79,9 +89,21 @@ export function record(a: Account, r: Reading) {
   a.drift = false;
   return true;
 }
-export const save = (a: Account) => db.setting.update({
-  where: { key: accountKey(a) }, data: { value: JSON.stringify(a) },
-});
+export async function save(a: Account) {
+  // A concurrent sampler can commit a later reading while a remote job is in flight.
+  return db.$transaction(async tx => {
+    const where = { key: accountKey(a) };
+    const row = await tx.setting.findUniqueOrThrow({ where });
+    const prior: Account = JSON.parse(row.value);
+    if (prior.used > a.used) {
+      a.used = prior.used;
+      if (a.deletion) delete a.deletion.since;
+      a.drift = true;
+    }
+    if (prior.deletion && !a.deletion) throw new Error('OV removal in progress');
+    return tx.setting.update({ where, data: { value: JSON.stringify(a) } });
+  });
+}
 
 // Out-of-band reads never hold a quota lock. A newer write invalidates a late sample.
 export async function sampleOpenVPN() {
@@ -89,7 +111,8 @@ export async function sampleOpenVPN() {
   if (!config || config.installation !== operationInstallation()) return;
   const rows = await db.setting.findMany({ where: { key: { startsWith: 'ov.account:' } } });
   for (let i = 0; i < rows.length; i += 128) {
-    const page = rows.slice(i, i + 128);
+    const page = rows.slice(i, i + 128).filter(row => !JSON.parse(row.value).deletion);
+    if (!page.length) continue;
     const users: Account[] = page.map(r => JSON.parse(r.value));
     const results = await bridge(config, users.map(a => job(a, 'get')));
     const updates: ReturnType<typeof db.setting.updateMany>[] = [];
@@ -124,8 +147,12 @@ export async function enforceOwner(owner: string, config: Connection, manual = f
   const changes: { account: Account; enable: boolean }[] = [];
   const pending: string[] = [];
   for (const a of items) {
-    const permitted = seller?.active && allowed.some(n => n.id === a.node && n.name === a.label);
-    if ((manual || !permitted) && (!a.manual || a.held)) { a.manual = true; a.held = false; await save(a); }
+    if (a.deletion) {
+      const done = await advanceDeletion(a, config);
+      if (!done && a.enabled) pending.push(a.alias);
+      continue;
+    }
+    if ((manual || !seller?.active || !permitted(a, allowed)) && (!a.manual || a.held)) { a.manual = true; a.held = false; await save(a); }
     if (!a.identity) { pending.push(a.alias); continue; }
     const blocked = !!meter?.stopped || !!(balance?.known && balance.blocked);
     const eligible = a.expire + 86400 > Date.now() / 1000 && a.used < a.limit && !a.drift;
@@ -153,4 +180,67 @@ export async function enforceOpenVPN() {
   for (const owner of new Set(rows.map(r => r.key.split(':')[1]))) {
     await withResellerLock(owner, () => enforceOwner(owner, config)).catch(() => console.warn('[OV] retry scheduled'));
   }
+}
+
+// OV samples traffic independently (normally every minute). Freeze first, then
+// wait through two collection periods. A newer counter restarts the window.
+// All entry points hold the owner's lock. No network I/O runs inside SQLite.
+const settlementDelay = 150_000;
+export async function advanceDeletion(a: Account, config: Connection) {
+  if (!a.identity || !a.deletion) return false;
+  const state = a.deletion;
+  const read = async (task: Job) => (await bridge(config, [task]).catch(() => []))[0];
+  if (state.issued) {
+    const check = await read(job(a, 'verify'));
+    if (check?.absent) {
+      await settleDeletion(a);
+      return true;
+    }
+    if (state.confirmed) return false; // Wait for propagation. Never delete a replacement.
+  }
+  const previous = a.used, sampled = a.sampled;
+  const r = await read(job(a, 'status', false));
+  if (!r || !record(a, r) || !r.complete || a.enabled || a.status === 'active') {
+    delete state.since;
+    await save(a);
+    return false;
+  }
+  state.issued = false;
+  if (!state.since || previous !== a.used || a.sampled - sampled > 45_000) state.since = a.sampled;
+  if (a.sampled - state.since < settlementDelay) {
+    await save(a);
+    return false;
+  }
+  // Keep an exact, durable final reading before the destructive request. If
+  // the response is lost, verify this same random provider name on retry.
+  state.issued = true;
+  await save(a);
+  const result = await read({ ...job(a, 'delete'), expectedUsed: a.used });
+  if (result?.error === 'invalid' || result?.error === 'http_404') {
+    delete state.since;
+    state.issued = false;
+    await save(a);
+    return false;
+  }
+  if (!result || result.error || result.enabled !== false || result.used !== a.used ||
+      result.id !== decryptSecret(a.identity)) return false;
+  state.confirmed = true;
+  await save(a);
+  if (!(await read(job(a, 'verify')))?.absent) return false;
+  await settleDeletion(a);
+  return true;
+}
+
+async function settleDeletion(a: Account) {
+  if (!a.deletion?.issued || a.enabled || a.drift || !a.identity) throw new Error('OV deletion unverified');
+  await db.$transaction(async tx => {
+    const removed = await tx.setting.deleteMany({ where: { key: accountKey(a), value: JSON.stringify(a) } });
+    if (removed.count !== 1) throw new Error('OV deletion changed');
+    // The active allocation disappears above. Only its used portion moves to
+    // history. Never increase the purchased pool or increment the live meter.
+    await tx.reseller.update({ where: { id: a.owner }, data: { consumedGB: { increment: a.used / BYTES_PER_GIB } } });
+    const receipt = { request: a.request, deleted: true, used: a.used, limit: a.limit,
+      unused: Math.max(0, a.limit - a.used), at: Date.now() };
+    await tx.setting.create({ data: { key: receiptKey(a.owner, a.request), value: JSON.stringify(receipt) } });
+  });
 }

@@ -151,7 +151,7 @@ test('chart uses the first profile in an inbound, highest counter per panel, and
 
 async function locationStats({tracked,panels,grants,stale=false,ov=[]}) {
   const api = moduleWithMocks('src/app/api/reseller/stats/route.ts', {
-    '@/lib/openvpn-ledger': { accounts: async () => ov,
+    '@/lib/openvpn-ledger': { accounts: async () => ov, locations: row => row.locations ?? [{ name: row.label, id: row.node }],
       summary: rows => ({ used: rows.reduce((s,r)=>s+r.used,0), sold: rows.reduce((s,r)=>s+r.limit,0), complete:true }) },
     'next/server': { NextResponse: { json: body => body } },
     '@/lib/db': { db: { resellerUser: { findMany: async () => tracked }, panelConfig: { findFirst: async () => ({ id:'A' }) } } },
@@ -221,4 +221,17 @@ test('OV and 3x-ui use separate identities and a shared traffic total',async()=>
   assert.equal(result.stats.totalUsedGB,4);
   assert.equal(result.stats.liveAvailable,true);
   assert.deepEqual(result.charts.trafficByInbound.map(r=>r.usedGB),[1,3]);
+});
+
+test('four OpenVPN profiles are one sale and one shared usage reading, never four traffic bars', async()=>{
+  const result=await locationStats({tracked:[],grants:[],panels:[],ov:[{
+    request:'four', alias:'test', used:3*2**30, limit:10*2**30, enabled:true,status:'active',
+    locations:[1,2,3,4].map(id=>({id,name:'Test '+id})),
+  }]});
+  assert.equal(result.stats.usersCount,1);
+  assert.equal(result.stats.totalUsedGB,3);
+  assert.equal(result.stats.totalQuotaGB,10);
+  assert.equal(result.charts.usersPerInbound.length,4);
+  assert.deepEqual(result.charts.trafficByInbound,[]);
+  assert.deepEqual(result.charts.locationCoverage,{unattributedGB:3,unattributedUsers:1});
 });

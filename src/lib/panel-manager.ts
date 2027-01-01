@@ -4,7 +4,7 @@ import { decryptSecret } from "./crypto";
 import { panelLogin, getInbounds, getOnlineEmails, getClientIps, getClientIpsLegacy, type PanelAuth, type PanelInbound, type PanelClientStat } from "./panel";
 import type { PanelConfig } from "@prisma/client";
 import { createOnlineReader } from './online-snapshot';
-import { readDisplayEntry, sharedDisplayCache, clearDisplayCache, inventoryGeneration } from "./display-cache";
+import { publishDisplayEntry, readDisplayEntry, sharedDisplayCache, clearDisplayCache, inventoryGeneration } from "./display-cache";
 import { getNodePeers } from "./node-peer-config";
 
 /**
@@ -106,8 +106,14 @@ export type AllPanelsResult = {
   panelObservations?: { panelId: string; observedAt: number; latencyMs: number | null }[];
 };
 
+// A cold UI can follow an already running meter read. The reverse is never
+// allowed: accounting initiates its own request, independent of UI cancellation.
+type ScheduledRead = { generation: number; promise: ReturnType<typeof getInboundsForPanel> };
+const scheduledReads = ((globalThis as { __pvScheduledReads?: Map<string, ScheduledRead> }).__pvScheduledReads ??= new Map());
+
 /** دریافت اینباندهای همه پنل‌ها — پنل‌های مستقل به‌صورت هم‌زمان خوانده می‌شوند (پنل کند، بقیه را نگه نمی‌دارد) */
-export async function getAllPanelInboundsFresh(): Promise<AllPanelsResult> {
+export async function getAllPanelInboundsFresh(options?: { publishForDisplay: boolean }): Promise<AllPanelsResult> {
+  const generation = inventoryGeneration();
   const panels = await getAllPanels();
   if (panels.length === 0) {
     return { ok: false, msg: "اتصال پنل تنظیم نشده است. ابتدا از بخش تنظیمات، پنل ثنایی را متصل کنید.", panels: [], errors: [] };
@@ -118,12 +124,25 @@ export async function getAllPanelInboundsFresh(): Promise<AllPanelsResult> {
   }
 
   const work = active.map(async (p) => {
-    let r = await getInboundsForPanel(p);
-    if (!r.ok) {
-      sessionCache.delete(p.id);
-      r = await getInboundsForPanel(p);
+    const started = Date.now();
+    const key = `${p.id}:${p.updatedAt.getTime()}`;
+    const flight: ScheduledRead = { generation, promise: getInboundsForPanel(p) };
+    if (options?.publishForDisplay) scheduledReads.set(key, flight);
+    try {
+      let r = await flight.promise;
+      if (!r.ok) {
+        sessionCache.delete(p.id);
+        flight.promise = getInboundsForPanel(p);
+        r = await flight.promise;
+      }
+      if (options?.publishForDisplay && r.ok && r.data?.length) {
+        publishDisplayEntry<PanelBundle>(key,
+          { panelId: p.id, panelName: p.name, inbounds: r.data }, started, generation);
+      }
+      return { p, r };
+    } finally {
+      if (scheduledReads.get(key) === flight) scheduledReads.delete(key);
     }
-    return { p, r };
   });
   const settled = await Promise.allSettled(work);
 
@@ -164,6 +183,12 @@ export async function getAllPanelInboundsForUi(): Promise<AllPanelsResult> {
   const keys = new Set(panels.map(p => `${p.id}:${p.updatedAt.getTime()}`));
   for (const [key, entry] of cache.entries) if (!keys.has(key)) { entry.controller?.abort(); cache.entries.delete(key); }
   const entries = await Promise.all(panels.map(async p => ({ p, result: await readDisplayEntry(cache, `${p.id}:${p.updatedAt.getTime()}`, async signal => {
+      const scheduled = scheduledReads.get(`${p.id}:${p.updatedAt.getTime()}`);
+      if (scheduled && scheduled.generation === inventoryGeneration()) {
+        const r = await scheduled.promise;
+        if (!r.ok || !r.data) throw new Error(r.msg || "دریافت آمار پنل ناموفق بود");
+        return { panelId: p.id, panelName: p.name, inbounds: r.data };
+      }
       const conn = await getPanelConnection(p.id);
       if (!conn.ok) throw new Error(conn.msg);
       const r = await getInbounds(conn.conn, { timeoutMs: 60000, signal });

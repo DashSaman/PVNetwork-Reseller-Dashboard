@@ -10,8 +10,9 @@ const gb = (value: number | null | undefined) => value == null ? uiText("نام�
 
 function SalesGauge({data, known}: {data: QuotaChartData; known: boolean}) {
   const gradient = useId().replace(/:/g, "");
-  const ratio = known && data.soldGB > 0 && data.soldButUnusedGB !== null
-    ? Math.max(0, Math.min(1, (data.soldGB - data.soldButUnusedGB) / data.soldGB)) : null;
+  const measured = data.measuredSoldGB ?? data.soldGB;
+  const ratio = known && measured > 0 && data.soldButUnusedGB !== null
+    ? Math.max(0, Math.min(1, (measured - data.soldButUnusedGB) / measured)) : null;
   const percent = ratio === null ? "—" : ratio.toLocaleString(displayLocale(), {style:"percent",maximumFractionDigits:1});
   const total = data.poolGB === null ? uiText("نامحدود") : gb(data.poolGB);
   return (
@@ -31,13 +32,13 @@ function SalesGauge({data, known}: {data: QuotaChartData; known: boolean}) {
         {ratio !== null && ratio>0 && <circle className="pv-gauge-progress" cx="100" cy="100" r="78" pathLength="100"
           stroke={`url(#${gradient})`} strokeLinecap="round" strokeWidth="16" strokeDasharray={`${ratio*75} 100`} transform="rotate(135 100 100)" />}
       </svg>
-      <div className="pv-gauge-value"><strong>{percent}</strong><span>{uiText("مصرف‌شده از فروش")}</span></div>
+      <div className="pv-gauge-value"><strong>{percent}</strong><span>{measured < data.soldGB ? uiText("مصرف از فروش دارای آمار") : uiText("مصرف‌شده از فروش")}</span></div>
       <div className="pv-gauge-total">{uiText("سهمیه کل")} <bdi dir="ltr">{total}</bdi></div>
     </div>
   );
 }
 
-export function TrafficQuotaChart({ data, compact = false, label = uiText("نمودار حجم") }: { data: QuotaChartData | null | undefined; compact?: boolean; label?: string }) {
+export function TrafficQuotaChart({ data, compact = false, note, label = uiText("نمودار حجم") }: { note?: string; data: QuotaChartData | null | undefined; compact?: boolean; label?: string }) {
   useDisplayLanguage();
   if (!data) return <div aria-label={label} className="rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground">{uiText("در حال دریافت اطلاعات نمودار…")}</div>;
   const model = quotaChartModel(data);
@@ -56,6 +57,7 @@ export function TrafficQuotaChart({ data, compact = false, label = uiText("نم�
   return <section aria-label={label} className="pv-quota overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
     <div className="border-b border-border bg-card px-4 py-3 sm:px-5">
       <h3 className="text-sm font-bold">{label}</h3><p className="mt-1 text-[11px] text-muted-foreground">{uiText("فروش یک حجم کلی است؛ مصرف‌شده و مصرف‌نشده، دو بخش آن هستند.")}</p>
+      {note && <p className="mt-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-6 text-amber-800 dark:text-amber-300">{note}</p>}
     </div>
     <div className="grid items-center gap-5 p-4 sm:p-5 md:grid-cols-[170px_1fr]">
       <SalesGauge data={data} known={model.sales !== null} />

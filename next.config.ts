@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   // Keep JS/CSS requests scoped to the release, including lazy-loaded chunks.
-  deploymentId: process.env.NEXT_DEPLOYMENT_ID || "pv-6776506-1",
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID || "pv-ov-multi-1",
   reactStrictMode: false,
   poweredByHeader: false,
   async headers() {

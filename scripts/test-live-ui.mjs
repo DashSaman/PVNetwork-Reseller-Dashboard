@@ -45,15 +45,24 @@ try{
  let r=await api('/api/reseller/bootstrap',rc);
  check('bootstrap must not fake zero usage or unlimited expiry or active state',()=>{assert.equal(r.data.users[0].usedGB,null);assert.equal(r.data.users[0].expiryTime,null);assert.equal(r.data.users[0].enable,null);});
  check('bootstrap never exposes upstream panel identity',()=>{assert.ok(!JSON.stringify(r.data).includes('Delayed panel'));assert.deepEqual(r.data.inbounds,[]);assert.equal(reads,0);});
+ const samples = await db.resellerUser.findMany({where:{resellerId:owner.id}});
+ await new Promise(r=>setTimeout(r,15));
+ const observedAt=Date.now();
+ for (const user of samples) await db.setting.create({data:{key:'customerHistory:'+user.id,value:JSON.stringify({observedAt,lifetimeGB:user.email==='u1'?3:2,days:[],gaps:0,startedAt:observedAt})}});
  const cold=await Promise.all([api('/api/admin/panel-summary'),api('/api/reseller/live-users',rc),api('/api/reseller/stats',rc),api('/api/admin/inbounds')]);
  check('cold admin and representative reads return promptly while remote body is delayed',()=>{for(const x of cold){assert.ok(x.ms<2200,`read took ${x.ms}ms`);assert.equal(x.data.pending,true);}});
+ check('delayed native read keeps dated usage separate from fresh counters',()=>{
+   const ledger=cold[0].data.trafficLedger;
+   assert.equal(ledger.totals.actualUsedGB,null);
+   assert.deepEqual(ledger.recorded,{observedAt,users:2,soldGB:20,actualUsedGB:5,soldButUnusedGB:15});
+ });
  check('simultaneous admin and representative use one remote snapshot request',()=>assert.equal(reads,1));
  await new Promise(r=>setTimeout(r,3000));
  r=await api('/api/reseller/live-users',rc);const live=r.data.users.find(u=>u.email==='u1');
  check('delayed snapshot eventually reports true nonzero usage, expiration and disabled state',()=>{assert.equal(live.usedGB,3);assert.equal(live.expiryTime,expiry);assert.equal(live.enable,false);assert.equal(live.liveFresh,true);assert.equal(live.subId,'sub-u1');assert.equal(r.data.pending,false);});
  const unlimited=r.data.users.find(u=>u.email==='u2');check('known zero usage and unlimited expiry stay legitimate zeros',()=>{assert.equal(unlimited.usedGB,0);assert.equal(unlimited.expiryTime,0);});
  r=await api('/api/admin/panel-summary');check('admin receives real traffic totals and chart after background completion',()=>{assert.equal(r.data.panel.totalUp,GB);assert.equal(r.data.panel.totalDown,2*GB);assert.equal(r.data.trafficByInbound.length,1);assert.equal(r.data.pending,false);});
- check('admin owned-user ledger reports allocation, actual usage and sold-unused once',()=>{const t=r.data.trafficLedger.totals;assert.equal(t.allocatedToResellersGB,100);assert.equal(t.soldToUsersGB,20);assert.equal(t.unsoldGB,80);assert.equal(t.actualUsedGB,3);assert.equal(t.soldButUnusedGB,17);});
+ check('admin owned-user ledger reports allocation, actual usage and sold-unused once',()=>{const t=r.data.trafficLedger.totals;assert.equal(r.data.trafficLedger.recorded,undefined);assert.equal(t.allocatedToResellersGB,100);assert.equal(t.soldToUsersGB,20);assert.equal(t.unsoldGB,80);assert.equal(t.actualUsedGB,3);assert.equal(t.soldButUnusedGB,17);});
  const overview=await api('/api/admin/overview');check('local overview provides inventory without inventing live usage',()=>{assert.equal(overview.data.trafficLedger.totals.soldToUsersGB,20);assert.equal(overview.data.trafficLedger.totals.actualUsedGB,null);});
  const readCount=reads;await Promise.all([api('/api/admin/panel-summary'),api('/api/reseller/live-users',rc)]);check('warm UI reads reuse completed snapshot',()=>assert.equal(reads,readCount));
  delay=9000;

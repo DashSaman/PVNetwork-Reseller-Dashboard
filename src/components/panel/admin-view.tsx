@@ -62,36 +62,7 @@ type OverviewData = {
   trafficLedger: TrafficLedger;
 };
 
-type TrafficLedger = {
-  available: boolean;
-  totals: {
-    allocatedToResellersGB: number | null;
-    soldToUsersGB: number;
-    soldUnlimitedUsers: number;
-    unsoldGB: number | null;
-    soldButUnusedGB: number | null;
-    actualUsedGB: number | null;
-    consumedHistoricalGB: number;
-    reservedGB: number;
-    forfeitedGB: number;
-  };
-  resellers: {
-    id: string;
-    name: string;
-    unlimitedPool: boolean;
-    poolGB: number | null;
-    soldGB: number;
-    unlimitedUsers: number;
-    unsoldGB: number | null;
-    soldButUnusedGB: number | null;
-    actualUsedGB: number | null;
-    consumedHistoricalGB: number;
-    reservedGB: number;
-    forfeitedGB: number;
-    usageKnownUsers: number;
-    users: number;
-  }[];
-};
+type TrafficLedger = import("@/lib/admin-traffic-ledger").AdminTrafficLedger;
 
 type PanelSummaryData = {
   observationHealth?: ObservationHealth | null;
@@ -294,6 +265,11 @@ function OverviewTab({
 
   const { stats, charts } = data;
   const businessLedger = panelSummary?.trafficLedger ?? data.trafficLedger;
+  const recorded = businessLedger.available ? undefined : businessLedger.recorded;
+  const totalAccounts = businessLedger.resellers.reduce((count, row) => count + row.users, 0);
+  const recordedNote = recorded ? uiText("آمار ثبت‌شده برای {0} از {1} حساب · قدیمی‌ترین نمونه {2} · مصرف فقط برای همین حساب‌هاست.",
+    faNum(recorded.users), faNum(totalAccounts), faDate(recorded.observedAt)) : undefined;
+  const usage = recorded ?? businessLedger.totals;
   const donutData = trafficRows.map(t => ({ tag: label(t), usedGB: t.upGB + t.downGB }));
   const usersPerInbound = trafficRows.map(t => ({ tag: label(t), users: t.clients }));
 
@@ -447,10 +423,10 @@ function OverviewTab({
           <StatCard title={uiText("سهمیه اختصاص‌یافته به نماینده‌ها")} value={businessLedger.totals.allocatedToResellersGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.allocatedToResellersGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} />
           <StatCard title={uiText("سهمیه کاربران فعلی")} value={`${faNum(businessLedger.totals.soldToUsersGB)} GB${businessLedger.totals.soldUnlimitedUsers ? uiText(" + نامحدود") : ""}`} sub={businessLedger.totals.soldUnlimitedUsers ? uiText("{0} کاربر نامحدود", faNum(businessLedger.totals.soldUnlimitedUsers)) : undefined} icon={<Users className="h-4 w-4" />} tone="orange" />
           <StatCard title={uiText("باقی‌مانده تخصیص‌نیافته")} value={businessLedger.totals.unsoldGB === null ? uiText("نامحدود") : `${faNum(businessLedger.totals.unsoldGB)} GB`} icon={<ArrowUpDown className="h-4 w-4" />} tone="brand" />
-          <StatCard title={uiText("فروش مصرف‌نشده کاربران")} value={businessLedger.totals.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.soldButUnusedGB)} GB`} icon={<TrendingUp className="h-4 w-4" />} />
-          <StatCard title={uiText("مصرف واقعی کاربران")} value={businessLedger.totals.actualUsedGB === null ? uiText("نامشخص") : `${faNum(businessLedger.totals.actualUsedGB)} GB`} sub={!businessLedger.available ? uiText("در انتظار داده زنده کامل") : undefined} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
+          <StatCard title={uiText("فروش مصرف‌نشده کاربران")} value={usage.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(usage.soldButUnusedGB)} GB`} sub={recordedNote} icon={<TrendingUp className="h-4 w-4" />} />
+          <StatCard title={uiText("مصرف واقعی کاربران")} value={usage.actualUsedGB === null ? uiText("نامشخص") : `${faNum(usage.actualUsedGB)} GB`} sub={recordedNote ?? (!businessLedger.available ? uiText("در انتظار داده زنده کامل") : undefined)} icon={<ArrowUpDown className="h-4 w-4" />} tone="success" />
         </div>
-        <TrafficQuotaChart label={uiText("نمودار تخصیص و مصرف نماینده‌ها")} data={{ poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: businessLedger.totals.actualUsedGB, soldButUnusedGB: businessLedger.totals.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
+        <TrafficQuotaChart note={recordedNote} label={uiText("نمودار تخصیص و مصرف نماینده‌ها")} data={{ measuredSoldGB: recorded && recorded.users < totalAccounts ? recorded.soldGB : undefined, poolGB: businessLedger.totals.allocatedToResellersGB, soldGB: businessLedger.totals.soldToUsersGB, unsoldGB: businessLedger.totals.unsoldGB, actualUsedGB: usage.actualUsedGB, soldButUnusedGB: usage.soldButUnusedGB, consumedHistoricalGB: businessLedger.totals.consumedHistoricalGB, reservedGB: businessLedger.totals.reservedGB, forfeitedGB: businessLedger.totals.forfeitedGB, unlimitedUsers: businessLedger.totals.soldUnlimitedUsers }} />
         <Card className="bg-card card-soft">
           <CardContent className="p-4 sm:p-5">
             <div className="overflow-x-auto">
@@ -458,15 +434,18 @@ function OverviewTab({
                 <thead><tr className="border-b border-border text-muted-foreground">
                   <th className="py-2 font-medium"><T text="نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه نماینده"/></th><th className="py-2 font-medium"><T text="سهمیه کاربران"/></th><th className="py-2 font-medium"><T text="باقی‌مانده"/></th><th className="py-2 font-medium"><T text="مصرف تاریخی"/></th><th className="py-2 font-medium"><T text="رزرو"/></th><th className="py-2 font-medium"><T text="مصرف واقعی"/></th><th className="py-2 font-medium"><T text="مصرف‌نشده"/></th>
                 </tr></thead>
-                <tbody>{businessLedger.resellers.map((row) => <tr key={row.id} className="border-b border-border/60 last:border-0">
+                <tbody>{businessLedger.resellers.map((row) => {
+                  const sample = row.actualUsedGB === null ? row.recorded : undefined;
+                  const displayed = sample ?? row;
+                  return <tr key={row.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2.5 font-semibold">{row.name}</td>
                   <td className="py-2.5">{row.poolGB === null ? uiText("نامحدود") : `${faNum(row.poolGB)} GB`}</td>
                   <td className="py-2.5"><Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300">{uiText("فروخته‌شده:")} {faNum(row.soldGB)} GB{row.unlimitedUsers ? uiText(" + {0} نامحدود", faNum(row.unlimitedUsers)) : ""}</Badge></td>
                   <td className="py-2.5"><Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">{uiText("باقی‌مانده:")} {row.unsoldGB === null ? uiText("نامحدود") : `${faNum(row.unsoldGB)} GB`}</Badge></td>
                   <td className="py-2.5">{faNum(row.consumedHistoricalGB)} GB</td><td className="py-2.5">{faNum(row.reservedGB)} GB</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">{uiText("استفاده‌شده:")} {row.actualUsedGB === null ? uiText("نامشخص") : `${faNum(row.actualUsedGB)} GB`}</Badge>{row.actualUsedGB === null ? "" : uiText(" ({0}/{1} کاربر)", faNum(row.usageKnownUsers), faNum(row.users))}</td>
-                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? uiText("شامل نامحدود") : row.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(row.soldButUnusedGB)} GB`}</Badge></td>
-                </tr>)}</tbody>
+                  <td className="py-2.5"><Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">{uiText("استفاده‌شده:")} {displayed.actualUsedGB === null ? uiText("نامشخص") : `${faNum(displayed.actualUsedGB)} GB`}</Badge>{sample ? <small className="block text-muted-foreground">{faDate(sample.observedAt)} {uiText(" ({0}/{1} کاربر)", faNum(sample.users), faNum(row.users))}</small> : displayed.actualUsedGB === null ? "" : uiText(" ({0}/{1} کاربر)", faNum(row.usageKnownUsers), faNum(row.users))}</td>
+                  <td className="py-2.5"><Badge variant="outline" className="border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300">{row.unlimitedUsers ? uiText("شامل نامحدود") : displayed.soldButUnusedGB === null ? uiText("نامشخص") : `${faNum(displayed.soldButUnusedGB)} GB`}</Badge></td>
+                </tr>})}</tbody>
               </table>
               {businessLedger.totals.reservedGB > 0 && <p className="mt-3 text-xs text-muted-foreground">{uiText("رزرو در حال انجام:")} {faNum(businessLedger.totals.reservedGB)} GB</p>}
             </div>

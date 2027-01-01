@@ -1758,5 +1758,17 @@
   "نود در دسترس نیست": "Node unavailable",
   "فهرست نودهای OpenVPN معتبر نیست.": "Invalid OpenVPN node list.",
   "دسترسی OpenVPN تغییر کرده است. فهرست نماینده‌ها را دوباره باز کنید.": "OpenVPN permissions changed. Reopen the reseller list.",
-  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "The OpenVPN node changed or is unavailable. Refresh the list."
+  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "The OpenVPN node changed or is unavailable. Refresh the list.",
+  "در حال حذف و بررسی مصرف": "Deleting and checking usage",
+  "همهٔ پروفایل‌ها یک حجم و تاریخ انقضای مشترک دارند.": "All profiles share one quota and expiry date.",
+  "تسویه پس از بررسی مصرف و تأیید حذف انجام می‌شود. این کار چند دقیقه طول می‌کشد.": "Settlement follows usage checks and deletion confirmation. This takes a few minutes.",
+  "دانلود همه (ZIP)": "Download all (ZIP)",
+  "مصرف ثبت‌شده باقی می‌ماند. اعتبار اضافه نمی‌شود.": "Recorded usage stays on the account. No additional credit will be added.",
+  "فقط حجم مصرف‌نشده پس از تأیید حذف به اعتبار برمی‌گردد.": "Only unused traffic is returned after deletion is confirmed.",
+  "اشتراک و همهٔ پروفایل‌های آن حذف شوند؟": "Delete this subscription and all its profiles?",
+  "این اشتراک حذف شده است.": "This subscription was deleted.",
+  "حذف در حال انجام است.": "Deletion in progress.",
+  "آمار ثبت‌شده برای {0} از {1} حساب · قدیمی‌ترین نمونه {2} · مصرف فقط برای همین حساب‌هاست.": "Recorded usage for {0} of {1} accounts · Oldest reading {2} · Usage covers these accounts only.",
+  "فروش بدون آمار مصرف": "Sales without usage data",
+  "مصرف از فروش دارای آمار": "Usage of measured sales"
 }

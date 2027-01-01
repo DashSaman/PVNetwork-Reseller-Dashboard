@@ -44,7 +44,7 @@ The **OpenVPN** connection dialog can still edit the same permissions via **Save
 
 ## Deliver a profile
 
-Under **My users**, select **New user** for V2Ray. The links dialog offers a text file of direct connection links. For OpenVPN, choose **OpenVPN**, enter a unique label, traffic quota and number of days, then choose one permitted node. Click **Create OpenVPN subscription**. Use the **.ovpn** button in the account row to download the private profile and send it only to the subscriber.
+Under **My users**, select **New user** for V2Ray. The links dialog offers a text file of direct connection links. For OpenVPN, choose **OpenVPN**, enter a unique label, traffic quota and number of days, then select a location. If the administrator enabled multi-location access, all permitted nodes start selected. Uncheck any you don't want. Click **Create OpenVPN subscription**. Download one private **.ovpn** profile per location or choose **Download all (ZIP)**. Extract the archive and import each profile separately. Only share them with the subscriber.
 
 If the response is pending, use **Check again** on the same row. The same request ID is reused. The screenshot shows a new 2 GB form above an existing 5 GB test account.
 
@@ -54,4 +54,10 @@ If the response is pending, use **Check again** on the same row. The same reques
 
 With actual-usage billing, 1 GiB used on 3x-ui plus 3 GiB on OpenVPN leaves 6 GiB from a 10 GiB pool. In allocation mode the package size is reserved at creation. Downloading the same profile again does not make a new sale. Metering is periodic and may lag the remote server. A top-up only restores eligible accounts held because the shared balance ran out. Manual pauses, expired accounts and individual limits remain in effect.
 
-Each new OV profile uses one location and one device. The OV expiry date includes the day of creation and uses UTC. Existing OV accounts are not imported. Avoid renaming, deleting or resetting dashboard-managed accounts directly on the OV server. If the counter moves backwards, the dashboard retains previously observed consumption for review.
+## Pausing and removing an account
+
+Disable pauses all profiles together and leaves the allocation in place. Enable resumes an eligible subscription. To remove it permanently, select Delete and confirm the account name. The dashboard disables the account first and waits several minutes for delayed traffic reports. A changed counter restarts that wait. Settlement requires confirmation that the OV account is gone.
+
+Four profiles share one quota and expiry. If 3 GiB of a 10 GiB package was used, allocation billing releases 7 GiB once. Under actual-usage billing those 7 GiB were never charged. Only the 3 GiB used stays in the ledger.
+
+Each account allows one concurrent connection. The OV expiry date includes the day of creation and uses UTC. Existing OV accounts are not imported. Avoid renaming, deleting or resetting dashboard-managed accounts directly on the OV server. If the counter moves backwards, the dashboard retains previously observed consumption for review.

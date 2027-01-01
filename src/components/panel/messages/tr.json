@@ -1758,5 +1758,17 @@
   "نود در دسترس نیست": "Düğüm kullanılamıyor",
   "فهرست نودهای OpenVPN معتبر نیست.": "OpenVPN düğüm listesi geçersiz.",
   "دسترسی OpenVPN تغییر کرده است. فهرست نماینده‌ها را دوباره باز کنید.": "OpenVPN izinleri değişti. Bayi listesini yeniden açın.",
-  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "OpenVPN düğümü değişti veya kullanılamıyor. Listeyi yenileyin."
+  "نود OpenVPN تغییر کرده یا در دسترس نیست. فهرست را به‌روز کنید.": "OpenVPN düğümü değişti veya kullanılamıyor. Listeyi yenileyin.",
+  "در حال حذف و بررسی مصرف": "Siliniyor ve kullanım kontrol ediliyor",
+  "همهٔ پروفایل‌ها یک حجم و تاریخ انقضای مشترک دارند.": "Tüm profiller aynı kotayı ve bitiş tarihini paylaşır.",
+  "تسویه پس از بررسی مصرف و تأیید حذف انجام می‌شود. این کار چند دقیقه طول می‌کشد.": "Kullanım kontrol edilip silme onaylandıktan sonra bakiye güncellenir. Bu birkaç dakika sürer.",
+  "دانلود همه (ZIP)": "Tümünü indir (ZIP)",
+  "مصرف ثبت‌شده باقی می‌ماند. اعتبار اضافه نمی‌شود.": "Kayıtlı kullanım korunur. Ek kredi verilmez.",
+  "فقط حجم مصرف‌نشده پس از تأیید حذف به اعتبار برمی‌گردد.": "Silme onaylandıktan sonra sadece kullanılmayan kota iade edilir.",
+  "اشتراک و همهٔ پروفایل‌های آن حذف شوند؟": "Abonelik ve tüm profilleri silinsin mi?",
+  "این اشتراک حذف شده است.": "Bu abonelik silindi.",
+  "حذف در حال انجام است.": "Silme işlemi sürüyor.",
+  "آمار ثبت‌شده برای {0} از {1} حساب · قدیمی‌ترین نمونه {2} · مصرف فقط برای همین حساب‌هاست.": "{1} hesabın {0} tanesi için kayıtlı tüketim · En eski ölçüm {2} · Yalnızca bu hesaplar dahildir.",
+  "فروش بدون آمار مصرف": "Tüketim verisi olmayan satışlar",
+  "مصرف از فروش دارای آمار": "Ölçülen satışlarda kullanım"
 }

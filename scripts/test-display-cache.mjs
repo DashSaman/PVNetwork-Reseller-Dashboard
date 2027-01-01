@@ -39,3 +39,36 @@ test('failed catalog reads keep stale data ineligible and do not invent a succes
  const next=await readDisplayEntry(cache,'catalog',async()=>{throw Error('offline')},opts);
  assert.equal(next.stale,true);assert.equal(next.pending,false);assert.equal(next.error,'offline');
 });
+
+test('meter can warm UI but cannot republish a pre-mutation or superseded inventory', async () => {
+  const { sharedDisplayCache, inventoryGeneration, publishDisplayEntry } = await import('../src/lib/display-cache.ts');
+  const cache = sharedDisplayCache();
+  const key = 'demo:1', gen = inventoryGeneration(), start = Date.now()-50;
+  publishDisplayEntry(key,'now',start,gen);
+  publishDisplayEntry(key,'old',start-10,gen);
+  const first=await readDisplayEntry(cache,key,async()=>assert.fail('duplicate fetch'),{...options,freshMs:30000});
+  assert.equal(first.value,'now');
+  assert.equal(first.observedAt,start);
+  clearDisplayCache(cache);
+  publishDisplayEntry(key,'pre-write',Date.now(),gen);
+  publishDisplayEntry(key,'slow',Date.now()-31000,inventoryGeneration());
+  assert.equal(cache.entries.size,0);
+  let resolve;
+  await readDisplayEntry(cache,key,()=>new Promise(r=>{resolve=r}),options);
+  publishDisplayEntry(key,'newest',Date.now(),inventoryGeneration());
+  resolve('outdated');await sleep(0);
+  assert.equal(cache.entries.get(key).value,'newest');
+  clearDisplayCache(cache);
+});
+
+test('display readings stay owner-scoped, out-of-order safe and expire',async()=>{
+ const { rememberUsage, lastUsage } = await import('../src/lib/display-cache.ts');
+ const at=Date.now(), point={owner:'one',at,usedGB:2};
+ rememberUsage('test',point);
+ rememberUsage('test',{owner:'one',at:at-1,usedGB:1});
+ rememberUsage('test',{owner:'one',at,usedGB:NaN});
+ assert.deepEqual(lastUsage('test','one',at+1),point);
+ assert.equal(lastUsage('test','two',at+1),undefined);
+ assert.equal(lastUsage('test','one',at-1),undefined);
+ assert.equal(lastUsage('test','one',at+3600000),undefined);
+});

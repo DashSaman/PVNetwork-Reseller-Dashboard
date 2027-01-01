@@ -14,8 +14,9 @@ type LedgerSnapshot = {
   panels: LedgerPanel[];
 };
 
+type OVUsage = { count: number; sold: number; used: number; complete: boolean; oldest?: number; unused?: number };
 type LedgerResellerInput = {
-  ov?: { count: number; sold: number; used: number; complete: boolean };
+  ov?: OVUsage;
   id: string;
   username: string;
   name: string | null;
@@ -35,7 +36,12 @@ type LedgerUserInput = {
 
 type LedgerReservationInput = { resellerId: string; reservedGB: number; type: string; status: string };
 
+export type RecordedUsage = {
+  observedAt: number; users: number; soldGB: number; actualUsedGB: number; soldButUnusedGB: number | null;
+};
+
 export type AdminTrafficLedger = {
+  recorded?: RecordedUsage;
   available: boolean;
   totals: {
     allocatedToResellersGB: number | null;
@@ -61,6 +67,7 @@ export type AdminTrafficLedger = {
     consumedHistoricalGB: number;
     reservedGB: number;
     forfeitedGB: number;
+    recorded?: RecordedUsage;
     usageKnownUsers: number;
     users: number;
   }[];
@@ -151,7 +158,7 @@ export function calculateAdminTrafficLedger(input: {
 
     let usageKnownUsers = ov?.complete ? ov.count : 0;
     let actualUsedGB: number | null = (ov?.used ?? 0) / GIB;
-    let soldButUnusedGB: number | null = Math.max(0, (ov?.sold ?? 0) - (ov?.used ?? 0)) / GIB;
+    let soldButUnusedGB: number | null = (ov?.unused ?? Math.max(0, (ov?.sold ?? 0) - (ov?.used ?? 0))) / GIB;
     let resellerUsageKnown = Boolean(ov?.complete !== false && input.snapshot?.ok && !input.snapshot.pending && !input.snapshot.stale);
     for (const user of users) {
       let refs: { panelId: string; inboundId: number }[] = [];
@@ -247,7 +254,7 @@ export async function getAdminTrafficLedger(snapshot?: LedgerSnapshot, primaryPa
   const resellerScope = resellerId === undefined ? undefined : { resellerId };
   const [resellers, users, reservations, forfeited] = await Promise.all([
     db.reseller.findMany({ where: resellerId === undefined ? undefined : { id: resellerId }, select: { id: true, username: true, name: true, trafficPoolGB: true, consumedGB: true } }),
-    db.resellerUser.findMany({ where: resellerScope, select: { resellerId: true, email: true, subId: true, trafficGB: true, inboundIds: true, panelId: true } }),
+    db.resellerUser.findMany({ where: resellerScope, select: { id: true, createdAt: true, resellerId: true, email: true, subId: true, trafficGB: true, inboundIds: true, panelId: true } }),
     db.operationJournal.findMany({
       where: { ...(resellerScope ?? {}), type: { in: ["CREATE", "UPDATE", "RESET"] }, status: { in: ACTIVE_RESERVATION_STATUSES } },
       select: { resellerId: true, reservedGB: true, type: true, status: true },
@@ -255,7 +262,7 @@ export async function getAdminTrafficLedger(snapshot?: LedgerSnapshot, primaryPa
     (await import('./deletion-refund-ledger')).getForfeitedGBByReseller(resellerId),
   ]);
   const ov = await (await import("./openvpn-ledger")).ovTotals(resellerId);
-  return calculateAdminTrafficLedger({
+  const ledger = calculateAdminTrafficLedger({
     resellers: resellers.map(r => ({ ...r, ov: ov.get(r.id), forfeitedGB: forfeited.get(r.id) || 0, ...(transferred.has(r.id) ? { name: `مدیریت ادمین (${transferred.get(r.id)?.sourceName || transferred.get(r.id)?.sourceUsername || r.username})` } : {}) })),
     users,
     reservations,
@@ -263,4 +270,93 @@ export async function getAdminTrafficLedger(snapshot?: LedgerSnapshot, primaryPa
     primaryPanelId,
     canonicalUsage: canonicalUserUsage,
   });
+  if (resellerId === undefined && !ledger.available) {
+    try {
+      await loadRecordedUsage(ledger, users, ov);
+    } catch {
+      console.warn('[admin-summary] recorded usage unavailable');
+    }
+  }
+  return ledger;
+}
+
+type Tracked = Pick<LedgerUserInput, 'resellerId' | 'trafficGB' | 'subId'> & { id: string; createdAt: Date };
+type Reset = { userId: string | null; usageSnapshotGB: number | null; updatedAt: Date; status: string; accountingCommitted: boolean };
+const HISTORY_WINDOW = 24 * 60 * 60 * 1000;
+
+// Observations store lifetime usage. Normalize to this period using the same
+// reset checkpoints as customer-observations. Never use this for credit.
+export function recordedCounter(user: Tracked, raw: string | undefined, resets: Reset[], now: number) {
+  if (!user.subId || !raw || !Number.isFinite(user.trafficGB) || user.trafficGB < 0) return;
+  try {
+    const { observedAt, lifetimeGB } = JSON.parse(raw);
+    if (!Number.isSafeInteger(observedAt) || observedAt <= user.createdAt.getTime() ||
+        observedAt > now || now - observedAt > HISTORY_WINDOW || !Number.isFinite(lifetimeGB) || lifetimeGB < 0) return;
+    let debit = 0;
+    for (const r of resets) {
+      if (r.userId !== user.id || !r.accountingCommitted || r.status !== "SUCCESS" ||
+          r.updatedAt.getTime() >= observedAt || r.usageSnapshotGB === null ||
+          !Number.isFinite(r.usageSnapshotGB) || r.usageSnapshotGB < 0) return;
+      debit += r.usageSnapshotGB;
+    }
+    if (debit > lifetimeGB) return;
+    const used = lifetimeGB - debit;
+    return { observedAt: Number(observedAt), users: 1, soldGB: user.trafficGB, actualUsedGB: used,
+      soldButUnusedGB: user.trafficGB > 0 ? Math.max(0, user.trafficGB - used) : null };
+  } catch { return; }
+}
+
+export function combineReadings(items: RecordedUsage[]): RecordedUsage | undefined {
+  if (!items.length) return;
+  return items.reduce((a, b) => ({
+    observedAt: Math.min(a.observedAt, b.observedAt), users: a.users + b.users,
+    soldGB: a.soldGB + b.soldGB, actualUsedGB: a.actualUsedGB + b.actualUsedGB,
+    soldButUnusedGB: a.soldButUnusedGB === null || b.soldButUnusedGB === null ? null : a.soldButUnusedGB + b.soldButUnusedGB,
+  }));
+}
+
+async function loadRecordedUsage(ledger: AdminTrafficLedger, users: Tracked[], ov: Map<string, OVUsage>) {
+  const { db } = await import('./db');
+  const { lastUsage } = await import('./display-cache');
+  const readings = new Map<string, RecordedUsage[]>();
+  const now = Date.now();
+  for (const [id, row] of ov) {
+    if (row.oldest && row.oldest <= now && now - row.oldest <= HISTORY_WINDOW && row.unused !== undefined) {
+      readings.set(id, [{ observedAt: row.oldest, users: row.count, soldGB: row.sold / GIB,
+        actualUsedGB: row.used / GIB, soldButUnusedGB: row.unused / GIB }]);
+    }
+  }
+  for (let start = 0; start < users.length; start += 400) {
+    const page = users.slice(start, start + 400);
+    const key = (user: Tracked) => 'customerHistory:' + user.id;
+    const [history, resets] = await Promise.all([
+      db.setting.findMany({ where: { key: { in: page.map(key) } }, select: { key: true, value: true } }),
+      db.operationJournal.findMany({ where: { type: 'RESET', userId: { in: page.map(u => u.id) },
+        OR: [{ accountingCommitted: true }, { status: { in: ACTIVE_RESERVATION_STATUSES } }] },
+        select: { userId: true, usageSnapshotGB: true, updatedAt: true, status: true, accountingCommitted: true } }),
+    ]);
+    const raw = new Map(history.map(h => [h.key, h.value]));
+    const byUser = new Map<string, Reset[]>();
+    for (const r of resets) if (r.userId) {
+      const rows = byUser.get(r.userId) ?? [];
+      rows.push(r);
+      byUser.set(r.userId, rows);
+    }
+    for (const user of page) {
+      const checkpoints = byUser.get(user.id) ?? [];
+      let sample = recordedCounter(user, raw.get(key(user)), checkpoints, now);
+      const recent = lastUsage(user.id, user.resellerId, now);
+      if (user.subId && recent && recent.at > (sample?.observedAt ?? user.createdAt.getTime()) &&
+          checkpoints.every(r => r.accountingCommitted && r.status === 'SUCCESS' && r.updatedAt.getTime() < recent.at)) {
+        sample = { observedAt: recent.at, users: 1, soldGB: user.trafficGB, actualUsedGB: recent.usedGB,
+          soldButUnusedGB: user.trafficGB > 0 ? Math.max(0, user.trafficGB - recent.usedGB) : null };
+      }
+      if (!sample) continue;
+      const rows = readings.get(user.resellerId) ?? [];
+      rows.push(sample);
+      readings.set(user.resellerId, rows);
+    }
+  }
+  for (const row of ledger.resellers) row.recorded = combineReadings(readings.get(row.id) ?? []);
+  ledger.recorded = combineReadings(ledger.resellers.flatMap(row => row.recorded ?? []));
 }
