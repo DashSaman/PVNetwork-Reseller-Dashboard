@@ -776,6 +776,7 @@ function UsersTab({
 
   const createAttempt = useRef<{ payload: string; requestId: string } | null>(null);
   const createSubmitting = useRef(false);
+  const [checkingCreation, setCheckingCreation] = useState(false);
   const selectableKeys = new Set(inbounds.map(i => refKey({ panelId: i.panelId, inboundId: i.inboundId })));
   const waitingKeys = new Set(inbounds.filter(i => i.unavailable).map(i => refKey(i)));
   const waitingSelection = selectedInbounds.some(r => waitingKeys.has(refKey(r)));
@@ -846,10 +847,25 @@ function UsersTab({
     }
     setBusy(true);
     const payload = JSON.stringify({ name, trafficGB: nTraffic, ...validity, ipLimit: nIpLimit, inbounds: selectedInbounds });
-    const r = await api<{ ok: boolean; email: string; subLink: string | null; pending?: boolean }>("/api/reseller/users", {
+    const requestId = createAttempt.current.requestId;
+    type CreationReply = { ok: boolean; email: string; subLink?: string | null; pending?: boolean };
+    let r = await api<CreationReply>("/api/reseller/users", {
       method: "POST",
-      body: JSON.stringify({ ...JSON.parse(payload), requestId: createAttempt.current.requestId }),
+      body: JSON.stringify({ ...JSON.parse(payload), requestId }),
     });
+    if (!r.ok && !r.errorData && (!r.status || r.status === 200 || r.status >= 500)) {
+      setCheckingCreation(true);
+      for (const delay of [0, 2000, 4000, 6000]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        const receipt = await api<CreationReply>('/api/reseller/users?creation=1', {
+          headers: { 'Idempotency-Key': requestId }, cache: 'no-store', signal: AbortSignal.timeout(4000),
+        });
+        if (receipt.ok && receipt.data?.ok && receipt.data.email) { r = receipt; break; }
+        if (receipt.status === 401 || receipt.status === 403) break;
+      }
+      setCheckingCreation(false);
+      if (!r.ok) r.error = uiText('ارتباط قطع شد. برای بررسی نتیجه و ادامه، دوباره تلاش کنید.');
+    }
     setBusy(false);
     createSubmitting.current = false;
     if (r.ok && r.data) {
@@ -1098,7 +1114,7 @@ function UsersTab({
         <div><Activity aria-hidden /><span>{uiText("آنلاین")}</span><strong>{faNum(onlineSet.size)}</strong></div>
         <div className="pv-balance"><Wallet aria-hidden />
           <span>{permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")}</span>
-          <strong>{permissions.trafficPoolGB > 0 ? <bdi dir="ltr">{faNum(permissions.remainingGB)} GB</bdi> : uiText("نامحدود")}</strong>
+          <strong>{permissions.trafficPoolGB > 0 ? permissions.usagePending ? uiText('در انتظار آمار') : <bdi dir="ltr">{faNum(permissions.remainingGB)} GB</bdi> : uiText("نامحدود")}</strong>
           {permissions.trafficPoolGB > 0 && <meter min={0} max={permissions.trafficPoolGB}
             value={Math.min(permissions.trafficPoolGB, Math.max(0, permissions.remainingGB))}
             aria-label={permissions.usageBilling ? uiText("ماندهٔ مصرفی") : uiText("قابل تخصیص")} />}
@@ -1314,7 +1330,7 @@ function UsersTab({
               <div className="rounded-xl border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-3 py-2.5 text-sm space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-medium">{permissions.usageBilling ? uiText("ماندهٔ مصرفی از کل") : uiText("قابل تخصیص از کل")}:</span>
-                  <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
+                  <span className="font-bold text-[var(--brand-deep)]" dir="ltr">{permissions.usagePending ? '—' : faNum(permissions.remainingGB)} / {faNum(permissions.trafficPoolGB)} GB</span>
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                   <span>{uiText("مصرف واقعی:")} {pool.used === null ? uiText('در انتظار آمار') : faNum(pool.used) + uiText(' گیگ')}</span>
@@ -1322,7 +1338,7 @@ function UsersTab({
                   {!permissions.usageBilling && <span>{uiText("رزرو مصرف‌نشده:")} {pool.unused === null ? '—' : faNum(pool.unused) + uiText(' گیگ')}</span>}
                 </div>
                 <p className="text-[11px] text-muted-foreground">{permissions.usageBilling
-                  ? permissions.usageBlocked ? uiText("فروش متوقف است. اعتبار مصرفی یا وضعیت دریافت آمار را بررسی کنید.") : uiText("فروش بیشتر از مانده مجاز است. با اتمام اعتبار مصرفی، همهٔ اشتراک‌های شما قطع می‌شوند.")
+                  ? permissions.usagePending ? uiText('در حال دریافت آمار زنده…') : permissions.usageBlocked ? uiText('اعتبار تمام شده') : uiText("فروش بیشتر از مانده مجاز است. با اتمام اعتبار مصرفی، همهٔ اشتراک‌های شما قطع می‌شوند.")
                   : uiText("حجم بسته تا زمان مصرف رزرو است. ساخت اشتراک به‌خودی‌خود مصرف محسوب نمی‌شود.")}</p>
                 {(permissions.reservedGB || 0) > 0 && <div className="text-[11px] text-muted-foreground">{uiText("حجم رزروشده برای عملیات باز:")} {faNum(Math.round(permissions.reservedGB! * 100) / 100)} {uiText("گیگ · جزئیات در پیگیری عملیات")}</div>}
                 {permissions.consumedGB > 0 && (
@@ -1481,10 +1497,13 @@ function UsersTab({
               )}
             </div>
           </div>
+          {permissions.usageBlocked && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+            {permissions.usagePending ? uiText('در حال دریافت آمار زنده…') : uiText('اعتبار تمام شده')}
+          </p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}><T text="انصراف"/></Button>
             <Button onClick={createUser} disabled={busy || permissions.usageBlocked || tooManyLocations || missingSelection || waitingSelection || !inboundsLoaded || !inbounds.length || !selectedInbounds.length || (poolLimited && !(parseNumberInput(trafficGB) > 0))} className="brand-gradient text-white hover:opacity-90 font-bold">
-              {busy && <Spinner className="h-4 w-4" />} {parseNumberInput(count) > 1 ? uiText("ساخت {0} کاربر", faNum(parseNumberInput(count))) : uiText("ساخت کاربر")}
+              {busy && <Spinner className="h-4 w-4" />} {checkingCreation ? uiText('در حال بررسی نتیجهٔ همان درخواست…') : parseNumberInput(count) > 1 ? uiText("ساخت {0} کاربر", faNum(parseNumberInput(count))) : uiText("ساخت کاربر")}
             </Button>
           </DialogFooter>
         </DialogContent>

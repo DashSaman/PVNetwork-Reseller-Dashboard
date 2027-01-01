@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireReseller } from "@/lib/session";
 import { getResellerWithAccess, withResellerLock, validateUsername, sanitizeName, type InboundRef } from "@/lib/reseller-helpers";
 import { getQuotaState } from "@/lib/accounting-ops";
-import { getAllPanelInboundsFresh } from "@/lib/panel-manager";
+import { getCreationCatalog } from "@/lib/creation-catalog";
+import { validateInboundSelection } from "@/lib/reseller-helpers";
 import { createResellerUserCoreWithinResellerLock } from "@/lib/user-create";
 import { db } from "@/lib/db";
 import { isSavedQueuedCreation } from '@/lib/queued-create';
@@ -82,7 +83,9 @@ export async function POST(req: NextRequest) {
     catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
 
     // ---- اسنپ‌شات یک‌باره اینباندهای زنده (برای کل دسته) ----
-    const snapshot = await getAllPanelInboundsFresh();
+    const permission = await validateInboundSelection(reseller, refs);
+    if (!permission.ok) return NextResponse.json({ error: permission.msg }, { status: 403 });
+    const snapshot = await getCreationCatalog(refs);
     if (!snapshot.ok) {
       return NextResponse.json({ error: snapshot.msg || "هیچ پنلی در دسترس نیست" }, { status: 502 });
     }

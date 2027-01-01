@@ -6,6 +6,7 @@ import { buildSubLinkFromPanel } from "@/lib/panel-manager";
 import { getResellerWithAccess, bytesToGB, getConsumedGB, canonicalUsageByEmail, parseInboundRefs, type InboundRef } from "@/lib/reseller-helpers";
 import { scopeBridgeBundles } from '@/lib/bridge-snapshot';
 import { getQuotaState } from "@/lib/accounting-ops";
+import { creationMetadata, isSavedQueuedCreation } from '@/lib/queued-create';
 import { createResellerUserCore } from "@/lib/user-create";
 import { sendThresholdAlerts, type ThresholdAlert } from "@/lib/telegram";
 import { PUBLIC_SERVICE_ERROR, publicLocationLabel } from "@/lib/reseller-presentation";
@@ -13,12 +14,33 @@ import { getSelectableInboundCatalog } from '@/lib/inbound-catalog';
 import { loadAlertPreferences } from '@/lib/customer-observations';
 
 /** لیست کاربران نماینده از روی همه پنل‌ها */
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = await requireReseller();
   if (!session) return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
 
   const reseller = await getResellerWithAccess(session.uid);
   if (!reseller) return NextResponse.json({ error: "حساب شما فعال نیست" }, { status: 403 });
+
+  // A reverse proxy can time out while a CREATE commits. This check must
+  // never replay a write or trigger a controller-wide inventory read.
+  if (req.nextUrl.searchParams.get('creation') === '1') {
+    const requestId = req.headers.get('idempotency-key')?.trim();
+    const headers = { 'Cache-Control': 'private, no-store' };
+    if (!requestId || !/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)) return NextResponse.json({ ok: false }, { status: 400, headers });
+    const journal = await db.operationJournal.findFirst({ where: {
+      resellerId: reseller.id, type: 'CREATE', idempotencyKey: `create-req:${reseller.id}:${requestId}`,
+    } });
+    const meta = creationMetadata(journal?.metadata ?? null);
+    if (journal?.userId && meta && (!meta.email || meta.email === journal.email)) {
+      const user = await db.resellerUser.findFirst({ where: {
+        id: journal.userId, resellerId: reseller.id, email: journal.email, subId: meta.subId,
+      } });
+      if (user && (journal.status === 'SUCCESS' || isSavedQueuedCreation(user, journal))) {
+        return NextResponse.json({ ok: true, email: user.email, pending: journal.status !== 'SUCCESS' }, { headers });
+      }
+    }
+    return NextResponse.json({ ok: false }, { status: 202, headers });
+  }
 
   const [trackedUsers, panels, catalog] = await Promise.all([
     db.resellerUser.findMany({ where: { resellerId: reseller.id } }),

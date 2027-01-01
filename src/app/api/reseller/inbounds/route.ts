@@ -85,7 +85,7 @@ export async function GET(req: Request) {
       allocatedGB: quota.allocated,
       consumedGB: quota.consumed,
       remainingGB: quota.remaining,
-      usageBilling: !!quota.usageBilling, usageBlocked: !!quota.usageBlocked,
+      usageBilling: !!quota.usageBilling, usageBlocked: !!quota.usageBlocked, usagePending: !!quota.usagePending,
       reservedGB: quota.reserved,
       forfeitedGB: quota.forfeited,
     },

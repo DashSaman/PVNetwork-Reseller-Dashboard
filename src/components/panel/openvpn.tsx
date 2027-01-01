@@ -15,7 +15,7 @@ const admin = '/api/admin/openvpn', seller = '/api/reseller/openvpn';
 const gib = 1073741824;
 type Settings = { origin: string; nodes: Location[]; grants: Record<string, Location[]> };
 type User = ReturnType<typeof details>;
-type Data = { multiLocation: boolean; nodes: Location[]; users: User[]; remaining: number | null; usageBilling: boolean; blocked: boolean };
+type Data = { multiLocation: boolean; nodes: Location[]; users: User[]; remaining: number | null; usageBilling: boolean; blocked: boolean; usagePending?: boolean };
 const selectStyle = 'h-10 w-full min-w-0 rounded-xl border bg-background px-3 text-sm';
 function Message({ children }: { children: string }) {
   return children ? <p role="status" className="rounded-xl border bg-muted p-3 text-sm break-words">{children}</p> : null;
@@ -109,10 +109,10 @@ export function OpenVPNUsers({ reload }: { reload: () => void }) {
     wasDeleting.current = !!deleting;
   }, [deleting, reload]);
   useEffect(() => {
-    if (!open || !deleting || busy) return;
+    if (!open || (!deleting && !data?.usagePending) || busy) return;
     const timer = setTimeout(() => { void load(); }, 12000);
     return () => clearTimeout(timer);
-  }, [open, deleting, busy, load]);
+  }, [open, deleting, data?.usagePending, busy, load]);
   async function submit(payload: Record<string, unknown>) {
     setBusy(true); setMessage('');
     const result = await api<{ account?: User; deleted?: boolean }>(seller, { method: 'POST', body: JSON.stringify(payload) });
@@ -142,7 +142,7 @@ export function OpenVPNUsers({ reload }: { reload: () => void }) {
       <DialogDescription>{t('هر فایل مخصوص یک کاربر است. آن را فقط به صاحب اشتراک بدهید.')}</DialogDescription>
       {data && <>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm">
-          <div>{t('اعتبار مشترک')} · <bdi>{data.remaining === null ? '∞' : faNum(Number(data.remaining.toFixed(3))) + ' GB'}</bdi>
+          <div>{t('اعتبار مشترک')} · <bdi>{data.usagePending ? '—' : data.remaining === null ? '∞' : faNum(Number(data.remaining.toFixed(3))) + ' GB'}</bdi>
             <p className="mt-1 text-xs text-muted-foreground">{data.usageBilling ? t('محاسبه بر اساس مصرف واقعی') : t('محاسبه بر اساس حجم بسته')}</p></div>
           <Button variant="outline" size="icon" disabled={busy} aria-label={t('به‌روزرسانی')} onClick={() => void load()}><RefreshCw className="size-4" /></Button>
         </div>
@@ -176,7 +176,7 @@ export function OpenVPNUsers({ reload }: { reload: () => void }) {
           </fieldset>
           <Button type="submit" className="col-span-2 brand-gradient text-white" disabled={busy || !selected.length || data.blocked}>{t('ساخت اشتراک OpenVPN')}</Button>
         </form>
-        {data.blocked && <Message>{t('اعتبار یا آمار مصرف را بررسی کنید.')}</Message>}
+        {data.blocked && <Message>{data.usagePending ? t('در حال دریافت آمار زنده…') : t('اعتبار تمام شده')}</Message>}
       </>}
       <Message>{message}</Message>
       {data?.users.map(u => <div key={u.request} className="min-w-0 space-y-2 rounded-2xl border p-3 text-sm">

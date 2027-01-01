@@ -22,6 +22,21 @@ try{
  server=http.createServer(async(req,res)=>{let raw='';for await(const b of req)raw+=b;const body=JSON.parse(raw||'{}');const p=req.url.startsWith('/b/')?'b':'a',url=req.url.replace(/^\/[ab]/,'');let success=true,obj,msg='';
   const email=decodeURIComponent(url.split('/').at(-1)),c=clients.get(key(p,email)),m=mode.get(email)||{};
   const reappear=mode.get('reappear-on-health');if(url==='/panel/api/nodes/list'&&reappear&&!clients.has(key('a',reappear.email))&&!clients.has(key('b',reappear.email))){clients.set(key('a',reappear.email),{...reappear.client,ids:new Set(reappear.client.ids)});mode.delete('reappear-on-health');}
+  if (mode.get('lean-create')) {
+    if (url === '/panel/api/inbounds/list') {
+      mode.set('full-reads', (mode.get('full-reads') || 0) + 1);
+      res.writeHead(504); res.end('inventory unavailable'); return;
+    }
+    if (url === '/panel/api/inbounds/options') {
+      const options = [1,2,3].map(id => ({id, enable: !mode.get('offline'), tag: 'loc-'+id, port: 4400+id, protocol: 'vless'}));
+      res.end(JSON.stringify({success:true, obj:options})); return;
+    }
+    if (url.startsWith('/panel/api/clients/get/') && !c && mode.get('lookup')) {
+      if (mode.get('lookup') === 'collision') res.end(JSON.stringify({success:true, obj:{client:{email, uuid:'other-id'}, inboundIds:[1]}}));
+      else { res.writeHead(404); res.end(JSON.stringify({success:false, msg:'not found'})); }
+      return;
+    }
+  }
    if(url==='/panel/api/inbounds/list'&&mode.has('hold-next-catalog')){const gate=mode.get('hold-next-catalog');mode.delete('hold-next-catalog');gate.enter();await gate.wait;}
    if(url.startsWith('/sub/')){const value=[...clients.values()].find(v=>v.subId===email);res.writeHead(value?200:404,{'content-type':'text/plain'});res.end(value?Buffer.from([...value.ids].map(id=>`vless://${value.id}@fixture.example:${4400+id}?encryption=none&type=tcp&security=none#loc-${id}`).join('\n')).toString('base64'):'missing');return;}
   if(url==='/panel/api/inbounds/list'&&p==='b'&&mode.get('panel-b-unavailable')){success=false;msg='fixture panel unavailable'}
@@ -47,7 +62,45 @@ try{
  async function owner(name,pool=100){const r=await db.reseller.create({data:{username:name,password:hashPassword('test'),trafficPoolGB:pool,multiLocation:true}});for(const id of [1,2,3])await db.resellerInbound.create({data:{resellerId:r.id,panelId:panel.id,inboundId:id,inboundTag:'loc-'+id,protocol:'vless',port:4400+id}});return r}
  async function seed(r,email,used=0,extraPanel){const refs=[{panelId:panel.id,inboundId:1},...(extraPanel?[{panelId:extraPanel.id,inboundId:1}]:[])];const v={id:'uuid-'+email,email,subId:'sub-'+email,totalGB:10*GB,expiryTime:Date.now()+86400000*30,enable:true,limitIp:0,flow:'',used:used*GB,ids:new Set([1])};clients.set(key('a',email),v);if(extraPanel)clients.set(key('b',email),{...v,used:2*GB,ids:new Set([1])});await db.resellerUser.create({data:{resellerId:r.id,email,subId:v.subId,trafficGB:10,panelId:panel.id,inboundIds:JSON.stringify(refs)}});return v}
  async function api(r,route,method='GET',body){const cookie='rp_session='+signAccountSession('RESELLER',r,'dashboard',Date.now()+3600000);const response=await fetch(base+route,{method,headers:{Cookie:cookie,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()}}
- if (process.argv.includes('--node-quarantine-only')) {
+ if (process.argv.includes('--lean-create-only')) {
+  mode.set('lean-create',true);
+  const rep=await owner('fresh-create',30), route='/api/reseller/users';
+  const data={name:'Fresh',trafficGB:10,expiryDays:30,inbounds:[1,2].map(inboundId=>({panelId:panel.id,inboundId})),requestId:'fresh-create-1'};
+  const post=(requestId,extra={})=>api(rep,route,'POST',{...data,requestId,...extra});
+  const one=await post(data.requestId), retry=await post(data.requestId);
+  check('creation and retry work without a full client download',()=>{
+    assert.equal(one.status,200); assert.equal(retry.status,200); assert.equal(one.data.email,retry.data.email);
+    assert.equal(nativeAdds,1); assert.equal(mode.get('full-reads')||0,0);
+  });
+  const other=await owner('other-create',30);
+  const receipt=async r=>{
+    const cookie='rp_session='+signAccountSession('RESELLER',r,'dashboard',Date.now()+3600000);
+    return (await fetch(base+route+'?creation=1',{headers:{Cookie:cookie,'Idempotency-Key':data.requestId}})).json();
+  };
+  const confirmed=await receipt(rep), hidden=await receipt(other);
+  check('read-only timeout recovery is scoped to one reseller and does not issue another create',()=>{
+    assert.equal(confirmed.ok,true); assert.equal(confirmed.email,one.data.email);
+    assert.deepEqual(hidden,{ok:false}); assert.equal(nativeAdds,1);
+  });
+  mode.set('lookup','collision');
+  const conflict=await post('fresh-create-2');
+  mode.set('lookup','ambiguous');
+  const unknown=await post('fresh-create-3');
+  mode.delete('lookup');
+  mode.set('offline',true);
+  const offline=await post('fresh-create-4');
+  mode.delete('offline');
+  const denied=await post('fresh-create-5',{inbounds:[{panelId:panel.id,inboundId:9}]});
+  check('no write on duplicate, ambiguous lookup, offline or revoked inbound',()=>{
+    assert.equal(conflict.status,409); assert.equal(unknown.status,502);
+    assert.equal(offline.status,409); assert.equal(denied.status,403); assert.equal(nativeAdds,1);
+  });
+  const batch=await api(rep,route+'/bulk','POST',{...data,prefix:'Batch',count:2,requestId:'fresh-batch'});
+  const over=await post('fresh-create-6');
+  check('bulk works during inventory outage and enforces pool limits',()=>{
+    assert.equal(batch.data.createdCount,2); assert.equal(over.status,403); assert.equal(nativeAdds,3);
+  });
+ } else if (process.argv.includes('--node-quarantine-only')) {
   const rep = await owner('quarantine-owner',30);
   mode.set('quarantine-fixture',true);
   const existing = await seed(rep,'quarantine-existing',2);
@@ -860,7 +913,7 @@ try{
   result=await api(legacy,'/api/reseller/users/'+legacyClient.email,'DELETE');const legacyAfter=await db.reseller.findUniqueOrThrow({where:{id:legacy.id}});
   check('legacy deletion committed before ownership removal finishes without a second usage debit or retroactive forfeiture',()=>{assert.equal(result.status,200,JSON.stringify(result));assert.equal(legacyAfter.consumedGB,3);assert.equal(result.data.refundedGB,7);assert.equal(result.data.forfeitedGB,0)});
  }
- if(!process.argv.includes('--availability-only')&&!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')&&!process.argv.includes('--node-quarantine-only')) {
+ if(!process.argv.includes('--lean-create-only')&&!process.argv.includes('--availability-only')&&!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')&&!process.argv.includes('--node-quarantine-only')) {
  const r=await owner('creator');mode.set('partial-add',true);let result=await api(r,'/api/reseller/users','POST',{name:'Partial',trafficGB:10,expiryDays:30,inbounds:[1,2,3].map(inboundId=>({panelId:panel.id,inboundId})),requestId:'partial-create-fixture'});mode.delete('partial-add');
  check('partial native add is completed before create reports ready',()=>{assert.equal(result.status,200);assert.equal(clients.get(key('a',result.data.email)).ids.size,3)});
  const stableEmail=result.data.email;result=await api(r,'/api/reseller/users','POST',{name:'Partial',trafficGB:10,expiryDays:30,inbounds:[1,2,3].map(inboundId=>({panelId:panel.id,inboundId})),requestId:'partial-create-fixture'});check('create retry with relative expiry returns same account',()=>{assert.equal(result.status,200);assert.equal(result.data.email,stableEmail)});
@@ -1091,7 +1144,7 @@ try{
  result=await api(brieflyDirty,'/api/reseller/users/briefly-dirty-delete','DELETE');clearTimeout(dirtyTimer);mode.delete('node-pending');mode.delete('all-remote');const brieflyDirtyAfter=await db.reseller.findUnique({where:{id:brieflyDirty.id}});
  check('a briefly dirty healthy node settles within the original delete instead of leaving an unstarted queue',()=>{assert.equal(result.status,200);assert.equal(clients.has(key('a','briefly-dirty-delete')),false);assert.equal(brieflyDirtyAfter.consumedGB,3)});
  }
- if(!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')&&!process.argv.includes('--node-quarantine-only')) {
+ if(!process.argv.includes('--lean-create-only')&&!process.argv.includes('--refund-only')&&!process.argv.includes('--renewal-only')&&!process.argv.includes('--features-only')&&!process.argv.includes('--membership-repair-only')&&!process.argv.includes('--node-quarantine-only')) {
   const slowOwner=await owner('slow-healthy-controller',100);await seed(slowOwner,'slow-healthy-reset',3);mode.set('slow-healthy-reset',{});mode.set('catalog-delay',4500);mode.set('options-supported',true);
  let result=await api(slowOwner,'/api/reseller/inbounds');
  check('a healthy large controller snapshot taking over four seconds retains granted choices',()=>{assert.equal(result.status,200);assert.deepEqual(result.data.inbounds.map(i=>i.inboundId),[1,2,3])});

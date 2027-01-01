@@ -62,7 +62,7 @@ export function validateRequestedUserQuota(
 
 export type QuotaState = {
   pool: number; allocated: number; consumed: number; reserved: number; forfeited: number;
-  remaining: number; unlimited: boolean; usageBilling?: boolean; usageBlocked?: boolean;
+  remaining: number; unlimited: boolean; usageBilling?: boolean; usageBlocked?: boolean; usagePending?: boolean;
 };
 
 /**
@@ -84,7 +84,7 @@ export async function getQuotaState(resellerId: string, reseller?: { trafficPool
   if (meter) {
     const balance = meteredBalance(pool, consumed, meter);
     return { pool, allocated, consumed, reserved, forfeited, unlimited: false,
-      remaining: balance.remaining, usageBilling: true, usageBlocked: balance.blocked };
+      remaining: balance.remaining, usageBilling: true, usageBlocked: balance.blocked, usagePending: !balance.known && !meter.stopped };
   }
   return {
     pool, allocated, consumed, reserved, forfeited,

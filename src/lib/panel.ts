@@ -59,6 +59,7 @@ export type PanelClientStat = {
 export type PanelApiResult<T = unknown> = {
   ok: boolean;
   pending?: boolean;
+  clientAbsent?: boolean;
   msg?: string;
   data?: T;
 };
@@ -204,6 +205,12 @@ async function panelRequest<T>(
     if (!json) return { ok: false, msg: `پاسخ نامعتبر از پنل (HTTP ${res.status})` };
     if (json.success === true) {
       return { ok: true, data: json.obj as T };
+    }
+    // A route-level 404 or a proxy failure is never proof that a name is free.
+    if (res.status === 200 && method === 'GET' && path.startsWith('/panel/api/clients/get/') &&
+        json.success === false && json.obj == null && typeof json.msg === 'string' &&
+        /^(?:client (?:not found|does not exist)|obtain \(record not found\)|کلاینت یافت نشد[.!]?)$/i.test(json.msg.trim())) {
+      return { ok: false, clientAbsent: true, msg: json.msg };
     }
     return { ok: false, msg: json.msg || "عملیات در پنل ناموفق بود" };
   } catch (e) {

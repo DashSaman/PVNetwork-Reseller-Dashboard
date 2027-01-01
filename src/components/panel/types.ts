@@ -65,6 +65,7 @@ export type ResellerPermissions = {
   v2ray?: boolean;
   usageBilling?: boolean;
   usageBlocked?: boolean;
+  usagePending?: boolean;
   multiLocation: boolean;
   allowIpLimit: boolean;
   trafficPoolGB: number;

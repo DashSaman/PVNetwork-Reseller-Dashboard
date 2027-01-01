@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
-import { getPanelConnection, getAllPanelInboundsFresh, buildSubLink, type AllPanelsResult } from "./panel-manager";
+import { getPanelConnection, buildSubLink, type AllPanelsResult } from "./panel-manager";
 import { addClient, resumeClientCreation, readClientCreation, arePanelNodesSynchronized, getPanelNodeSyncSnapshot, type PanelAuth, type PanelClient, type PanelNodeSyncSnapshot } from "./panel";
 import { creationMetadata, isSavedQueuedCreation, type CreationMetadata } from './queued-create';
+import { creationNameStatus, getCreationCatalog } from './creation-catalog';
 import { validateSelectableInboundSelection } from './inbound-catalog';
 import { checkResellerPlan, readResellerPlan } from './reseller-plans';
 import { expiryFromInput } from './customer-model';
@@ -23,7 +24,7 @@ import {
 /**
  * هسته مشترک ساخت کاربر (تک‌کاربره و گروهی):
  * اعتبارسنجی نام → اینباندهای زنده → عدم تکرار → افزودن به پنل(ها) → ثبت در دیتابیس → لاگ
- * snapshot: نتیجه از پیش دریافت‌شده getAllPanelInbounds — در ساخت گروهی فقط یک بار گرفته می‌شود
+ * snapshot: فهرست تازهٔ لوکیشن‌های انتخابی — در ساخت گروهی فقط یک بار گرفته می‌شود
  */
 export type CoreUserParams = {
   name: string;
@@ -96,7 +97,7 @@ async function resumeCreateFromJournal(
   meta: CreationMetadata & { email: string },
   snapshot: AllPanelsResult | null
 ): Promise<CoreUserResult> {
-  const panelResult = snapshot || (await getAllPanelInboundsFresh());
+  const panelResult = snapshot || await getCreationCatalog(meta.refs);
   if (!panelResult.ok) return { ok: false, error: panelResult.msg || "هیچ پنلی در دسترس نیست", status: 502 };
   const uuid = meta.uuid;
   const journal = await db.operationJournal.findUniqueOrThrow({ where: { id: journalId } });
@@ -370,8 +371,8 @@ async function createResellerUserCoreInner(
     }
   }
 
-  // ---- اینباندهای زنده همه پنل‌ها ----
-  const panelResult = snapshot || (await getAllPanelInboundsFresh());
+  // ---- اینباندهای زندهٔ پنل‌های انتخابی ----
+  const panelResult = snapshot || await getCreationCatalog(refs);
   if (!panelResult.ok) {
     return { ok: false, error: panelResult.msg || "هیچ پنلی در دسترس نیست", status: 502 };
   }
@@ -428,16 +429,11 @@ async function createResellerUserCoreInner(
   const targetPanelIds = [...byPanel.keys()];
 
   // عدم تکراری بودن ایمیل — با بازیابی عملیات قبلی (crash-after-remote)
-  let remotePresentPanels = 0;
-  for (const bundle of panelResult.panels) {
-    for (const inb of bundle.inbounds) {
-      if (inb.clientStats.some((c) => c.email === email) || inb.clients.some((c) => c.email === email)) {
-        remotePresentPanels++;
-        break;
-      }
-    }
+  const nameStatus = await creationNameStatus(email, panelResult);
+  if (nameStatus === 'unknown') {
+    return { ok: false, status: 502, error: 'بررسی نام کاربر کامل نشد. همان درخواست را دوباره ارسال کنید.' };
   }
-  if (remotePresentPanels > 0) {
+  if (nameStatus === 'taken') {
     // آیا این، ادامهٔ عملیات CREATE قبلیِ همین نماینده است که ریموت کامل شده ولی محلی بسته نشده؟
     const stale = await db.operationJournal.findFirst({
       where: { resellerId: reseller.id, email, type: "CREATE", status: { in: ["RUNNING", "PARTIAL", "NEEDS_REPAIR"] } },

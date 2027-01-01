@@ -83,7 +83,7 @@ export async function GET() {
       reservedGB: quota.reserved,
       forfeitedGB: quota.forfeited,
       remainingGB: quota.remaining,
-      usageBilling: !!quota.usageBilling, usageBlocked: !!quota.usageBlocked,
+      usageBilling: !!quota.usageBilling, usageBlocked: !!quota.usageBlocked, usagePending: !!quota.usagePending,
     },
     brand: {
       allowWhitelabel: reseller.allowWhitelabel,

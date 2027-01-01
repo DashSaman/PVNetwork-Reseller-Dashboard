@@ -21,7 +21,7 @@ export async function GET() {
   const users = await accounts(owner.id);
   const q = await getQuotaState(owner.id, owner);
   return reply({ nodes, multiLocation: owner.multiLocation, users: users.map(details).reverse(), remaining: q.unlimited ? null : q.remaining,
-    usageBilling: !!q.usageBilling, blocked: !!q.usageBlocked });
+    usageBilling: !!q.usageBilling, blocked: !!q.usageBlocked, usagePending: !!q.usagePending });
 }
 export async function POST(req: Request) {
   const session = await requireReseller();
